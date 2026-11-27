@@ -1288,7 +1288,7 @@ fn show_plain<C: Container, R>(
                 }
             }
             if own_kept && size == kept.size {
-                kept.cache(room, size);
+                kept.cache(craft_behavior::Proposal::Ideal, room, size);
                 // The body reconciled the children; the layer children are reached the same way.
                 reach_layers(&mut component, kept, cx, rect, &begun, &tokens, ctx.clone());
                 let output = settle(component, kept, cx, rect, &begun, value, ctx.clone());
@@ -1421,7 +1421,7 @@ fn measure_in<C: Container, R>(
     let key = component_key(component, &begun.common);
     let under = ui.flow.measuring.unwrap_or_else(|| Some(ui.cx.node()));
     let peeked = under.and_then(|u| ui.cx.peek::<ComponentNode>(u, child)).map(|p| {
-        let cached = holds(p.local, key, p.state).then(|| p.local.cached(room)).flatten();
+        let cached = holds(p.local, key, p.state).then(|| p.local.cached(craft_behavior::Proposal::Ideal, room)).flatten();
         (p.node, p.local.body.open, cached, p.local.column_reports.clone())
     });
     let ctx = ui.ctx().clone();

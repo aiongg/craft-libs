@@ -305,9 +305,15 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
                 let (state, flags) = self.known_row(row_at, &known, odd);
                 let mut cells = Vec::new();
                 layout.cells(row_at, ScrollPos::default(), &mut cells);
-                let row_measure = RowMeasure { at: row_at, rect: layout.rect(row_at, ScrollPos::default()), cells, state, flags, tree };
                 let key = key_hash(&self.source.key(row_at));
                 let row_width = layout.rect(row_at, ScrollPos::default()).width();
+                // A height an earlier run measured under the same inputs at this width serves: the row is not built.
+                let inputs =
+                    (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), self.row_position(row_at, cells.len(), tree), &cells)).flatten();
+                if inputs.is_some() && self.sizes.height_at(key, row_width, inputs.as_ref(), tolerance).is_some() {
+                    continue;
+                }
+                let row_measure = RowMeasure { at: row_at, rect: layout.rect(row_at, ScrollPos::default()), cells, state, flags, tree };
                 let (measured_widths, height, detail) = at.with_ui(|ui| {
                     self.measure_row(comp, ui, (id, &env), &mut memory, row_measure, |measure, detail, fits| {
                         // A row of auto widths takes its ideal width unless the fit over every row's widths shrinks it: its
@@ -337,6 +343,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
                     counts::count(&counts::ROW_MEASURES, sub(id, ("row_size", key)));
                     self.sizes.heights.insert(key, height);
                     self.sizes.fresh.insert((key, Measure::Height));
+                    self.sizes.measured_under(key, inputs);
                     layout.set_height(row_at, height.y);
                     if self.sizes.keep_fit(key, fit) {
                         layout.set_fit(row_at, fit);
@@ -402,6 +409,30 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
         (state, flags)
     }
 
+    /// What the item fn and `dress` take for the row `at` besides the app's data, with the source's version of the
+    /// row: `None` when the source reports no version, so the row is built and measured each time. Two equal inputs
+    /// build the same row (`ItemSource::row_version`).
+    pub(super) fn row_inputs(
+        &self,
+        comp: &C,
+        at: usize,
+        (state, flags): (&RowState, Flags),
+        position: SetPosition,
+        cells: &[(craft_behavior::ColumnKey, Rect)],
+    ) -> Option<RowInputs> {
+        let version = self.source.row_version(at)?;
+        Some(RowInputs {
+            version,
+            dress: comp.dress_inputs(),
+            state: state.clone(),
+            flags,
+            position,
+            depth: self.source.depth(at),
+            row_count: self.source.len(),
+            cells: cells.iter().map(|(key, cell)| (key.clone(), cell.width())).collect(),
+        })
+    }
+
     /// The facts `known_row` reads: the selection, lead and renaming row as step 4 read them (`at_read`), or as the
     /// pass leaves them.
     pub(super) fn known(&self, comp: &C, at_read: bool) -> Known<C::Key> {
@@ -443,6 +474,32 @@ impl RowMeasure {
     pub(super) fn new(at: usize, rect: Rect, cells: Vec<(craft_behavior::ColumnKey, Rect)>) -> Self {
         RowMeasure { at, rect, cells, state: RowState::default(), flags: Flags::empty(), tree: false }
     }
+}
+
+/// What a row is built from besides the app's data (`ItemsHooks::row_inputs`): equal inputs build an equal row, so a
+/// kept measure or a kept node serves while they hold. Cells count by their widths: a row is measured at its width.
+#[derive(Clone, PartialEq)]
+pub(super) struct RowInputs {
+    version: u64,
+    dress: u64,
+    state: RowState,
+    flags: Flags,
+    position: SetPosition,
+    depth: usize,
+    row_count: usize,
+    cells: Vec<(craft_behavior::ColumnKey, f32)>,
+}
+
+/// A band row as its last build left it, which a later run keeps without building it while its inputs and rect hold
+/// (docs/contract-rt.md 15.5): what the collection reads of the row's output.
+#[derive(Clone)]
+pub(super) struct KeptRow {
+    pub(super) inputs: RowInputs,
+    pub(super) rect: Rect,
+    /// The rect of the row's label, where a rename editor and a slow click go.
+    pub(super) label: Rect,
+    /// The parts the item asked to open a menu from.
+    pub(super) openers: Vec<crate::contract::ItemOpener>,
 }
 
 /// The inputs a kept measure of the items serves under.
@@ -490,6 +547,11 @@ pub(super) struct RowSizes {
     largest: Option<Largest>,
     /// What this run measured, by key hash: a row is measured once per run.
     fresh: HashSet<(u64, Measure)>,
+    /// The inputs each auto row's kept height was measured under, by key hash: a later run measures it again only
+    /// when they moved.
+    measured: HashMap<u64, RowInputs>,
+    /// The band rows of the last run, by key hash, as their builds left them: a row whose inputs hold is kept unbuilt.
+    pub(super) kept: HashMap<u64, KeptRow>,
 }
 
 impl RowSizes {
@@ -534,6 +596,25 @@ impl RowSizes {
     /// Keeps whether the row `key` is as wide as it measured; `true` when that moved.
     pub(super) fn keep_shown_fit(&mut self, key: u64, fit: Option<f32>) -> bool {
         self.keep_fit(key, fit)
+    }
+
+    /// The height the row `key` has at width `width` by a measure under `inputs`: one this run took, or a kept one
+    /// whose inputs hold. Marks it measured in this run.
+    pub(super) fn height_at(&mut self, key: u64, width: f32, inputs: Option<&RowInputs>, tolerance: f32) -> Option<f32> {
+        let size = *self.heights.get(&key).filter(|size| (size.x - width).abs() <= tolerance)?;
+        let holds = self.fresh.contains(&(key, Measure::Height)) || inputs.is_some_and(|inputs| self.measured.get(&key) == Some(inputs));
+        holds.then(|| {
+            self.fresh.insert((key, Measure::Height));
+            size.y
+        })
+    }
+
+    /// Records that the row `key`'s kept height was measured under `inputs` (none: it is measured again next run).
+    pub(super) fn measured_under(&mut self, key: u64, inputs: Option<RowInputs>) {
+        match inputs {
+            Some(inputs) => self.measured.insert(key, inputs),
+            None => self.measured.remove(&key),
+        };
     }
 
     /// The largest row's size the last measure found, while one is kept.
@@ -601,9 +682,10 @@ pub(crate) mod counts {
         pub(super) static WIDEST: Log = const { RefCell::new(Vec::new()) };
         pub(super) static ROW_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(super) static ROW_MEASURES: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static ROW_ITEMS: Log = const { RefCell::new(Vec::new()) };
     }
 
-    pub(super) fn count(log: &'static LocalKey<Log>, id: Id) {
+    pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
         log.with(|log| {
             let mut log = log.borrow_mut();
             match log.iter_mut().find(|(held, _)| *held == id) {
@@ -623,6 +705,12 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_row_builds() -> Vec<(Id, u32)> {
         ROW_BUILDS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The band rows the item fn built to be shown since the last take, by item id, with how many times.
+    #[doc(hidden)]
+    pub fn take_row_items() -> Vec<(Id, u32)> {
+        ROW_ITEMS.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The auto rows whose height was measured since the last take, with how many times.

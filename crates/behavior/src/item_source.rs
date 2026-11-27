@@ -124,6 +124,14 @@ pub trait ItemSource<K>: DisplayOrder<K> {
     fn sub_row(&self, _at: usize) -> Option<usize> {
         None
     }
+
+    /// A number that changes whenever anything the item fn builds for entry `at` changes, apart from what the
+    /// collection hands it (the row's state, rect, cells, position and depth); `None` when the source does not report.
+    /// With a version, a band row whose version and collection inputs hold keeps its node without the item fn being
+    /// called, measured or keyed; without one, the row is built every time the collection's content runs.
+    fn row_version(&self, _at: usize) -> Option<u64> {
+        None
+    }
 }
 
 /// `DisplayOrder` as the key-free outline the navigation core steps over.

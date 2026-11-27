@@ -9,7 +9,7 @@
 
 use super::drag::Drags;
 use super::header::HeaderMemory;
-use super::measure::{RowSizes, collect_cells};
+use super::measure::{KeptRow, RowSizes, collect_cells};
 use super::members::Member;
 use super::{Held, ItemsHooks, LastLayout, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
@@ -29,9 +29,11 @@ use crate::runtime::env::{AppValues, Env, ItemFacts};
 use crate::runtime::focus;
 use crate::runtime::memory::{MemoryStage, sub};
 use crate::style::ComponentStyle as _;
+use craft_behavior::layout_memory::measure_tolerance;
 use craft_behavior::{Axis, CancelReason, EditEvent, Intent, ItemLayout, Mixed, Proposal, ScrollPos, SelectionModel, Sense};
 use craft_keymap::Chord;
 use craft_ui_rt::{Pos2, Rect, Vec2};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -372,6 +374,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         if let Some(velocity) = self.glide.take() {
             crate::contract::rt::scroll::glide(ui.build_cx(), id, velocity);
         }
+        let mut next_kept = HashMap::new();
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -386,6 +389,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     run.is_multiple_of(2) && !self.source.is_section(at)
                 };
                 let (known_state, mut flags) = self.known_row(at, &known, odd);
+                // What the measure step measured the row under: its known state, before this pass's gestures.
+                let measuring = (layout.is_auto(at) && !layout.auto_widths()).then(|| (known_state.clone(), flags));
                 // Hover is the row's own `Hovered` fact, read in its paint: never a row fact, so a hover runs nothing.
                 let state = RowState {
                     dragging: self.drags.grabbed.as_ref() == Some(&key),
@@ -402,6 +407,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let position = self.row_position(at, columns.len(), tree);
                 let mut cells = Vec::new();
                 layout.cells(at, ScrollPos::default(), &mut cells);
+                let measure_inputs = measuring.and_then(|(known, known_flags)| {
+                    self.row_inputs(comp, at, (&known, known_flags), self.row_position(at, cells.len(), tree), &cells)
+                });
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
                 }
@@ -412,33 +420,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let shown_cells = cells.clone();
                 let toggle_keys: Vec<craft_behavior::ColumnKey> = self.header.toggle_columns().map(|(key, _)| key).collect();
                 let closed_toggles: Vec<craft_behavior::ColumnKey> = toggle_keys.iter().filter(|key| !self.toggle_open(at, key)).cloned().collect();
-                let mut icx = ItemCx {
-                    key: &key,
-                    at,
-                    rect: row,
-                    row: state.clone(),
-                    depth: self.source.depth(at),
-                    set: position,
-                    row_index: at,
-                    row_count: len,
-                    column_count: columns.len(),
-                    env: cx.core.env,
-                    id: sub(item_id, "item"),
-                    cells,
-                    grid: grid.as_ref(),
-                    tip: None,
-                    detail: None,
-                    openers: Vec::new(),
-                    item: item_id,
-                    memory: &mut *cx.core.memory,
-                };
-                let item = (self.item)(&key, &mut icx);
-                let mut item = comp.dress(item, &state);
-                let tip = icx.tip.take();
-                let detail = icx.take_detail(layout.is_auto(at));
-                let openers = std::mem::take(&mut icx.openers);
-                drop(icx);
-                item = Props::id(item, item_id);
                 // A band row reports the toggles of the collection's toggle columns under its own cells; a member
                 // has no node to report them under.
                 let toggle_nodes = match facts {
@@ -458,11 +439,79 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     menu_open: state.menu_open,
                     toggle_nodes,
                 };
+                // The row's facts reach it before it is built: a change marks the row, and a marked row is built.
+                if let Some(facts) = facts {
+                    facts.put(ui.build_cx(), item_id, row_facts);
+                }
+                let hash = key_hash(&key);
+                let inputs = self.row_inputs(comp, at, (&state, flags), position, &cells);
+                macro_rules! item_cx {
+                    ($cells:expr) => {
+                        ItemCx {
+                            key: &key,
+                            at,
+                            rect: row,
+                            row: state.clone(),
+                            depth: self.source.depth(at),
+                            set: position,
+                            row_index: at,
+                            row_count: len,
+                            column_count: columns.len(),
+                            env: cx.core.env,
+                            id: sub(item_id, "item"),
+                            cells: $cells,
+                            grid: grid.as_ref(),
+                            tip: None,
+                            detail: None,
+                            openers: Vec::new(),
+                            item: item_id,
+                            memory: &mut *cx.core.memory,
+                        }
+                    };
+                }
+                // A band row whose source version and collection inputs hold since its last build keeps its node,
+                // unbuilt (15.5): no item fn, no measure, no key. What the collection reads of its output is what
+                // that build left.
+                if facts.is_some()
+                    && fit.is_none()
+                    && !state.renaming
+                    && let Some(inputs) = &inputs
+                    && let Some(kept) = self.sizes.kept.get(&hash).filter(|kept| kept.inputs == *inputs && kept.rect == row).cloned()
+                    && crate::contract::rt::run::keep_row(ui, item_id, row)
+                {
+                    #[cfg(debug_assertions)]
+                    {
+                        let mut icx = item_cx!(cells);
+                        let built = Props::id(comp.dress((self.item)(&key, &mut icx), &state), item_id);
+                        drop(icx);
+                        debug_assert!(
+                            crate::contract::rt::run::kept_row_key_holds(ui, item_id, built),
+                            "a band row kept by its source's row_version builds another row: the version misses one of its inputs"
+                        );
+                    }
+                    self.slow_click_label(&key, kept.label);
+                    shown_rows.push(ShownRow::new(key.clone(), item_id, row, shown_cells));
+                    if let Some(shown) = shown_rows.last_mut() {
+                        shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, kept.openers.clone());
+                    }
+                    next_kept.insert(hash, kept);
+                    continue;
+                }
+                let mut icx = item_cx!(cells);
+                #[cfg(feature = "testing")]
+                super::measure::counts::count(&super::measure::counts::ROW_ITEMS, item_id);
+                let item = (self.item)(&key, &mut icx);
+                let mut item = comp.dress(item, &state);
+                let tip = icx.tip.take();
+                let detail = icx.take_detail(layout.is_auto(at));
+                let openers = std::mem::take(&mut icx.openers);
+                drop(icx);
+                item = Props::id(item, item_id);
+                let kept_openers = inputs.as_ref().map(|_| openers.clone());
                 // An auto row takes the height its measure gives at the row's width; a kept row answers from its size
                 // cache and runs nothing. A height other than the layout's moves the rows after it: the collection
                 // builds again in this frame, laid out by the new heights.
                 let mut row = row;
-                let hash = key_hash(&key);
                 if layout.auto_widths() {
                     let widths = Vec2::new(item.measure_in(ui, Proposal::Ideal).x, item.measure_in(ui, Proposal::Min).x);
                     self.sizes.keep_shown_widths(hash, widths);
@@ -472,12 +521,21 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     row = wide;
                 }
                 if layout.is_auto(at) && detail.is_none() {
-                    let measured = item.measure_in(ui, Proposal::Width(row.width())).y;
-                    self.sizes.keep_shown_height(hash, Vec2::new(row.width(), measured));
-                    let fit = rows::fits(&item).then_some(row.width());
-                    if self.sizes.keep_shown_fit(hash, fit) {
-                        Arc::make_mut(&mut layout).set_fit(at, fit);
-                    }
+                    // The height the measure step took at this width serves: the row is not measured twice.
+                    let tolerance = measure_tolerance(ui.pixels_per_point());
+                    let measured = match self.sizes.height_at(hash, row.width(), measure_inputs.as_ref(), tolerance) {
+                        Some(height) => height,
+                        None => {
+                            let measured = item.measure_in(ui, Proposal::Width(row.width())).y;
+                            self.sizes.keep_shown_height(hash, Vec2::new(row.width(), measured));
+                            self.sizes.measured_under(hash, measure_inputs);
+                            let fit = rows::fits(&item).then_some(row.width());
+                            if self.sizes.keep_shown_fit(hash, fit) {
+                                Arc::make_mut(&mut layout).set_fit(at, fit);
+                            }
+                            measured
+                        }
+                    };
                     if measured != row.height() {
                         let held = Arc::make_mut(&mut layout);
                         held.set_height(at, measured);
@@ -497,7 +555,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     members.push(Member { at, key, item, row, clip: rect, flags, position, renaming: state.renaming, openers, shown });
                     continue;
                 };
-                facts.put(ui.build_cx(), item_id, row_facts);
+                let has_detail = detail.is_some();
                 let out = match tip {
                     Some(tip) => item.show_at_with_tip(ui, row, tip),
                     None => item.show_at(ui, row),
@@ -521,6 +579,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, openers);
                 }
                 self.report_item_output(cx.core, id, &key, out);
+                if let (Some(inputs), Some(openers)) = (inputs, kept_openers)
+                    && !has_detail
+                {
+                    next_kept.insert(hash, KeptRow { inputs, rect: row, label, openers });
+                }
                 if state.renaming {
                     self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
                 }
@@ -538,6 +601,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 });
             }
         });
+        if !ui.is_measuring() {
+            self.sizes.kept = next_kept;
+        }
         if C::MEMBERS {
             Env::run_in(ui, base_env, |ui| self.show_members(comp, ui, cx, ((&ctx, id, rtl), env), members, &mut shown_rows));
         }

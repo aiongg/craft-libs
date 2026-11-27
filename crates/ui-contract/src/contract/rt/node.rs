@@ -3,7 +3,7 @@
 
 use std::any::Any;
 
-use craft_behavior::{EditorInput, Intent, PartRef, PressStart};
+use craft_behavior::{EditorInput, Intent, PartRef, PressStart, Proposal};
 use craft_keymap::Chord;
 use craft_ui_rt::{
     AccessCx, Constraints, DisplayList, DragData, DragOutcome, DropPhase, Element, Event, EventCx, Gesture, Handled, HitShape, ImePurpose,
@@ -466,7 +466,7 @@ pub(crate) struct Variant {
 
 /// The rooms a node's size cache keeps: a measuring run's and the real run's, and one more for a
 /// fill whose share moved.
-const SIZE_CACHE_ROOMS: usize = 3;
+const SIZE_CACHE_ROOMS: usize = 4;
 
 /// A part `parts` declared, kept as a hit shape in the node's coordinates. Paint records it with
 /// `id` as its ui-rt part id, so the presses that go down on it carry that id.
@@ -533,10 +533,11 @@ pub(crate) struct Kept {
     pub(crate) placed: Vec<Placed>,
     /// A scope's returned value.
     pub(crate) value: Option<Box<dyn Any>>,
-    /// The node size cache: the size the node takes in each room it was measured or shown in since
-    /// its last run. It holds while the node keeps its key and carries no mark: a measuring run
-    /// asks a kept node for its size here instead of running it.
-    pub(crate) sizes: smallvec::SmallVec<[(Vec2, Vec2); 2]>,
+    /// The node size cache: the size the node takes for each proposal and room it was measured or
+    /// shown in since its last run. It holds while the node keeps its key and carries no mark: a
+    /// measuring run asks a kept node for its size here instead of running it. A measure fills it
+    /// through a shared borrow (`measure_under` reaches the node only by `peek`).
+    pub(crate) sizes: std::cell::RefCell<smallvec::SmallVec<[(Proposal, Vec2, Vec2); SIZE_CACHE_ROOMS]>>,
     /// A container's last measurement of its body, reused while its key, room and content are
     /// unchanged.
     pub(crate) plan: Option<super::container::Plan>,
@@ -665,7 +666,7 @@ impl Kept {
             queue: Vec::new(),
             placed: Vec::new(),
             value: None,
-            sizes: smallvec::SmallVec::new(),
+            sizes: Default::default(),
             plan: None,
             body: super::container::BodyKept::default(),
             body_memory: Default::default(),
@@ -708,21 +709,29 @@ impl Kept {
         }
     }
 
-    /// The size cached for `room`.
-    pub(crate) fn cached(&self, room: Vec2) -> Option<Vec2> {
-        self.sizes.iter().find(|(r, _)| *r == room).map(|(_, size)| *size)
+    /// The size cached for `proposal` in `room`.
+    pub(crate) fn cached(&self, proposal: Proposal, room: Vec2) -> Option<Vec2> {
+        self.sizes.borrow().iter().find(|(p, r, _)| *p == proposal && *r == room).map(|(_, _, size)| *size)
     }
 
-    /// Caches `size` for `room`, keeping the newest few rooms.
-    pub(crate) fn cache(&mut self, room: Vec2, size: Vec2) {
-        if let Some(entry) = self.sizes.iter_mut().find(|(r, _)| *r == room) {
-            entry.1 = size;
+    /// Caches `size` for `proposal` in `room`, keeping the newest few.
+    pub(crate) fn cache(&self, proposal: Proposal, room: Vec2, size: Vec2) {
+        let mut sizes = self.sizes.borrow_mut();
+        if let Some(entry) = sizes.iter_mut().find(|(p, r, _)| *p == proposal && *r == room) {
+            entry.2 = size;
             return;
         }
-        if self.sizes.len() == SIZE_CACHE_ROOMS {
-            self.sizes.remove(0);
+        if sizes.len() == SIZE_CACHE_ROOMS {
+            sizes.remove(0);
         }
-        self.sizes.push((room, size));
+        sizes.push((proposal, room, size));
+    }
+
+    /// Keeps only `size`, the size a run took for `proposal` in `room`: a run clears what earlier runs measured.
+    pub(crate) fn reset_sizes(&self, proposal: Proposal, room: Vec2, size: Vec2) {
+        let mut sizes = self.sizes.borrow_mut();
+        sizes.clear();
+        sizes.push((proposal, room, size));
     }
 
     /// Places the children where the last build laid them out, moved by `shift` (a scroll body's

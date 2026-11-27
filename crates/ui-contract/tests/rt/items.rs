@@ -37,6 +37,29 @@ impl DisplayOrder<usize> for Count {
     }
 }
 
+/// `n` rows whose source reports a version per row (`ItemSource::row_version`): the rows' content never changes.
+struct Versioned(usize);
+
+impl DisplayOrder<usize> for Versioned {
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn key(&self, at: usize) -> usize {
+        at
+    }
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.0).then_some(*key)
+    }
+}
+
+impl ItemSource<usize> for Versioned {
+    fn row_version(&self, _at: usize) -> Option<u64> {
+        Some(1)
+    }
+}
+
 impl ItemSource<usize> for Count {}
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +172,8 @@ struct App {
     pending: Option<craft_ui::contract::PendingDrop<usize>>,
     visible: std::ops::Range<usize>,
     auto_scrolling: bool,
+    /// The source reports row versions.
+    versioned: bool,
 }
 
 fn app_ui(ui: &mut Ui, app: &mut App) {
@@ -166,7 +191,9 @@ fn app_ui(ui: &mut Ui, app: &mut App) {
         items,
         selection: Some(Bind::bound(&mut app.selection)),
     };
-    let out = list.show_items(ui, &Count(app.rows), &mut |_, _| {
+    let (count, versioned) = (Count(app.rows), Versioned(app.rows));
+    let source: &dyn ItemSource<usize> = if app.versioned { &versioned } else { &count };
+    let out = list.show_items(ui, source, &mut |_, _| {
         calls.set(calls.get() + 1);
         Row { common: Common::new() }
     });
@@ -214,6 +241,7 @@ fn app(rows: usize) -> App {
         pending: None,
         visible: 0..0,
         auto_scrolling: false,
+        versioned: false,
     }
 }
 
@@ -256,6 +284,36 @@ fn select_runs_the_list_and_the_rows_whose_facts_moved() {
     let moved = input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_up(other));
     assert_eq!(app.selection.lead, Some(5));
     assert_eq!(moved.frame.runs, 3, "the list, row 3 (deselected) and row 5 (selected) run: {moved:?}");
+}
+
+/// The rows the item fn built to show in a click on row `at` (press and release), and the list runs of the release.
+fn click_builds(rig: &mut Rig<RecordingRenderer>, app: &mut App, at: usize) -> (u32, u32) {
+    let at = row_center(app, at);
+    input(rig, app, craft_ui_platform_headless::Input::mouse_move(at));
+    let _ = craft_ui::contract::take_row_items();
+    input(rig, app, craft_ui_platform_headless::Input::mouse_down(at));
+    let up = input(rig, app, craft_ui_platform_headless::Input::mouse_up(at));
+    (craft_ui::contract::take_row_items().iter().map(|(_, n)| n).sum(), up.frame.runs)
+}
+
+#[test]
+fn a_select_builds_only_the_rows_whose_inputs_moved_when_the_source_reports_versions() {
+    for rows in [20, 600] {
+        let mut plain = app(rows);
+        let mut plain_rig = rig(&mut plain);
+        let (unversioned, _) = click_builds(&mut plain_rig, &mut plain, 5);
+        let mut app = app(rows);
+        app.versioned = true;
+        let mut rig = rig(&mut app);
+        let (first, runs) = click_builds(&mut rig, &mut app, 3);
+        assert_eq!(app.selection.lead, Some(3));
+        assert_eq!(runs, 2, "{rows} rows: the list and row 3 run");
+        assert!(first <= 2, "{rows} rows: the item fn builds row 3 alone (once per round it runs in), not the band: {first}");
+        let (second, _) = click_builds(&mut rig, &mut app, 5);
+        assert_eq!(app.selection.lead, Some(5));
+        assert!(second <= 4, "{rows} rows: rows 3 and 5 are built, the other band rows are kept unbuilt: {second}");
+        assert!(unversioned > 4 * second.max(1), "{rows} rows: without versions every band row is built ({unversioned}), with them {second}");
+    }
 }
 
 #[test]

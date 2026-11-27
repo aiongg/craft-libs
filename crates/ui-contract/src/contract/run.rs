@@ -7,6 +7,7 @@ use super::steps;
 use super::{Component, CxCore, Internal, PaintUi, Resolved, Show, Validity};
 use crate::contract::Id;
 use crate::contract::rt::Pointer;
+use crate::contract::rt::node::ComponentNode;
 use crate::primitives::{Canvas, FaceRecord, PaintRecord, PartResult};
 use crate::runtime::access::{Access, Role};
 use crate::runtime::commands::ResolvedCommand;
@@ -406,12 +407,26 @@ pub(crate) fn measure_under<C: Component>(
     };
     let common = std::mem::take(comp.common_mut(Internal::new()));
     let room = ui.flow.room();
-    if proposal == Proposal::Ideal
-        && let (Some(id), Some(Some(node))) = (id, ui.flow.measuring)
-        && let Some(kept) = ui.cx.peek::<crate::contract::rt::node::ComponentNode>(node, id.value())
-        && crate::contract::rt::run::holds(kept.local, crate::contract::rt::key::component_key(comp, &common), kept.state)
-        && let Some(size) = kept.local.cached(room)
-    {
+    // A component given its own id (a collection's row) measures as the node that id reconciles.
+    let id = id.or(match &common.id {
+        crate::contract::IdSource::Id(id) => Some(*id),
+        _ => None,
+    });
+    // The node this show would reconcile, while it holds its key: it answers every proposal it measured since its
+    // last run from its size cache, and caches what this measure finds.
+    let under = ui.flow.measuring.unwrap_or_else(|| Some(ui.cx.node()));
+    let kept_at = match (id, under) {
+        (Some(id), Some(parent))
+            if ui.cx.peek::<ComponentNode>(parent, id.value()).is_some_and(|kept| {
+                crate::contract::rt::run::holds(kept.local, crate::contract::rt::key::component_key(comp, &common), kept.state)
+            }) =>
+        {
+            Some((parent, id.value()))
+        }
+        _ => None,
+    };
+    let kept = |ui: &crate::contract::Ui<'_, '_>| kept_at.and_then(|(parent, key)| ui.cx.peek::<ComponentNode>(parent, key));
+    if let Some(size) = kept(ui).and_then(|kept| kept.local.cached(proposal, room)) {
         *comp.common_mut(Internal::new()) = common;
         return size;
     }
@@ -429,6 +444,9 @@ pub(crate) fn measure_under<C: Component>(
         let content = comp.measure(&steps::measure_cx::<C>(&input, &style, &resolved, value.value.as_deref()));
         steps::measure(&*style, &input, content, Vec2::ZERO, &resolved)
     };
+    if let Some(kept) = kept(ui) {
+        kept.local.cache(proposal, room, size);
+    }
     *comp.common_mut(Internal::new()) = common;
     size
 }
