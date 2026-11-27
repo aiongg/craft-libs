@@ -276,6 +276,11 @@ impl RowFacts {
         }
     }
 
+    /// Keeps row `id`'s facts as they are: a row that a reach of the collection keeps without building it.
+    pub(crate) fn keep(&self, id: Id) {
+        self.0.borrow_mut().shown.push(id);
+    }
+
     /// Sets the flags of row `id`'s cells (a sheet's `SELECTED` and `LEAD` by column position) before the row is
     /// shown: a change marks the row, the same flags mark nothing.
     pub(crate) fn put_cells(&self, cx: &mut BuildCx<'_>, id: Id, flags: Vec<(u64, Flags)>) {

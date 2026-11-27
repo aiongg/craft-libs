@@ -87,7 +87,7 @@ mod lead;
 mod measure;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use measure::counts::{take_row_builds, take_row_measures, take_widest_runs};
+pub use measure::counts::{take_row_builds, take_row_measures, take_rows_placed, take_widest_runs};
 pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;
@@ -256,6 +256,9 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     renaming_at_read: Option<C::Key>,
     renaming: Renaming<C::Key>,
     ended_rename: bool,
+    /// This reach of the collection only reaches the marked nodes below it (`ShapeHooks::reach`): step 5 measures no
+    /// row ahead, and the content builds only the band rows on the path.
+    reach: bool,
     /// The editor of the rename that ended still held focus, so focus goes back to the collection.
     refocus: bool,
     /// What the collection measured of its rows, read from its node's memory at step 4 and kept at step 15.
@@ -333,6 +336,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             lead: Lead::default(),
             renaming: Renaming::default(),
             ended_rename: false,
+            reach: false,
             refocus: false,
             sizes: measure::RowSizes::default(),
             header: Header::default(),

@@ -195,6 +195,11 @@ pub(crate) fn show_scope<R: Clone + 'static>(
                 flow.allocate(Some(cx.node()), kept.size, false);
                 return Some(Shown { value, fresh: false });
             }
+            // Kept but for a marked node under it: its content runs only to reach that node, on the inputs of its
+            // last run.
+            if scope.memo.is_some() && shown && !state.must_run() && state.path && kept.place == place {
+                cx.reach_only();
+            }
             cx.count_scope();
             if state.new {
                 cx.mark_changed();

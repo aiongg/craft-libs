@@ -2,8 +2,10 @@
 //! `Tracked` tree, as the experiment's glue and PhotoCraft's dock do): a hover repaints the rows it leaves and enters
 //! and runs nothing, a select runs the same nodes at any list length and one row more when it moves the selection, a
 //! footer click adds one layer at the same cost at any list length, and an idle window runs no frame once the
-//! thumbnails have landed. Every count assertion is a relation between counts, never a time. A row's eye flips its
-//! layer from a click and from an assistive technology's click on the toggle under the row's cell.
+//! thumbnails have landed. A round that marks only a node under the panel (a footer button's click, a pressed row)
+//! reaches it through the memoized view and builds only the band rows on its path. Every count assertion is a relation
+//! between counts, never a time. A row's eye flips its layer from a click and from an assistive technology's click on
+//! the toggle under the row's cell.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -191,6 +193,52 @@ fn a_footer_click_adds_one_layer_at_the_same_cost_at_any_length() {
         runs.push(added.frame.runs);
     }
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 100 and 600 layers");
+}
+
+#[test]
+fn a_footer_click_builds_no_row_until_its_layer_lands() {
+    // The release runs the button alone: the panel's view reaches it and the list keeps every band row. The new layer
+    // the view then adds reruns the view, whose list builds the band from the new tree.
+    let mut costs = Vec::new();
+    for n in [20, 100, 600] {
+        let mut h = panel(n);
+        let target = h.get_by_label("New Layer");
+        h.press(&target);
+        let _ = craft_ui_panels::contract::take_rows_placed();
+        h.release(&target);
+        let released = h.last_report();
+        let placed = craft_ui_panels::contract::take_rows_placed();
+        let builds: u32 = placed.iter().map(|(_, times)| times).sum();
+        // Of the release's rounds, only the ones after the edit build the band, once each.
+        assert!(
+            builds < 3 * placed.len() as u32,
+            "N={n}: the button's round builds no row, only the later rounds build the band: {placed:?} {released:?}"
+        );
+        costs.push(released.frame.rounds);
+    }
+    // A 20-layer list holds fewer rows than the band, so only the longer lists move their band on the insertion.
+    assert_eq!(costs[1], costs[2], "a footer click takes the same rounds at 100 and 600 layers");
+}
+
+#[test]
+fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
+    // The press runs the list once (it takes the press), which builds the band; the rounds after it mark only the
+    // pressed row, which the panel's view reaches alone.
+    let mut costs = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = row(&h, "Layer 3");
+        h.hover(&target);
+        let _ = craft_ui_panels::contract::take_rows_placed();
+        h.press(&target);
+        let pressed = h.last_report();
+        let placed = craft_ui_panels::contract::take_rows_placed();
+        let again: Vec<_> = placed.iter().filter(|(_, times)| *times > 1).collect();
+        assert!(pressed.frame.rounds > 1, "N={n}: the pressed row takes its facts in a later round: {pressed:?}");
+        assert!(again.len() <= 1, "N={n}: only the pressed row is built in the later rounds: {again:?} of {placed:?}");
+        costs.push((pressed.frame.rounds, again.len()));
+    }
+    assert_eq!(costs[0], costs[1], "a row press takes the same rounds and builds the same rows again at 20 and 600 layers");
 }
 
 #[test]

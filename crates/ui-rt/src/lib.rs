@@ -48,7 +48,7 @@ mod tree;
 mod window;
 
 pub use access::{AccessCx, AccessEntry, Politeness as AnnouncePoliteness, access_sub_id};
-pub use build::{BuildCx, InlineState, Peek};
+pub use build::{BuildCx, InlineState, KeyedChild, Peek};
 pub use cursor::PaintedPointer;
 pub use display::{
     Clip, Dash, DisplayList, Fill, FillRule, Filter, ImageChange, ImageKey, ImageOptions, ImageStore, Item, Media, Mesh, RgbaImage, Stroke,

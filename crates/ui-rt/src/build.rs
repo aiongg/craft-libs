@@ -22,8 +22,11 @@ pub struct BuildCx<'a> {
     layered: Vec<NodeId>,
     pos: u32,
     scope: Option<(u64, u32)>,
-    /// Set by [`BuildCx::keep_children`]: the build leaves the node's children as they were.
-    keep: bool,
+    /// What the build does with the children it does not reach ([`BuildCx::keep_children`],
+    /// [`BuildCx::keep_unreached`]).
+    leave: Leave,
+    /// The build only reaches the marked nodes below this node ([`BuildCx::reaching`]).
+    reach: bool,
     /// The frame's text engine, under an inline root: content built inline measures its text in
     /// the build.
     text: Option<&'a mut dyn TextEngine>,
@@ -41,6 +44,25 @@ pub struct InlineState {
     pub marked: bool,
     /// It carried `PATH`: a node it owns is marked, so its content must be reached.
     pub path: bool,
+}
+
+/// What a build does with the node's children it does not reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leave {
+    /// They go.
+    Go,
+    /// Every child stays as it was; the build reconciles none ([`BuildCx::keep_children`]).
+    KeepAll,
+    /// They stay where they were; the ones it reaches are reconciled ([`BuildCx::keep_unreached`]).
+    KeepUnreached,
+}
+
+/// An inline child of the building node, found by its key ([`BuildCx::keyed_child`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyedChild {
+    pub node: NodeId,
+    /// It is marked, or a node it owns is: the build must reach it.
+    pub on_path: bool,
 }
 
 /// What an inline node kept, read without reconciling it ([`BuildCx::peek`]).
@@ -443,8 +465,19 @@ impl BuildCx<'_> {
         let old = std::mem::take(&mut node.children);
         let old_layered = std::mem::take(&mut node.layered);
         let text = self.text.as_deref_mut().map(|t| -> &mut dyn TextEngine { t });
-        let mut cx =
-            BuildCx { rt: &mut *self.rt, node: id, window, children: Vec::new(), layered: Vec::new(), pos: 0, scope: None, keep: false, text };
+        let reach = self.reach && !state.must_run();
+        let mut cx = BuildCx {
+            rt: &mut *self.rt,
+            node: id,
+            window,
+            children: Vec::new(),
+            layered: Vec::new(),
+            pos: 0,
+            scope: None,
+            leave: Leave::Go,
+            reach,
+            text,
+        };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
             Some(local) => local,
@@ -452,10 +485,10 @@ impl BuildCx<'_> {
         };
         cx.rt.tree.nodes.get_mut(&id).expect("the node was just reconciled").building = true;
         let out = f(local, state, &mut cx);
-        let BuildCx { children, layered, keep, .. } = cx;
-        finish_children(self.rt, id, old, old_layered, children, layered, keep);
+        let BuildCx { children, layered, leave, .. } = cx;
+        finish_children(self.rt, id, old, old_layered, children, layered, leave);
         if !self.rt.hosted.is_empty() {
-            self.rt.settle_hosted(id, keep);
+            self.rt.settle_hosted(id, leave != Leave::Go);
         }
         if let Some(node) = self.rt.tree.nodes.get_mut(&id) {
             node.building = false;
@@ -478,17 +511,14 @@ impl BuildCx<'_> {
         Some(Peek { node: id, local, state })
     }
 
-    /// Keeps the inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, as it is and without
-    /// reaching it, where that call would place it among this build's children: an owner whose content is kept keeps
-    /// the children it reconciled in its last build one by one, while it reaches others (its layer children). Returns
-    /// false, and keeps nothing, when no such child exists.
-    pub fn keep_keyed(&mut self, key: impl Hash) -> bool {
+    /// The inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, and whether it is on the path
+    /// of this build: marked itself (`BUILD`) or owning a marked node (`PATH`). A build that only reaches the marked
+    /// nodes below ([`BuildCx::reaching`]) reaches the children on its path and keeps the others
+    /// ([`BuildCx::keep_unreached`]). `None` when no such child exists.
+    pub fn keyed_child(&self, key: impl Hash) -> Option<KeyedChild> {
         let id = self.node.child(ChildKey::Keyed(hash_key(&key), 0));
-        let kept = self.rt.tree.nodes.get(&id).is_some_and(|node| node.inline && node.parent == Some(self.node));
-        if kept {
-            self.children.push(id);
-        }
-        kept
+        let node = self.rt.tree.nodes.get(&id).filter(|node| node.inline && node.parent == Some(self.node))?;
+        Some(KeyedChild { node: id, on_path: node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) })
     }
 
     /// The inline child of this node on `layer` that `inline_layer(layer, key, ..)` reconciles, when
@@ -582,7 +612,31 @@ impl BuildCx<'_> {
     /// content is kept. Call it before reconciling any child.
     pub fn keep_children(&mut self) {
         debug_assert!(self.children.is_empty() && self.layered.is_empty(), "keep_children after reconciling a child");
-        self.keep = true;
+        self.leave = Leave::KeepAll;
+    }
+
+    /// The build keeps the children and layer children it does not reach, where they were, and reconciles the ones
+    /// it reaches: a node that reaches only the children on its path ([`BuildCx::keyed_child`]). A kept child
+    /// that is still on the path when the build ends (a marked node the build did not reach) makes this node build
+    /// again in a later round of the frame.
+    pub fn keep_unreached(&mut self) {
+        self.leave = Leave::KeepUnreached;
+    }
+
+    /// Whether this build only reaches the marked nodes below this node: an owner up the tree runs again although
+    /// nothing it reads changed and its key and place held (a memo scope reached through `PATH`,
+    /// [`BuildCx::reach_only`]), and neither this node nor any owner between them is new, moved or marked. What the
+    /// node builds from its owner's inputs is then what its last build had, so a node reached this way may keep
+    /// every child that is not on the path ([`BuildCx::keyed_child`]).
+    pub fn reaching(&self) -> bool {
+        self.reach
+    }
+
+    /// Declares that this build only reaches the marked nodes below this node: it runs again only because a node
+    /// under it is marked (`PATH`), while nothing it read changed and its key and place held. The inline children
+    /// it reconciles that are neither new, moved nor marked build with [`BuildCx::reaching`] true.
+    pub fn reach_only(&mut self) {
+        self.reach = true;
     }
 
     /// Whether this node's window sends an access tree. A node builds its access node only then;
@@ -820,6 +874,21 @@ fn reconcile<E: Element>(rt: &mut Runtime, id: NodeId, parent: NodeId, owner: No
     rt.tree.nodes.get_mut(&id).and_then(|n| n.outbox.take()).and_then(|b| b.downcast::<E::Output>().ok()).map(|b| *b).unwrap_or_default()
 }
 
+/// The children of a build that kept the ones it did not reach: the old list, then the reached ones it did not hold.
+fn merge_reached(mut old: Vec<NodeId>, new: Vec<NodeId>) -> Vec<NodeId> {
+    if old.len() > 16 {
+        let held: IdSet = old.iter().copied().collect();
+        old.extend(new.into_iter().filter(|child| !held.contains(child)));
+    } else {
+        for child in new {
+            if !old.contains(&child) {
+                old.push(child);
+            }
+        }
+    }
+    old
+}
+
 fn gone(old: Vec<NodeId>, new: &[NodeId]) -> Vec<NodeId> {
     if old.as_slice() == new {
         return Vec::new();
@@ -853,14 +922,15 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
         layered: Vec::with_capacity(old_layered.len()),
         pos: 0,
         scope: None,
-        keep: false,
+        leave: Leave::Go,
+        reach: false,
         text: None,
     };
     el.build(&mut cx);
-    let BuildCx { children, layered, keep, .. } = cx;
-    finish_children(rt, id, old, old_layered, children, layered, keep);
+    let BuildCx { children, layered, leave, .. } = cx;
+    finish_children(rt, id, old, old_layered, children, layered, leave);
     if !rt.hosted.is_empty() {
-        rt.settle_hosted(id, keep);
+        rt.settle_hosted(id, leave != Leave::Go);
     }
     if let Some(node) = rt.tree.nodes.get_mut(&id) {
         node.element = Some(el);
@@ -894,18 +964,19 @@ fn build_root<R>(
     let old_layered = std::mem::take(&mut node.layered);
     // A reborrow for the build alone: the engine outlives this call, the build's borrow of `rt` must not.
     let text = text.map(|t| -> &mut dyn TextEngine { t });
-    let mut cx = BuildCx { rt, node: id, window, children: Vec::new(), layered: Vec::new(), pos: 0, scope: None, keep: false, text };
+    let mut cx =
+        BuildCx { rt, node: id, window, children: Vec::new(), layered: Vec::new(), pos: 0, scope: None, leave: Leave::Go, reach: false, text };
     // Creates the root's `Local` on the first build; the element's own build adds nothing.
     el.build(&mut cx);
     let out = content(window, &mut cx);
-    let BuildCx { children, layered, keep, .. } = cx;
+    let BuildCx { children, layered, leave, .. } = cx;
     if let Some(node) = rt.tree.nodes.get_mut(&id) {
         node.element = Some(el);
     }
-    let changed = !keep && (children != old || layered != old_layered);
-    finish_children(rt, id, old, old_layered, children, layered, keep);
+    let changed = leave == Leave::Go && (children != old || layered != old_layered);
+    finish_children(rt, id, old, old_layered, children, layered, leave);
     if !rt.hosted.is_empty() {
-        rt.settle_hosted(id, keep);
+        rt.settle_hosted(id, leave != Leave::Go);
     }
     if changed {
         rt.tree.mark_layout(id);
@@ -913,16 +984,36 @@ fn build_root<R>(
     Some(out)
 }
 
-/// Stores a build's children on `id` and drops the old ones it did not reach; with `keep`, the old
-/// lists stay.
-fn finish_children(rt: &mut Runtime, id: NodeId, old: Vec<NodeId>, old_layered: Vec<NodeId>, new: Vec<NodeId>, new_layered: Vec<NodeId>, keep: bool) {
-    let (new, new_layered) = if keep {
-        (old, old_layered)
-    } else {
-        for child in gone(old, &new).into_iter().chain(gone(old_layered, &new_layered)) {
-            rt.remove_subtree(child);
+/// Stores a build's children on `id` and drops the old ones it did not reach; with `KeepAll`, the old
+/// lists stay; with `KeepUnreached`, the old ones stay in their places and the new ones it reached
+/// follow them.
+fn finish_children(
+    rt: &mut Runtime,
+    id: NodeId,
+    old: Vec<NodeId>,
+    old_layered: Vec<NodeId>,
+    new: Vec<NodeId>,
+    new_layered: Vec<NodeId>,
+    leave: Leave,
+) {
+    let (new, new_layered) = match leave {
+        Leave::KeepAll => (old, old_layered),
+        Leave::KeepUnreached => {
+            let marked = |rt: &Runtime, child: &NodeId| {
+                rt.tree.nodes.get(child).is_some_and(|node| node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH))
+            };
+            // A kept child still on the path holds a marked node this build did not reach: the node builds again.
+            if old.iter().chain(&old_layered).any(|child| !new.contains(child) && !new_layered.contains(child) && marked(rt, child)) {
+                rt.tree.mark_build(id);
+            }
+            (merge_reached(old, new), merge_reached(old_layered, new_layered))
         }
-        (new, new_layered)
+        Leave::Go => {
+            for child in gone(old, &new).into_iter().chain(gone(old_layered, &new_layered)) {
+                rt.remove_subtree(child);
+            }
+            (new, new_layered)
+        }
     };
     if let Some(node) = rt.tree.nodes.get_mut(&id) {
         node.children = new;

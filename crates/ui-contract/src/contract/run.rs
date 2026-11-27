@@ -32,6 +32,11 @@ pub(crate) trait ShapeHooks<C: Component> {
         true
     }
 
+    /// Before step 5: whether this reach of the node only reaches the marked nodes below it (its node is kept and
+    /// its build is `BuildCx::reaching`). Its step 5 and `content` then take what its last run built for whatever
+    /// is not on the path: a collection measures no row ahead and builds only the rows on the path.
+    fn reach(&mut self, _reach: bool) {}
+
     /// Step 8: the sense of the node's own shape, from the component's.
     fn sense(&self, _comp: &C, own: Sense) -> Sense {
         own

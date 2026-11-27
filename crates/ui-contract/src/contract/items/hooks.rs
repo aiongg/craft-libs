@@ -36,6 +36,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
+    fn reach(&mut self, reach: bool) {
+        self.reach = reach;
+    }
+
     fn watches_presses(&self) -> bool {
         true
     }
@@ -372,7 +376,19 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         if let Some(velocity) = self.glide.take() {
             crate::contract::rt::scroll::glide(ui.build_cx(), id, velocity);
         }
+        // Reached only for the marked nodes below it, the collection builds the band rows on the path (and the renamed
+        // row, whose editor's input it takes) and keeps the others as their last build left them: their nodes, facts,
+        // places and openers.
+        let reach = self.reach && !C::MEMBERS && self.header.fit.is_none();
+        let mut row_openers = std::mem::take(&mut cx.core.memory.session::<RowOpeners>(sub(id, "openers")).0);
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
+            // The rows' content node is reached so too unless it is marked itself (a row it kept was still marked).
+            let keep_rows = reach && ui.build_cx().reaching();
+            if keep_rows {
+                ui.build_cx().keep_unreached();
+            } else {
+                row_openers.clear();
+            }
             for at in order {
                 if self.source.section_stop(at) {
                     continue;
@@ -399,12 +415,26 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 flags.set(crate::style::Flags::LEAD, state.lead && (focused || !comp.items().focus_on_press));
                 flags.set(crate::style::Flags::DRAGGING, state.dragging);
                 flags.set(crate::style::Flags::DROP_TARGET, state.drop_target);
-                let position = self.row_position(at, columns.len(), tree);
                 let mut cells = Vec::new();
                 layout.cells(at, ScrollPos::default(), &mut cells);
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
                 }
+                if keep_rows
+                    && !state.renaming
+                    && let Some(facts) = facts
+                    && let Some(kept) = ui.build_cx().keyed_child(item_id.value()).filter(|child| !child.on_path)
+                {
+                    facts.keep(item_id);
+                    ui.flow.place_at(Some(kept.node), row);
+                    let mut shown = ShownRow::new(key, item_id, row, cells);
+                    if let Some(openers) = row_openers.get(&item_id) {
+                        shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, openers.clone());
+                    }
+                    shown_rows.push(shown);
+                    continue;
+                }
+                let position = self.row_position(at, columns.len(), tree);
                 if sheet && let Some(facts) = facts {
                     facts.put_cells(ui.build_cx(), item_id, self.cell_flag_list(&placed, at, &columns, focused));
                 }
@@ -432,6 +462,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     item: item_id,
                     memory: &mut *cx.core.memory,
                 };
+                #[cfg(feature = "testing")]
+                super::measure::counts::count(&super::measure::counts::ROWS_PLACED, item_id);
                 let item = (self.item)(&key, &mut icx);
                 let mut item = comp.dress(item, &state);
                 let tip = icx.tip.take();
@@ -497,6 +529,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     members.push(Member { at, key, item, row, clip: rect, flags, position, renaming: state.renaming, openers, shown });
                     continue;
                 };
+                if openers.is_empty() {
+                    row_openers.remove(&item_id);
+                } else {
+                    row_openers.insert(item_id, openers.clone());
+                }
                 facts.put(ui.build_cx(), item_id, row_facts);
                 let out = match tip {
                     Some(tip) => item.show_at_with_tip(ui, row, tip),
@@ -541,6 +578,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         if C::MEMBERS {
             Env::run_in(ui, base_env, |ui| self.show_members(comp, ui, cx, ((&ctx, id, rtl), env), members, &mut shown_rows));
         }
+        cx.core.memory.session::<RowOpeners>(sub(id, "openers")).0 = row_openers;
         if moved && !ui.is_measuring() {
             ui.build_cx().rebuild();
         }
@@ -761,6 +799,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         }
     }
 }
+
+/// The opener parts each band row's item asked for (`ItemCx::part_opener`) when it was last built, by row id: a row
+/// that a reach keeps reports them with this pass's responses.
+#[derive(Clone, Default)]
+struct RowOpeners(std::collections::HashMap<Id, Vec<crate::contract::ItemOpener>>);
 
 /// The rename editor's end, and whether Escape ended it. The editor is a node of its own: it takes its keys and
 /// reports Escape as a cancel (`Component::ESCAPE`), so the collection reads both from its response.

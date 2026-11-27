@@ -252,7 +252,8 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     /// bounded room, at the offset step 4 read. It repeats while measured rows bring other unmeasured rows into view;
     /// each row is measured at most once.
     pub(super) fn measure_ahead(&mut self, comp: &C, at: &Measuring<'_, '_>, id: Id, layout: &mut C::ItemLayout, (width, room): (f32, Vec2)) {
-        if self.source.is_empty() {
+        // A reach keeps the rows its last run measured: their sizes come back from the size cache.
+        if self.source.is_empty() || self.reach {
             return;
         }
         let tolerance = measure_tolerance(at.with_ui(|ui| ui.pixels_per_point()));
@@ -601,9 +602,10 @@ pub(crate) mod counts {
         pub(super) static WIDEST: Log = const { RefCell::new(Vec::new()) };
         pub(super) static ROW_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(super) static ROW_MEASURES: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static ROWS_PLACED: Log = const { RefCell::new(Vec::new()) };
     }
 
-    pub(super) fn count(log: &'static LocalKey<Log>, id: Id) {
+    pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
         log.with(|log| {
             let mut log = log.borrow_mut();
             match log.iter_mut().find(|(held, _)| *held == id) {
@@ -623,6 +625,13 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_row_builds() -> Vec<(Id, u32)> {
         ROW_BUILDS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The band rows a collection's content built to show (its item fn called) since the last take, by item id, with
+    /// how many times.
+    #[doc(hidden)]
+    pub fn take_rows_placed() -> Vec<(Id, u32)> {
+        ROWS_PLACED.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The auto rows whose height was measured since the last take, with how many times.

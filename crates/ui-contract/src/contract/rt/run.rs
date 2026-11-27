@@ -255,6 +255,7 @@ pub(crate) fn show_shaped<C: Component>(
         let peeked = under.and_then(|u| ui.cx.peek::<ComponentNode>(u, child));
         let node = peeked.as_ref().map(|p| p.node);
         // A kept node answers from its size cache and hands the open column groups its captured reports.
+        hooks.reach(peeked.as_ref().is_some_and(|p| holds(p.local, key, p.state)) && ui.cx.reaching());
         let cached = peeked.filter(|p| !shaped && !begun.env.least && holds(p.local, key, p.state)).and_then(|p| {
             let size = p.local.cached(room)?;
             crate::layout::replay(&ui.ctx, &p.local.column_reports);
@@ -286,7 +287,9 @@ pub(crate) fn show_shaped<C: Component>(
                 let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
                 hooks.read(&mut component, &mut kept.memory, id, &begun.env);
                 // A shape's step 5 runs whenever the build reaches it: its content (a collection's rows)
-                // lays out from what step 5 found (15.4).
+                // lays out from what step 5 found (15.4). Reached only for the marked nodes below it, the
+                // shape keeps what is not on the path.
+                hooks.reach(kept_outputs && cx.reaching());
                 let cached = kept.cached(room).filter(|_| kept_outputs && !shaped);
                 let size = match cached {
                     Some(size) => size,
@@ -316,6 +319,7 @@ pub(crate) fn show_shaped<C: Component>(
                     }
                     return settle(component, kept, cx, rect, &begun, value, context);
                 }
+                hooks.reach(false);
                 let tokens = super::env::tokens(cx);
                 let capture = context.clone();
                 crate::layout::begin_capture(&capture);
@@ -1371,11 +1375,8 @@ fn reach_painted<C: Component>(
     (value, mixed): (Option<Arc<ValueOf<C>>>, bool),
 ) {
     let node = cx.node();
-    let marked = kept.shown.iter().any(|shown| cx.peek::<ComponentNode>(node, shown.id.value()).is_some_and(|p| p.state.marked || p.state.path));
-    if !marked {
-        for shown in &kept.shown {
-            cx.keep_keyed(shown.id.value());
-        }
+    if !kept.shown.iter().any(|shown| cx.keyed_child(shown.id.value()).is_some_and(|child| child.on_path)) {
+        cx.keep_unreached();
         return;
     }
     let id = kept.id;
