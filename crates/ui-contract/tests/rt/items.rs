@@ -378,8 +378,9 @@ fn a_list_without_hover_lead_runs_nothing_on_a_move() {
 }
 
 /// A drag's edge scroll and the middle-button auto-scroll glide the rows view (`rt::scroll::glide`): ui-rt pays the
-/// glide out in layout. A row drag follows the moving rows with one list run per glide frame; with no drag, a glide
-/// frame runs nothing.
+/// glide out in layout. A row drag's moves run nothing while the drop result under the pointer holds (the collection's
+/// drop zones answer them), and a glide frame runs nothing until the rows it moves change that result; with no drag, a
+/// glide frame runs nothing.
 mod glide {
     use super::*;
     use craft_ui::contract::{MiddleButton, PendingDrop, ReorderRule};
@@ -395,32 +396,63 @@ mod glide {
         step(rig, app)
     }
 
+    /// A pointer move during the drag: whether the list ran (the app's item fn was called).
+    fn moved(rig: &mut Rig<RecordingRenderer>, app: &mut App, to: Pos2) -> (StepReport, bool) {
+        app.calls.set(0);
+        let report = input(rig, app, Input::mouse_move(to));
+        let ran = app.calls.get() > 0;
+        (report, ran)
+    }
+
     #[test]
-    fn a_reorder_drag_at_the_edge_glides_and_its_drop_spot_follows_with_one_list_run_per_frame() {
-        let mut app = App { tune: |items| items.reorder = Some(ReorderRule::new()), ..app(600) };
-        let mut rig = rig(&mut app);
-        let grab = row_center(&app, 2);
-        input(&mut rig, &mut app, Input::mouse_move(grab));
-        input(&mut rig, &mut app, Input::mouse_down(grab));
-        input(&mut rig, &mut app, Input::mouse_move(grab + Vec2::new(0.0, 12.0)));
-        // Into the bottom edge band of the narrow list: the run notes the rate and asks for a glide.
-        let edge = Pos2::new(grab.x, app.rect.max.y - 2.0);
-        input(&mut rig, &mut app, Input::mouse_move(edge));
-        let first = app.pending.clone();
-        assert!(matches!(first, Some(PendingDrop::Reorder(_))), "the drag over the rows previews a reorder: {first:?}");
-        // Two points inside the edge the glide is slow (production's edge rate): enough frames to move the rows past
-        // the middle of the row under the pointer.
-        let mut runs = Vec::new();
-        for _ in 0..20 {
-            let report = frame(&mut rig, &mut app);
-            runs.push((report.frame.runs, app.calls.get() > 0));
+    fn a_reorder_drag_runs_only_when_its_drop_result_changes_and_glides_at_the_edge_with_no_run_per_frame() {
+        for rows in [20, 600] {
+            let mut app = App { tune: |items| items.reorder = Some(ReorderRule::new()), ..app(rows) };
+            let mut rig = rig(&mut app);
+            let grab = row_center(&app, 2);
+            input(&mut rig, &mut app, Input::mouse_move(grab));
+            input(&mut rig, &mut app, Input::mouse_down(grab));
+            input(&mut rig, &mut app, Input::mouse_move(grab + Vec2::new(0.0, 12.0)));
+            // Into the top half of row 5: the drop lands before it.
+            let top = row_center(&app, 5) - Vec2::new(0.0, ROW_H * 0.3);
+            moved(&mut rig, &mut app, top);
+            let before_five = app.pending.clone();
+            assert!(matches!(before_five, Some(PendingDrop::Reorder(_))), "rows={rows}: the drag over the rows previews a reorder: {before_five:?}");
+            // Moves that keep the drop result run nothing: inside the half, and across the gap from the bottom half of
+            // row 4 (the same insert place, the same mark).
+            for to in [top + Vec2::new(3.0, 1.0), top + Vec2::new(-2.0, 3.0), row_center(&app, 4) + Vec2::new(0.0, ROW_H * 0.3)] {
+                let (report, ran) = moved(&mut rig, &mut app, to);
+                assert!(!ran && report.frame.runs == 0, "rows={rows}: a move that keeps the drop result runs nothing: {report:?}");
+            }
+            assert_eq!(app.pending, before_five, "rows={rows}: the drop result held");
+            // Into the bottom half of row 5: the result changes, the list runs once and the drop spot follows.
+            let bottom = row_center(&app, 5) + Vec2::new(0.0, ROW_H * 0.3);
+            let (report, ran) = moved(&mut rig, &mut app, bottom);
+            assert!(ran, "rows={rows}: a move that changes the drop result runs the list: {report:?}");
+            assert_ne!(app.pending, before_five, "rows={rows}: the drop spot follows the pointer");
+            if rows < 600 {
+                continue;
+            }
+            // Into the bottom edge band of the narrow list: the zones start the glide; the frames it moves the rows run
+            // the list only when the rows under the still pointer change the drop result.
+            let edge = Pos2::new(grab.x, app.rect.max.y - 2.0);
+            moved(&mut rig, &mut app, edge);
+            let first = app.pending.clone();
+            let (mut runs, mut changes) = (0, 0);
+            for _ in 0..20 {
+                let last = app.pending.clone();
+                frame(&mut rig, &mut app);
+                runs += usize::from(app.calls.get() > 0);
+                changes += usize::from(app.pending != last);
+            }
+            assert_ne!(app.pending, first, "the drop spot follows the rows the glide moved under the pointer");
+            assert!(runs < 20, "no list run per glide frame: {runs} runs in 20 frames");
+            assert!(runs <= changes + 1, "a glide frame runs the list only when the drop result changes: {runs} runs, {changes} changes");
+            input(&mut rig, &mut app, Input::mouse_up(edge));
+            frame(&mut rig, &mut app);
+            let after = frame(&mut rig, &mut app);
+            assert_eq!((after.frame.runs, app.calls.get()), (0, 0), "with no drag the glide is stopped and nothing runs: {after:?}");
         }
-        assert!(runs.iter().all(|&(_, list_ran)| list_ran), "each glide frame runs the list once to follow the offset: {runs:?}");
-        assert_ne!(app.pending, first, "the drop spot follows the rows the glide moved under the pointer");
-        input(&mut rig, &mut app, Input::mouse_up(edge));
-        frame(&mut rig, &mut app);
-        let after = frame(&mut rig, &mut app);
-        assert_eq!((after.frame.runs, app.calls.get()), (0, 0), "with no drag the glide is stopped and nothing runs: {after:?}");
     }
 
     #[test]

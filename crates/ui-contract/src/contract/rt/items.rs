@@ -156,15 +156,17 @@ pub(crate) fn rows_offset(ui: &Ui<'_, '_>) -> ScrollPos {
 /// With `scroll` the view is the scroll body's: the content node moves by its offset in layout.
 /// Without it the rows are shown whole in one content node. `jump` sets the offset first: a bound
 /// offset the app moved (`ScrollKept::jump_to`). With `follow` (a drag or marquee while the rows view
-/// glides) the collection reads the offset layout pays out, tracked, so its drop spot and sweep follow
-/// the moving rows with one run per glide frame. `keep_place` is how far the collection moved the
-/// offset to keep its first row in view in place (`ItemsHooks::keep_anchor`): the rows view keeps
-/// no anchor of its own, since the collection placed its rows at the moved offset. A reveal the rows
-/// ask for goes on to the scroll bodies around the collection.
+/// glides) the collection reads the offset layout pays out, tracked, so its marquee follows the moving
+/// rows with one run per glide frame. `keep_place` is how far the collection moved the offset to keep
+/// its first row in view in place (`ItemsHooks::keep_anchor`): the rows view keeps no anchor of its
+/// own, since the collection placed its rows at the moved offset. With `zones` (a collection's drop
+/// zones for the drag over it) the rows view checks the rows it moves under the drag's still pointer
+/// against them, and the zones read the offset layout pays out untracked. A reveal the rows ask for
+/// goes on to the scroll bodies around the collection.
 pub(crate) fn rows_view<R>(
     ui: &mut Ui<'_, '_>,
     view: RowsView,
-    (scroll, jump, follow, keep_place): (Option<Scroll>, Option<Vec2>, bool, f32),
+    (scroll, jump, follow, keep_place, zones): (Option<Scroll>, Option<Vec2>, bool, f32, Option<super::drag::SharedDropMap>),
     extent: Vec2,
     build: impl FnOnce(&mut Ui<'_, '_>, &RowFacts) -> R,
 ) -> Option<R> {
@@ -180,6 +182,10 @@ pub(crate) fn rows_view<R>(
             cx.inline(ScrollNode { scroll }, |sk: &mut ScrollKept, _, cx| {
                 sk.subscribe(cx);
                 let placed = follow.then(|| sk.offset_cell(cx));
+                if let Some(zones) = &zones {
+                    zones.borrow_mut().placed = Some(sk.offset_cell(cx));
+                }
+                sk.zones = zones;
                 match jump {
                     Some(offset) => sk.jump_to(offset),
                     None => sk.keep_place(keep_place),
@@ -226,6 +232,9 @@ fn content_node<R>(
             let Ui { cx, flow: built, .. } = ui;
             flow = built;
             facts.drop_unshown();
+            // What the rows' build drew over them (a drop mark) is the content node's own, so it moves with the
+            // rows when layout glides them.
+            super::node::set_drawn(&mut ck.drawn, cx, flow.take_drawn(origin));
             // The content is as large as the whole layout, though only the band is built: the scroll
             // body's bars, fades and clamp read the extent, and it records the band it covered.
             flow.extent = Rect::from_min_size(origin, extent);

@@ -136,7 +136,7 @@ fn reachable(subject: &Subject) -> Flags {
         _ => None,
     };
     if matches!(probe.shape, crate::contract::ShapeKind::Items) || role.is_some_and(super::nodes::is_row_role) {
-        flags |= Flags::LEAD | Flags::DRAGGING | Flags::DROP_TARGET | Flags::CURRENT;
+        flags |= Flags::LEAD | Flags::DRAGGING | Flags::CURRENT;
     }
     if role.is_some_and(super::nodes::is_menu_item_role) {
         flags |= Flags::LEAD;

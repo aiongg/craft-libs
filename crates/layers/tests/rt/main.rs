@@ -1,11 +1,11 @@
 //! Count trials of the Layers panel on craft-ui-rt, shown as an app shows it (the panel inside a memoized view over a
 //! `Tracked` tree, as the experiment's glue and PhotoCraft's dock do): a hover repaints the rows it leaves and enters
 //! and runs nothing, a select runs the same nodes at any list length and one row more when it moves the selection, a
-//! footer click adds one layer and runs no row but the new one at any list length, and an idle window runs no frame
-//! once the thumbnails have landed. A round that marks only a node under the panel (a footer button's click, a pressed
-//! row) reaches it through the memoized view and builds only the band rows on its path. Every count assertion is a
-//! relation between counts, never a time. A row's eye flips its layer from a click and from an assistive technology's
-//! click on the toggle under the row's cell.
+//! footer click adds one layer and runs no row but the new one at any list length, a reorder drag runs nothing while
+//! the drop result under the pointer holds, and an idle window runs no frame once the thumbnails have landed. A round
+//! that marks only a node under the panel (a footer button's click, a pressed row) reaches it through the memoized view
+//! and builds only the band rows on its path. Every count assertion is a relation between counts, never a time. A
+//! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -22,7 +22,7 @@ use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui_panels::sections::{FooterAction, FooterBar};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
-use craft_ui_rt::{RgbaImage, SizeU, StepReport, Vec2};
+use craft_ui_rt::{Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
@@ -294,4 +294,31 @@ fn a_rows_eye_flips_its_layer_from_a_click_and_from_its_toggle_node() {
     h.access(accesskit::Action::Click, &eye);
     h.step();
     assert_eq!(visible(&h), Some(true), "an assistive technology's click on the eye's node shows Layer 3 again");
+}
+
+#[test]
+fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at_any_length_when_it_changes() {
+    let mut changed = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let from = row(&h, "Layer 3").rect();
+        let over = row(&h, "Layer 6").rect();
+        let at = |share: f32| Target::area(Rect::from_center_size(Pos2::new(over.center().x, over.min.y + over.height() * share), Vec2::splat(1.0)));
+        h.drag_hold_at(from.center(), Vec2::new(0.0, 12.0));
+        // Into the top half of the row: the drop lands before it. Moves that stay in that half keep the result.
+        h.hover(&at(0.2));
+        let mut held = Vec::new();
+        for share in [0.25, 0.3, 0.35, 0.4] {
+            h.hover(&at(share));
+            held.push(h.last_report().frame.runs);
+        }
+        assert!(held.iter().all(|&runs| runs == 0), "N={n}: a drag move that keeps the drop result runs nothing: {held:?}");
+        // Into the bottom half: the drop lands after the row, and the list runs.
+        h.hover(&at(0.8));
+        let moved = h.last_report();
+        assert!(moved.frame.runs > 0, "N={n}: a move that changes the drop result runs the list: {moved:?}");
+        changed.push(moved.frame.runs);
+        h.release_at(at(0.8).center());
+    }
+    assert_eq!(changed[0], changed[1], "a drop result change runs the same nodes at 20 and 600 layers: {changed:?}");
 }
