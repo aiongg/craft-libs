@@ -906,11 +906,14 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             self.kind_drop(comp, cx, layout, (rect, offset, rtl), false);
         }
         // The mark goes on the rows' content node (`content`), not into the collection's looks.
-        self.drop_mark = cx.core.run.drop_mark.take().map(|mark| {
+        let mark = cx.core.run.drop_mark.take().map(|mark| {
             let preview = cx.core.drag_over().map(|(data, ..)| crate::contract::rt::drag::preview_of(data)).unwrap_or_default();
             (mark, preview)
         });
         let map = self.drop_zones(comp, cx, layout, (rect, offset, rtl), props);
+        if let Some(map) = &map {
+            map.borrow_mut().mark = mark;
+        }
         self.zones_glide = map.is_some() || self.drags.zoned;
         self.drags.zoned = map.is_some();
         *cx.core.run.drop_map.borrow_mut() = map;
@@ -1062,6 +1065,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             pointer,
             stale: None,
             reported: false,
+            mark: None,
         })))
     }
 

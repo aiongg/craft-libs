@@ -192,39 +192,19 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert_eq!(place(&h, top), Some(0), "N={n}: {top} is the first row");
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
         let target = h.get_by_label("New Layer");
+        let _ = craft_ui_panels::contract::take_row_items();
         let added = click(&mut h, target);
+        let built = craft_ui_panels::contract::take_row_items();
         assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        // The button's rounds reach it through the panel's view; with the edit's round, each band row is built at
+        // most twice in the click, never once per round.
+        assert!(built.iter().all(|(_, times)| *times <= 2), "N={n}: no row is built in every round of the click: {built:?}");
         assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
         assert!(added.frame.rounds <= 2, "N={n}: the click and the panel's edit, no round for the moved rows: {added:?}");
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
         runs.push(added.frame.runs);
     }
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
-}
-
-#[test]
-fn a_footer_click_builds_no_row_until_its_layer_lands() {
-    // The release runs the button alone: the panel's view reaches it and the list keeps every band row. The new layer
-    // the view then adds reruns the view, whose list builds the band from the new tree.
-    let mut costs = Vec::new();
-    for n in [20, 100, 600] {
-        let mut h = panel(n);
-        let target = h.get_by_label("New Layer");
-        h.press(&target);
-        let _ = craft_ui_panels::contract::take_row_items();
-        h.release(&target);
-        let released = h.last_report();
-        let placed = craft_ui_panels::contract::take_row_items();
-        let builds: u32 = placed.iter().map(|(_, times)| times).sum();
-        // Of the release's rounds, only the ones after the edit build the band, once each.
-        assert!(
-            builds < 3 * placed.len() as u32,
-            "N={n}: the button's round builds no row, only the later rounds build the band: {placed:?} {released:?}"
-        );
-        costs.push(released.frame.rounds);
-    }
-    // A 20-layer list holds fewer rows than the band, so only the longer lists move their band on the insertion.
-    assert_eq!(costs[1], costs[2], "a footer click takes the same rounds at 100 and 600 layers");
 }
 
 #[test]

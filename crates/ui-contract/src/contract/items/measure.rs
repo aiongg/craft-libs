@@ -308,8 +308,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
                 let key = key_hash(&self.source.key(row_at));
                 let row_width = layout.rect(row_at, ScrollPos::default()).width();
                 // A height an earlier run measured under the same inputs at this width serves: the row is not built.
-                let inputs =
-                    (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), &cells)).flatten();
+                let inputs = (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), &cells)).flatten();
                 if inputs.is_some() && self.sizes.height_at(key, row_width, inputs.as_ref(), tolerance).is_some() {
                     continue;
                 }
@@ -555,7 +554,8 @@ pub(super) struct RowSizes {
 impl RowSizes {
     /// The record the collection `id` kept in `stage`, ready for a new run.
     pub(super) fn read(stage: &mut MemoryStage, id: Id) -> RowSizes {
-        let mut sizes = stage.session::<RowSizes>(sub(id, "row_sizes")).clone();
+        // Taken, not copied: the settle step (or a kept collection's settled step) keeps it again.
+        let mut sizes = std::mem::take(stage.session::<RowSizes>(sub(id, "row_sizes")));
         sizes.fresh.clear();
         sizes
     }
@@ -681,6 +681,7 @@ pub(crate) mod counts {
         pub(super) static ROW_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(super) static ROW_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_ITEMS: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
     }
 
     pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
@@ -709,6 +710,13 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_row_items() -> Vec<(Id, u32)> {
         ROW_ITEMS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The collections whose item layout was built anew (not kept from the last pass) since the last take, by
+    /// collection id, with how many times.
+    #[doc(hidden)]
+    pub fn take_layout_builds() -> Vec<(Id, u32)> {
+        LAYOUT_BUILDS.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The auto rows whose height was measured since the last take, with how many times.

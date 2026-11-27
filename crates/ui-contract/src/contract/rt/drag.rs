@@ -152,6 +152,9 @@ pub(crate) struct DropMap {
     /// The result under the pointer at the run and the keys held then (they pick a copy or a move).
     pub(crate) result: u64,
     pub(crate) mods: craft_ui_rt::Mods,
+    /// The mark of `result` and the drag's preview: the collection draws it on the rows' content node (over its member
+    /// rows, on its own node) in a run and in a settled pass alike.
+    pub(crate) mark: Option<(crate::runtime::drag::DropMark, crate::runtime::drag::DragPreview)>,
     /// The edge scroll (`reorder::edge_step`): the first row's height, zero when the rows do not scroll; whether the
     /// edge band scrolls wherever the pointer is over the rows' columns (the collection's own drag) or only over a
     /// zone that takes the drop; and the rows view's glide rate cell.

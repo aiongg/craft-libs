@@ -1229,6 +1229,9 @@ fn settle_shaped<C: Component>(
     // The content builds with the node's focus as a run's does: a collection's rows show its lead only while it holds
     // focus.
     core.focus = super::focus::facts(&kept.focus, kept.focus.stop.is_some() && interact.focused, interact.focus_visible);
+    // A collection's drop zones and mark, as its last run found them: the rows view keeps checking them and the
+    // content draws the mark again.
+    *core.run.drop_map.borrow_mut() = kept.drop_map.clone();
     let mut cxx =
         Cx { core: &mut core, style: &*begun.style, shown: value.value, mixed: value.mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
     let mut values = AppValues::default();

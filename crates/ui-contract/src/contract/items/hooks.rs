@@ -11,7 +11,7 @@ use super::drag::Drags;
 use super::header::HeaderMemory;
 use super::measure::{KeptRow, RowSizes, collect_cells};
 use super::members::Member;
-use super::{Anchor, Held, ItemsHooks, LastLayout, Lead, Placement, Renaming, Rows, Source, key_hash};
+use super::{Anchor, Held, ItemsHooks, LastLayout, LayoutStamp, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
 use crate::contract::collection::{CollectionEvent, CollectionProps, ColumnLayout, Gestures, HoverLead, ItemsOut, Rename, RowState, ShownRow};
@@ -113,7 +113,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         {
             self.source = Source::Filtered(view);
         }
-        self.previous = stage.session::<LastLayout<C::ItemLayout>>(sub(id, "item_layout")).0.take();
+        let (previous, stamp) = stage.session::<LastLayout<C::ItemLayout>>(sub(id, "item_layout")).0.take().unzip();
+        (self.previous, self.layout_stamp) = (previous, stamp.flatten());
         self.anchor = stage.session::<Anchor<C::Key>>(sub(id, "anchor")).0.clone();
         let bound = comp.column_layout().map(|bind| match bind.get() {
             Some(Mixed::Same(layout)) => layout,
@@ -383,7 +384,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // drag's drop zones follow it with no run (`Kept::drop_map`), and its mark moves with the rows' content node.
         let follow = self.drags.edge_rate != 0.0 && self.drags.marquee.is_some();
         let zones = cx.core.run.drop_map.borrow().clone();
-        let drop_mark = self.drop_mark.take();
+        // The mark of the drop under the drag, drawn over the rows: the zones keep it, so a settled pass draws it too.
+        let drop_mark = zones.as_ref().and_then(|zones| zones.borrow().mark.clone());
         let mark_env = env.clone();
         // A drag's or marquee's edge scroll is a glide of the rows view: ui-rt moves the rows in layout each frame and
         // runs nothing until the glide brings unbuilt rows into the band or the rate changes.
@@ -417,7 +419,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     continue;
                 }
                 let key = self.source.key(at);
-                let item_id = sub(id, ("key", key_hash(&key)));
+                let hash = key_hash(&key);
+                let item_id = sub(id, ("key", hash));
                 let row = view.row_rect(&*layout, at);
                 let odd = striped && {
                     let run = self.stripe_run(stripe, at);
@@ -440,13 +443,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 flags.set(crate::style::Flags::DRAGGING, state.dragging);
                 let mut cells = Vec::new();
                 layout.cells(at, ScrollPos::default(), &mut cells);
-                let measure_inputs = measuring.and_then(|(known, known_flags)| {
-                    self.row_inputs(comp, at, (&known, known_flags), &cells)
-                });
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
                 }
-                let hash = key_hash(&key);
                 if keep_rows
                     && !state.renaming
                     && let Some(facts) = facts
@@ -462,6 +461,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     next_kept.insert(hash, kept);
                     continue;
                 }
+                let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells));
                 let position = self.row_position(at, columns.len(), tree);
                 if sheet && let Some(facts) = facts {
                     facts.put_cells(ui.build_cx(), item_id, self.cell_flag_list(&placed, at, &columns, focused));
@@ -729,8 +729,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             bind.apply(&EditEvent::set(Mixed::Same(before), after, label, doc_key));
         }
         *cx.core.memory.session::<Lead<C::Key>>(sub(id, "lead")) = self.lead.clone();
-        std::mem::take(&mut self.sizes).keep(cx.core.memory, id);
-        cx.core.memory.session::<LastLayout<C::ItemLayout>>(sub(id, "item_layout")).0 = self.layout.clone();
+        self.keep_layout(cx, id);
         let requests = std::mem::take(&mut cx.core.column_requests);
         if !requests.is_empty() {
             self.header.apply_requests(cx.context(), requests, cx.core.flow.is_rtl());
@@ -759,7 +758,18 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// A kept collection reports what its last run left (the drop preview, the latch, the menu request) with the rows
     /// this build reached; it has no events of its own.
     fn settled(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
+        // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back.
+        self.keep_layout(cx, cx.core.id);
         self.outputs(comp, cx);
+    }
+}
+
+impl<C: Collection> ItemsHooks<'_, '_, C> {
+    /// Keeps the row sizes and the layout with its stamp for the next pass of the collection `id`.
+    fn keep_layout(&mut self, cx: &mut Cx<'_, C>, id: Id) {
+        std::mem::take(&mut self.sizes).keep(cx.core.memory, id);
+        cx.core.memory.session::<LastLayout<C::ItemLayout>>(sub(id, "item_layout")).0 =
+            self.layout.clone().map(|layout| (layout, self.layout_stamp.clone()));
     }
 }
 
@@ -985,7 +995,21 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         };
         let previous = self.layout.take().or_else(|| self.previous.take()).map(|held| Arc::try_unwrap(held).unwrap_or_else(|held| (*held).clone()));
         let source = &*self.source;
-        let mut layout = at.with_ui(|ui| super::with_measuring(ui, scx, |scx| comp.item_layout_from(previous, source, width, item, scx)));
+        let mut stamp = source.revision().map(|revision| LayoutStamp {
+            revision,
+            rows: comp.items().rows_stamp,
+            count: source.len(),
+            width,
+            item,
+            row: comp.items().row_height.of(scx),
+            env: env.key.clone(),
+        });
+        // The layout of the last pass serves while what it was built from holds: no row is walked to build it again.
+        let held = stamp.is_some() && stamp == self.layout_stamp;
+        let (mut layout, mut rebuilt) = match previous {
+            Some(previous) if held => (previous, false),
+            previous => (at.with_ui(|ui| super::with_measuring(ui, scx, |scx| comp.item_layout_from(previous, source, width, item, scx))), true),
+        };
         // An auto-width layout sets its items side by side: where its width comes from its rows, it takes their run at
         // their ideal widths, not the widest one (a tab strip in a bar's unbounded row).
         let run = (layout.auto_widths() && (asked.is_some() || !bounded) && !self.source.is_empty())
@@ -995,6 +1019,10 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             Some(run) => {
                 let source = &*self.source;
                 layout = at.with_ui(|ui| super::with_measuring(ui, scx, |scx| comp.item_layout_from(Some(layout), source, run, item, scx)));
+                rebuilt = true;
+                if let Some(stamp) = &mut stamp {
+                    stamp.width = run;
+                }
                 (run, asked.map(|asked| asked.max(run)))
             }
             None => (width, asked),
@@ -1002,7 +1030,13 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         if self.header.has_columns() {
             layout.set_columns(&self.header.columns(width));
         }
-        self.restore_sizes(&mut layout);
+        // A layout built anew takes the row sizes the collection measured; a kept one holds them.
+        if rebuilt {
+            #[cfg(feature = "testing")]
+            super::measure::counts::count(&super::measure::counts::LAYOUT_BUILDS, id);
+            self.restore_sizes(&mut layout);
+        }
+        self.layout_stamp = stamp;
         self.measure_ahead(comp, at, id, &mut layout, (width, room));
         self.keep_anchor(at, &layout);
         let content = layout.content_size();

@@ -37,12 +37,17 @@ impl DisplayOrder<usize> for Count {
     }
 }
 
-/// `n` rows whose source reports a version per row (`ItemSource::row_version`): the rows' content never changes.
+/// `n` rows whose source reports a version per row (`ItemSource::row_version`) and a revision: the rows' content and
+/// order never change.
 struct Versioned(usize);
 
 impl DisplayOrder<usize> for Versioned {
     fn len(&self) -> usize {
         self.0
+    }
+
+    fn revision(&self) -> Option<u64> {
+        Some(1)
     }
 
     fn key(&self, at: usize) -> usize {
@@ -315,6 +320,28 @@ fn a_select_builds_only_the_rows_whose_inputs_moved_when_the_source_reports_vers
         assert_eq!(second, 2, "{rows} rows: rows 3 and 5 are built, the other band rows are kept unbuilt");
         assert!(unversioned > 4 * second, "{rows} rows: without versions every band row is built ({unversioned}), with them {second}");
     }
+}
+
+#[test]
+fn a_select_keeps_the_item_layout_while_the_source_revision_holds() {
+    let mut builds = Vec::new();
+    for rows in [20, 600] {
+        let mut plain = app(rows);
+        let mut plain_rig = rig(&mut plain);
+        let _ = craft_ui::contract::take_layout_builds();
+        click_builds(&mut plain_rig, &mut plain, 5);
+        let unrevised = craft_ui::contract::take_layout_builds();
+        assert!(!unrevised.is_empty(), "{rows} rows: a source without a revision builds the layout in every run");
+        let mut app = app(rows);
+        app.versioned = true;
+        let mut rig = rig(&mut app);
+        let _ = craft_ui::contract::take_layout_builds();
+        click_builds(&mut rig, &mut app, 3);
+        assert_eq!(app.selection.lead, Some(3));
+        let built: u32 = craft_ui::contract::take_layout_builds().iter().map(|(_, times)| times).sum();
+        builds.push(built);
+    }
+    assert_eq!(builds, [0, 0], "a select builds no layout at 20 or 600 rows: the last pass's layout and row sizes serve");
 }
 
 #[test]

@@ -100,7 +100,7 @@ mod lead;
 mod measure;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use measure::counts::{take_row_builds, take_row_items, take_row_measures, take_widest_runs};
+pub use measure::counts::{take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_widest_runs};
 pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;
@@ -180,14 +180,29 @@ impl<K> Default for Renaming<K> {
 #[derive(Clone, Default)]
 struct Typing(TypeAhead);
 
-/// The item layout of the last pass, kept per collection in session memory.
+/// The item layout of the last pass and what it was built from, kept per collection in session memory.
 #[derive(Clone)]
-struct LastLayout<L>(Option<Arc<L>>);
+struct LastLayout<L>(Option<(Arc<L>, Option<LayoutStamp>)>);
 
 impl<L> Default for LastLayout<L> {
     fn default() -> Self {
         LastLayout(None)
     }
+}
+
+/// What a collection's item layout is built from besides the component's own settings: the source's revision and
+/// rows stamp, the item count, the width, the largest item's measure and the row height in the env. While it holds,
+/// the layout of the last pass serves as it is (with the row sizes it took), and nothing walks every row; a source
+/// without a revision builds the layout every pass.
+#[derive(Clone, PartialEq)]
+struct LayoutStamp {
+    revision: u64,
+    rows: Option<u64>,
+    count: usize,
+    width: f32,
+    item: Option<Vec2>,
+    row: f32,
+    env: crate::style::EnvKey,
 }
 
 /// The first row in view at the collection's last placement and its top in the layout, kept per collection in
@@ -235,8 +250,11 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     layout: Option<Arc<C::ItemLayout>>,
     /// The layout's column count this pass, which a row pick's whole-row cells span.
     columns: u32,
-    /// The layout of the last pass, which `Collection::item_layout_from` may reuse.
+    /// The layout of the last pass, which serves while its stamp holds (`LayoutStamp`), else `Collection::item_layout_from`
+    /// may reuse it.
     previous: Option<Arc<C::ItemLayout>>,
+    /// What the layout of this pass (or, before step 5, of the last pass) was built from; `None` without a revision.
+    layout_stamp: Option<LayoutStamp>,
     content: Vec2,
     room: Vec2,
     /// One step of a tree's indent: the icon side at the collection's size, as its rows indent.
@@ -315,9 +333,6 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     /// Drop zones set the rows view's glide between runs (this run's zones or the last run's): the run states its
     /// edge rate again, so the glide follows the run's pointer and stops with the drag.
     zones_glide: bool,
-    /// Where a drop of the drag over the collection would land, as its drop target accepted it this run: drawn on
-    /// the rows' content node over the rows, so it moves with them when the rows view glides.
-    drop_mark: Option<(crate::runtime::drag::DropMark, crate::runtime::drag::DragPreview)>,
     /// The access sub-nodes the rows declared this run (toggle cells, the collection's section headings).
     sub_nodes: Vec<crate::runtime::access::SubNode>,
 }
@@ -347,6 +362,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             layout: None,
             columns: 0,
             previous: None,
+            layout_stamp: None,
             content: Vec2::ZERO,
             room: Vec2::ZERO,
             indent_step: 0.0,
@@ -391,7 +407,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             edge_rate: 0.0,
             glide: None,
             zones_glide: false,
-            drop_mark: None,
         }
     }
 }
