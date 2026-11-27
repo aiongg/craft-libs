@@ -186,7 +186,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
         let facts = ItemFacts {
             item: item_id,
             flags,
-            position,
             columns,
             toggles: self.header.toggle_columns().map(|(key, _)| key).collect(),
             toggle_keys: Vec::new(),

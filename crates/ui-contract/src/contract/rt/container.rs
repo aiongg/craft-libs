@@ -2220,7 +2220,7 @@ fn scroll_body(
             });
             let shown = view_of(shape, scroll, view, flow.content_size());
             let fade = super::scroll::fade_under(frame.body_scope());
-            sk.finish_build(cx, Rect::from_min_size(view.min, shown), inner, &mut flow, scroll, tokens, fade);
+            sk.finish_build(cx, Rect::from_min_size(view.min, shown), inner, &mut flow, (scroll, true), tokens, fade);
             (shown, Some(node), flow)
         })
     })

@@ -22,7 +22,6 @@ fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body
     let facts = ItemFacts {
         item: id,
         flags: crate::style::Flags::empty(),
-        position: at,
         columns: Vec::new(),
         toggles: Vec::new(),
         toggle_keys: Vec::new(),
@@ -34,6 +33,14 @@ fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body
     };
     let env = Env::of(ui).derive_local(|scoped| scoped.item_facts = Some(Arc::new(facts)));
     Env::run_in(ui, env, |ui| body(ui, id))
+}
+
+/// Gives the item `id` its place `at` in the set before it is shown, as a collection gives its rows theirs; a measuring
+/// flow shows no node.
+fn place(ui: &mut Ui, id: crate::primitives::Id, at: crate::runtime::access::SetPosition) {
+    if !ui.is_measuring() {
+        crate::contract::rt::ids::set_place(ui.build_cx(), id, at);
+    }
 }
 
 /// Measures `item` as the item at `at` of a set, under the id and the item facts [`show_item`] shows it with.
@@ -49,7 +56,10 @@ pub fn show_item<C>(ui: &mut Ui, rect: Rect, item: C, at: crate::runtime::access
 where
     C: super::Component + super::Props + super::Show,
 {
-    with_item_facts(ui, at, |ui, id| super::Props::id(item, id).show_at(ui, rect))
+    with_item_facts(ui, at, |ui, id| {
+        place(ui, id, at);
+        super::Props::id(item, id).show_at(ui, rect)
+    })
 }
 
 /// Shows `item` in the flow of `ui` as the item at `at` of a set, taking the room the flow gives it.
@@ -57,7 +67,10 @@ pub fn show_item_in_flow<C>(ui: &mut Ui, item: C, at: crate::runtime::access::Se
 where
     C: super::Component + super::Props + super::Show,
 {
-    with_item_facts(ui, at, |ui, id| super::Props::id(item, id).show(ui))
+    with_item_facts(ui, at, |ui, id| {
+        place(ui, id, at);
+        super::Props::id(item, id).show(ui)
+    })
 }
 
 mod drag;
@@ -177,6 +190,17 @@ impl<L> Default for LastLayout<L> {
     }
 }
 
+/// The first row in view at the collection's last placement and its top in the layout, kept per collection in
+/// session memory.
+#[derive(Clone)]
+struct Anchor<K>(Option<(K, f32)>);
+
+impl<K> Default for Anchor<K> {
+    fn default() -> Self {
+        Anchor(None)
+    }
+}
+
 #[derive(Clone)]
 struct Held<S>(S);
 
@@ -247,6 +271,12 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     offset_x_at_read: f64,
     /// The app holds the offset (`Component::scroll`); otherwise the rows view does (`rt/items.rs`).
     scroll_bound: bool,
+    /// The first row in view and its top in the layout: the last placement's from the read step, this placement's
+    /// once the content step placed the rows. Rows that come or go before it move the offset with it before any row
+    /// is placed (`items_extent`), so the rows that stay keep their rects and run nothing.
+    anchor: Option<(C::Key, f32)>,
+    /// How far `items_extent` moved the offset to keep the anchor in place, which the rows view takes.
+    keep_place: f32,
     /// The bound column layout as the read step found it; `None` while the header keeps its own memory.
     column_layout_at_read: Option<ColumnLayout>,
     lead: Lead<C::Key>,
@@ -329,6 +359,8 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             offset_x: 0.0,
             offset_x_at_read: 0.0,
             scroll_bound: false,
+            anchor: None,
+            keep_place: 0.0,
             column_layout_at_read: None,
             lead: Lead::default(),
             renaming: Renaming::default(),

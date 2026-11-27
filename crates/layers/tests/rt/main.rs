@@ -1,7 +1,7 @@
 //! Count trials of the Layers panel on craft-ui-rt, shown as an app shows it (the panel inside a memoized view over a
 //! `Tracked` tree, as the experiment's glue and PhotoCraft's dock do): a hover repaints the rows it leaves and enters
 //! and runs nothing, a select runs the same nodes at any list length and one row more when it moves the selection, a
-//! footer click adds one layer at the same cost at any list length, and an idle window runs no frame once the
+//! footer click adds one layer and runs no row but the new one at any list length, and an idle window runs no frame once the
 //! thumbnails have landed. Every count assertion is a relation between counts, never a time. A row's eye flips its
 //! layer from a click and from an assistive technology's click on the toggle under the row's cell.
 
@@ -179,18 +179,25 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
 }
 
 #[test]
-fn a_footer_click_adds_one_layer_at_the_same_cost_at_any_length() {
-    // The new layer goes in at the top and moves every band row down one place, so each band row runs; both lengths
-    // fill the band (a 20-layer list holds fewer rows than the band).
+fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
+    // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
+    // rects; their places in the set move on their access nodes alone. So the click runs the new row and no other.
     let mut runs = Vec::new();
-    for n in [100, 600] {
+    for n in [20, 600] {
         let mut h = panel(n);
+        let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
+        let top = "Layer 1";
+        assert_eq!(place(&h, top), Some(0), "N={n}: {top} is the first row");
+        let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
         let target = h.get_by_label("New Layer");
         let added = click(&mut h, target);
         assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
+        assert!(added.frame.rounds <= 2, "N={n}: the click and the panel's edit, no round for the moved rows: {added:?}");
+        assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
         runs.push(added.frame.runs);
     }
-    assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 100 and 600 layers");
+    assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
 }
 
 #[test]

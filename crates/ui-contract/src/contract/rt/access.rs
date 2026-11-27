@@ -262,7 +262,7 @@ fn has_popup(kind: PopupKind) -> accesskit::HasPopup {
     }
 }
 
-fn position(node: &mut Node, p: &SetPosition) {
+pub(crate) fn position(node: &mut Node, p: &SetPosition) {
     node.set_position_in_set(p.index);
     if let Some(size) = p.size {
         node.set_size_of_set(size);
