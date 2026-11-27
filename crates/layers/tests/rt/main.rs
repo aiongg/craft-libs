@@ -23,7 +23,7 @@ use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui_panels::sections::{FooterAction, FooterBar};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
-use craft_ui_rt::{Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
+use craft_ui_rt::{Key, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
@@ -79,6 +79,7 @@ impl Body<'_> {
             .show(ui);
         let mut selection = None;
         let mut shown = Vec::new();
+        let mut renamed = None;
         for event in out.events {
             match event {
                 LayersEvent::Select(select) => {
@@ -96,11 +97,15 @@ impl Body<'_> {
                         }));
                     }
                 }
+                LayersEvent::Rename { layer, text, .. } => renamed = Some((layer, text)),
                 _ => {}
             }
         }
-        if selection.is_some() || picked == Some(NEW_LAYER) || !shown.is_empty() {
+        if selection.is_some() || picked == Some(NEW_LAYER) || !shown.is_empty() || renamed.is_some() {
             self.tree.edit(|tree| {
+                if let Some((id, name)) = renamed {
+                    tree.layer_mut(id).info.name = name;
+                }
                 for (id, on) in shown {
                     tree.layer_mut(id).info.visible = on;
                 }
@@ -213,6 +218,23 @@ fn a_rename_and_a_select_build_only_the_rows_whose_layer_or_facts_moved() {
 }
 
 #[test]
+fn a_rename_committed_by_enter_leaves_no_editor_behind() {
+    // Enter commits in a round that reaches the list through the panel's view; the round after it ends the rename.
+    // The row whose rename ended is built again, and its editor goes with the rename.
+    let mut h = panel(20);
+    let target = row(&h, "Layer 4");
+    h.click(&target);
+    h.key_press(Key::F2);
+    h.settle();
+    assert_eq!(h.query_all_by_role(accesskit::Role::TextInput).len(), 1, "F2 opens the rename field");
+    h.type_text("Sky");
+    h.key_press(Key::Enter);
+    h.settle();
+    assert_eq!(h.query_all_by_role(accesskit::Role::TextInput).len(), 0, "the rename field goes when Enter commits");
+    let _ = row(&h, "Sky");
+}
+
+#[test]
 fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
     // rects; their places in the set move on their access nodes alone. So the click runs the new row and no other.
@@ -228,9 +250,10 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         let added = click(&mut h, target);
         let built = take_row_items();
         assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: New Layer adds one layer");
-        // The button's rounds reach it through the panel's view; with the edit's round, each band row is built at
-        // most twice in the click, never once per round.
-        assert!(built.iter().all(|(_, times)| *times <= 2), "N={n}: no row is built in every round of the click: {built:?}");
+        // The button's round reaches it through the panel's view and keeps every row off its path; in the edit's round
+        // the rows that stay keep their layer revisions and facts, so they are kept before their item fn runs.
+        assert_eq!(built.len(), 1, "N={n}: the click builds the new layer's row and no other: {built:?}");
+        assert!(built.iter().all(|(_, times)| *times == 1), "N={n}: the new row is built once in the click: {built:?}");
         assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
         assert!(added.frame.rounds <= 2, "N={n}: the click and the panel's edit, no round for the moved rows: {added:?}");
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");

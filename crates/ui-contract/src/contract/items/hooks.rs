@@ -410,10 +410,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let keep_place = self.keep_place;
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             // The rows' content node is reached so too unless it is marked itself (a row it kept was still marked).
+            // It keeps only the rows it keeps by name: a child its build no longer produces (the editor of a rename
+            // that ended, a row that left the band) goes.
             let keep_rows = reach && ui.build_cx().reaching();
-            if keep_rows {
-                ui.build_cx().keep_unreached();
-            }
             for at in order {
                 if self.source.section_stop(at) {
                     continue;
@@ -446,14 +445,20 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
                 }
+                // The reach builds on its last build's app inputs, but the collection's own row state may have moved
+                // since (a rename ended in its last run): such a row is built, as one on the path is.
                 if keep_rows
                     && !state.renaming
                     && let Some(facts) = facts
-                    && let Some(child) = ui.build_cx().keyed_child(item_id.value()).filter(|child| !child.on_path)
-                    && let Some(kept) = self.sizes.kept.get(&hash).cloned()
+                    && let Some(kept) = self
+                        .sizes
+                        .kept
+                        .get(&hash)
+                        .filter(|kept| kept.inputs.collection_holds(comp.dress_inputs(), (&state, flags), self.source.depth(at), &cells))
+                        .cloned()
+                    && crate::contract::rt::run::keep_row(ui, item_id, row)
                 {
                     facts.keep(item_id);
-                    ui.flow.place_at(Some(child.node), row);
                     self.slow_click_label(&key, kept.label.translate(row.min - kept.rect.min));
                     let mut shown = ShownRow::new(key, item_id, row, cells);
                     shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, kept.openers.clone());
@@ -461,7 +466,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     next_kept.insert(hash, kept);
                     continue;
                 }
-                let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells));
+                let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells).versioned());
                 let position = self.row_position(at, columns.len(), tree);
                 if sheet && let Some(facts) = facts {
                     facts.put_cells(ui.build_cx(), item_id, self.cell_flag_list(&placed, at, &columns, focused));
@@ -525,8 +530,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 if facts.is_some()
                     && fit.is_none()
                     && !state.renaming
-                    && let Some(inputs) = &inputs
-                    && let Some(kept) = self.sizes.kept.get(&hash).filter(|kept| kept.inputs.as_ref() == Some(inputs) && kept.rect == row).cloned()
+                    && let Some(kept) = self.sizes.kept.get(&hash).filter(|kept| kept.inputs.keeps(&inputs) && kept.rect == row).cloned()
                     && crate::contract::rt::run::keep_row(ui, item_id, row)
                 {
                     #[cfg(debug_assertions)]
@@ -634,7 +638,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // still keeps it off the path. A row shown at another rect than the one its cells were taken at is
                 // built again in the next round (its height or width moved), so it is not kept by its inputs: its
                 // node holds the cells of the old rect.
-                let inputs = inputs.filter(|_| !has_detail && row == built_at);
+                let inputs = if has_detail || row != built_at { inputs.unversioned() } else { inputs };
                 next_kept.insert(hash, KeptRow { inputs, rect: row, label, openers: kept_openers });
                 if state.renaming {
                     self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);

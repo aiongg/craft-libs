@@ -308,7 +308,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
                 let key = key_hash(&self.source.key(row_at));
                 let row_width = layout.rect(row_at, ScrollPos::default()).width();
                 // A height an earlier run measured under the same inputs at this width serves: the row is not built.
-                let inputs = (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), &cells)).flatten();
+                let inputs = (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), &cells)).and_then(RowInputs::versioned);
                 if inputs.is_some() && self.sizes.height_at(key, row_width, inputs.as_ref(), tolerance).is_some() {
                     continue;
                 }
@@ -409,25 +409,24 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     }
 
     /// What the item fn and `dress` take for the row `at` besides the app's data, with the source's version of the
-    /// row: `None` when the source reports no version, so the row is built and measured each time. Two equal inputs
-    /// build the same row (`ItemSource::row_version`). The row's place in the set is not one of them: it goes to the
-    /// row's access node (`rt::ids::set_place`), so an insertion above a row keeps it.
+    /// row (`None` when the source reports none, so the row is built and measured each time the content runs). Two
+    /// equal versioned inputs build the same row (`ItemSource::row_version`). The row's place in the set is not one of
+    /// them: it goes to the row's access node (`rt::ids::set_place`), so an insertion above a row keeps it.
     pub(super) fn row_inputs(
         &self,
         comp: &C,
         at: usize,
         (state, flags): (&RowState, Flags),
         cells: &[(craft_behavior::ColumnKey, Rect)],
-    ) -> Option<RowInputs> {
-        let version = self.source.row_version(at)?;
-        Some(RowInputs {
-            version,
+    ) -> RowInputs {
+        RowInputs {
+            version: self.source.row_version(at),
             dress: comp.dress_inputs(),
             state: state.clone(),
             flags,
             depth: self.source.depth(at),
             cells: cells.iter().map(|(key, cell)| (key.clone(), cell.width())).collect(),
-        })
+        }
     }
 
     /// The facts `known_row` reads: the selection, lead and renaming row as step 4 read them (`at_read`), or as the
@@ -473,11 +472,11 @@ impl RowMeasure {
     }
 }
 
-/// What a row is built from besides the app's data (`ItemsHooks::row_inputs`): equal inputs build an equal row, so a
+/// What a row is built from besides the app's data (`ItemsHooks::row_inputs`): equal versioned inputs build an equal row, so a
 /// kept measure or a kept node serves while they hold. Cells count by their widths: a row is measured at its width.
 #[derive(Clone, PartialEq)]
 pub(super) struct RowInputs {
-    version: u64,
+    version: Option<u64>,
     dress: u64,
     state: RowState,
     flags: Flags,
@@ -485,14 +484,49 @@ pub(super) struct RowInputs {
     cells: Vec<(craft_behavior::ColumnKey, f32)>,
 }
 
+impl RowInputs {
+    /// The inputs when the source versions the row: only then do equal inputs build an equal row.
+    pub(super) fn versioned(self) -> Option<Self> {
+        self.version.is_some().then_some(self)
+    }
+
+    /// Whether a row built under `self` is built so again under `now`: the source versions it and nothing moved.
+    pub(super) fn keeps(&self, now: &Self) -> bool {
+        self.version.is_some() && self == now
+    }
+
+    /// Whether the collection's own inputs of a row built under `self` hold now, whatever the source's version: a
+    /// reach, which builds on its last build's app inputs, keeps the row only then. A row state the collection
+    /// changed since (a rename that ended, a lead that moved) builds the row.
+    pub(super) fn collection_holds(
+        &self,
+        dress: u64,
+        (state, flags): (&RowState, Flags),
+        depth: usize,
+        cells: &[(craft_behavior::ColumnKey, Rect)],
+    ) -> bool {
+        self.dress == dress
+            && self.state == *state
+            && self.flags == flags
+            && self.depth == depth
+            && self.cells.len() == cells.len()
+            && self.cells.iter().zip(cells).all(|((key, width), (now, cell))| key == now && *width == cell.width())
+    }
+
+    /// The inputs with no version, so that only a reach keeps the row they were built under.
+    pub(super) fn unversioned(self) -> Self {
+        Self { version: None, ..self }
+    }
+}
+
 /// A band row as its last build left it (docs/contract-rt.md 15.5): what the collection reads of the row's output. A
 /// later run keeps the row without building it while its inputs and rect hold, and a reach keeps it while it is off
 /// the path.
 #[derive(Clone)]
 pub(super) struct KeptRow {
-    /// `None` when the source reports no version, the row has a detail body or its measure moved its rect after its
-    /// build: only a reach keeps it.
-    pub(super) inputs: Option<RowInputs>,
+    /// Without a version when the source reports none, the row has a detail body or its measure moved its rect after
+    /// its build: only a reach keeps it then.
+    pub(super) inputs: RowInputs,
     pub(super) rect: Rect,
     /// The rect of the row's label, where a rename editor and a slow click go.
     pub(super) label: Rect,
