@@ -378,15 +378,16 @@ pub(crate) struct RowLine {
     pub(crate) places: bool,
 }
 
-/// What a collection records for one of its items in a pass: the row flags the item folds into its state (step 12)
-/// and its place in the set (step 16). The collection owns the record; a component reads it from its env.
+/// What a collection records for one of its items in a pass: the row flags the item folds into its state (step 12),
+/// its cells' columns and the collection's toggle columns. The collection owns the record; a component reads it from
+/// its env. The item's place in the set is not part of it: the collection gives it to the item's access node
+/// (`rt::ids::set_place`), so an insertion above a row runs nothing in that row.
 #[derive(Clone, Debug, PartialEq)]
 #[doc(hidden)]
 pub struct ItemFacts {
     pub(crate) item: Id,
     #[doc(hidden)]
     pub flags: crate::style::Flags,
-    pub(crate) position: crate::runtime::access::SetPosition,
     /// The keys of the item's cells in display order, so a cell reports the position of its column.
     pub(crate) columns: Vec<craft_behavior::ColumnKey>,
     /// The collection's toggle columns, shown or not: a row's label never takes one of them.

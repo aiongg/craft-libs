@@ -126,7 +126,9 @@ pub trait ItemSource<K>: DisplayOrder<K> {
     }
 
     /// A number that changes whenever anything the item fn builds for entry `at` changes, apart from what the
-    /// collection hands it (the row's state, rect, cells, position and depth); `None` when the source does not report.
+    /// collection hands it (the row's state, rect, cells and depth); `None` when the source does not report. The row's
+    /// place in the set is not among those: an item fn that reads it (`ItemCx::set`, `row_index`, `row_count`) folds
+    /// it into the version.
     /// With a version, a band row whose version and collection inputs hold keeps its node without the item fn being
     /// called, measured or keyed; without one, the row is built every time the collection's content runs.
     fn row_version(&self, _at: usize) -> Option<u64> {

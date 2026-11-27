@@ -133,6 +133,13 @@ pub(crate) fn kept_offset(cx: &BuildCx<'_>, collection: Option<NodeId>) -> Scrol
     })
 }
 
+/// Whether the collection's rows view glides (a reveal), read untracked from the `Ui` its step 5 measures on: the glide
+/// sets the offset, and the first row in view does not keep its place meanwhile.
+pub(crate) fn rows_glide(ui: &Ui<'_, '_>) -> bool {
+    let Some(node) = ui.flow.measuring.unwrap_or_else(|| Some(ui.cx.node())) else { return false };
+    ui.cx.peek::<ScrollNode>(node, Region::Rows).is_some_and(|p| p.local.glides())
+}
+
 /// The offset the collection's rows view holds, read untracked from the `Ui` its step 5 measures on: that flow
 /// measures under the collection's node (the one building in a real run, the kept one in a parent's measuring run),
 /// so the band, the rows' rects and the content node's origin all take the offset layout last placed the rows at.
@@ -150,12 +157,14 @@ pub(crate) fn rows_offset(ui: &Ui<'_, '_>) -> ScrollPos {
 /// Without it the rows are shown whole in one content node. `jump` sets the offset first: a bound
 /// offset the app moved (`ScrollKept::jump_to`). With `follow` (a drag or marquee while the rows view
 /// glides) the collection reads the offset layout pays out, tracked, so its drop spot and sweep follow
-/// the moving rows with one run per glide frame. A reveal the rows ask for goes on to the scroll
-/// bodies around the collection.
+/// the moving rows with one run per glide frame. `keep_place` is how far the collection moved the
+/// offset to keep its first row in view in place (`ItemsHooks::keep_anchor`): the rows view keeps
+/// no anchor of its own, since the collection placed its rows at the moved offset. A reveal the rows
+/// ask for goes on to the scroll bodies around the collection.
 pub(crate) fn rows_view<R>(
     ui: &mut Ui<'_, '_>,
     view: RowsView,
-    (scroll, jump, follow): (Option<Scroll>, Option<Vec2>, bool),
+    (scroll, jump, follow, keep_place): (Option<Scroll>, Option<Vec2>, bool, f32),
     extent: Vec2,
     build: impl FnOnce(&mut Ui<'_, '_>, &RowFacts) -> R,
 ) -> Option<R> {
@@ -171,12 +180,13 @@ pub(crate) fn rows_view<R>(
             cx.inline(ScrollNode { scroll }, |sk: &mut ScrollKept, _, cx| {
                 sk.subscribe(cx);
                 let placed = follow.then(|| sk.offset_cell(cx));
-                if let Some(offset) = jump {
-                    sk.jump_to(offset);
+                match jump {
+                    Some(offset) => sk.jump_to(offset),
+                    None => sk.keep_place(keep_place),
                 }
                 let at = RowsView { offset: ScrollPos { x: f64::from(sk.offset.x), y: f64::from(sk.offset.y) }, ..view };
                 let (out, mut inner, content) = content_node(cx, id, at, extent, &tokens, build);
-                sk.finish_build(cx, view.rect, content, &mut inner, scroll, &tokens, fade);
+                sk.finish_build(cx, view.rect, content, &mut inner, (scroll, false), &tokens, fade);
                 ((out, inner, cx.node()), placed)
             })
         }),

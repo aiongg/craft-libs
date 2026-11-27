@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::runtime::access::SetPosition;
+
 use accesskit::Node;
 use craft_behavior::{PartRef, PressCancel};
 use craft_ui_rt::{BuildCx, InteractFact, NodeId};
@@ -27,6 +29,10 @@ struct Table {
     ids: HashMap<NodeId, Id>,
     /// Nodes whose access node named an `Id` the map did not have, by that `Id`.
     waiting: HashMap<u64, SmallVec<[NodeId; 2]>>,
+    /// The place in its set of each item a collection shows as a node of its own, by the item's `Id`: the collection
+    /// sets it (`set_place`) and the item's access node takes it when ui-rt builds it, so a move in the set rebuilds
+    /// the item's access node and runs nothing.
+    places: HashMap<u64, SetPosition>,
 }
 
 /// One window's `Id -> NodeId` map, provided by its window root. Cloning shares it.
@@ -72,6 +78,7 @@ impl Drop for IdEntry {
         }
         if table.ids.get(&self.node).is_some_and(|id| id.value() == self.id) {
             table.ids.remove(&self.node);
+            table.places.remove(&self.id);
         }
         for list in table.waiting.values_mut() {
             list.retain(|n| *n != self.node);
@@ -97,6 +104,12 @@ impl Kept {
             cx.request_access_of(waiter);
         }
         self.ids = Some(IdEntry { ids, id: id.value(), node });
+    }
+
+    /// The place in its set its collection gave this node's item (`set_place`).
+    pub(crate) fn place(&self) -> Option<SetPosition> {
+        let entry = self.ids.as_ref()?;
+        entry.ids.0.borrow().places.get(&entry.id).copied()
     }
 
     /// `access` with its relations resolved to nodes: ids that name no node (yet) are dropped, and
@@ -141,6 +154,24 @@ impl Kept {
 /// The `Id` the live node `node` answers to, in the window of the node `cx` builds.
 pub(crate) fn id_of(cx: &BuildCx<'_>, node: NodeId) -> Option<Id> {
     cx.provided::<NodeIds>()?.0.borrow().ids.get(&node).copied()
+}
+
+/// Sets the place in its set of the item `id`, which a collection shows as a node of its own, before the item is
+/// shown: a move rebuilds the item's access node in this frame (when the node exists) and runs nothing. The place
+/// leaves the map with the item's node.
+pub(crate) fn set_place(cx: &mut BuildCx<'_>, id: Id, place: SetPosition) {
+    let Some(ids) = cx.provided::<NodeIds>() else { return };
+    let node = {
+        let mut table = ids.0.borrow_mut();
+        if table.places.get(&id.value()) == Some(&place) {
+            return;
+        }
+        table.places.insert(id.value(), place);
+        table.nodes.get(&id.value()).copied()
+    };
+    if let Some(node) = node {
+        cx.request_access_of(node);
+    }
 }
 
 /// The live node of `id` in the window `cx` builds in.

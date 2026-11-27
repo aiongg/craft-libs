@@ -121,7 +121,7 @@ pub(crate) struct ScrollKept {
     anchor: Option<(NodeId, f32)>,
     /// A pressed strip: the direction it scrolls (-1 back, 1 forward) and when layout last paid it out.
     strip: Option<(f32, f64)>,
-    /// `jump_to` moved the offset since the last `finish_build`.
+    /// `jump_to` or `keep_place` moved the offset since the last `finish_build`.
     jumped: bool,
     look: Look,
 }
@@ -240,6 +240,8 @@ impl ScrollKept {
     /// Takes over what the body's build found: the content's extent and placement, the band it
     /// covered, a reveal; keeps the anchors and clamps the offset.
     /// `content` is the node holding the body's children, which the offset moves as one transform.
+    /// With `anchors` false the body's owner keeps its first child in view in place itself, before
+    /// it places its children (a collection's rows view, `keep_place`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_build(
         &mut self,
@@ -247,7 +249,7 @@ impl ScrollKept {
         view: Rect,
         content: NodeId,
         flow: &mut Flow,
-        scroll: Scroll,
+        (scroll, anchors): (Scroll, bool),
         tokens: &Tokens,
         fade: Rgba,
     ) {
@@ -258,7 +260,7 @@ impl ScrollKept {
         self.look = Look::of(tokens, fade);
         self.view = view.size();
         // The first child in view keeps its place when content before it changed extent.
-        if let Some((node, y)) = self.anchor
+        if let Some((node, y)) = self.anchor.filter(|_| anchors)
             && let Some(p) = placed.iter().find(|p| p.node == node)
             && self.glide.is_none()
         {
@@ -286,6 +288,21 @@ impl ScrollKept {
             self.kept.size = self.view;
             cx.mark_changed();
         }
+    }
+
+    /// Moves the offset by `by` along Y, as far as the body's owner moved it to keep its first child
+    /// in view in place before it placed its children; the build lays the content out again when it
+    /// finishes (`finish_build`).
+    pub(crate) fn keep_place(&mut self, by: f32) {
+        if by != 0.0 {
+            self.offset.y += by;
+            self.jumped = true;
+        }
+    }
+
+    /// Whether a reveal glides the offset.
+    pub(crate) fn glides(&self) -> bool {
+        self.glide.is_some()
     }
 
     /// Sets the offset to `offset` at once (clamped once the build knows the extent): a bound offset that its owner

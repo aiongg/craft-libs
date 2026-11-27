@@ -829,9 +829,8 @@ pub(crate) fn run_shaped<C: Component>(
     kept.drag = component.drag_source();
     kept.drop = component.drop_target();
     let access_on = build.borrow().access_enabled();
-    let mut built = access_on
-        .then(|| report::<C>((&component, &*hooks), &cxx, &resolved, own, &kept.parts, row.as_deref(), &mut kept.fold, &mut build.borrow_mut()))
-        .flatten();
+    let mut built =
+        access_on.then(|| report::<C>((&component, &*hooks), &cxx, &resolved, own, &kept.parts, &mut kept.fold, &mut build.borrow_mut())).flatten();
     kept.ime.text_runs = match (built.as_mut(), cxx.core.text_access.borrow().as_ref()) {
         (Some(built), Some(facts)) => crate::runtime::access::text::write(built, facts, build.borrow().node(), rect.min),
         _ => Vec::new(),
@@ -1025,7 +1024,6 @@ pub(crate) fn run_member<I: Component>(
     core.row = Some(Arc::new(crate::runtime::env::ItemFacts {
         item: id,
         flags: run.flags,
-        position: run.position,
         columns: Vec::new(),
         toggles: Vec::new(),
         toggle_keys: Vec::new(),
@@ -1295,16 +1293,12 @@ fn report<C: Component>(
     resolved: &Resolved<'_>,
     sense: Sense,
     parts: &[KeptPart],
-    row: Option<&crate::runtime::env::ItemFacts>,
     fold_entry: &mut Option<fold::FoldEntry>,
     build: &mut BuildCx<'_>,
 ) -> Option<super::access::Built> {
     let Role::Node(role) = C::ROLE else { return None };
     build.count_access_build();
     let mut access = Access::default();
-    if let Some(row) = row {
-        access.position(row.position);
-    }
     if let Some(description) = resolved.description {
         access.description(description);
     }

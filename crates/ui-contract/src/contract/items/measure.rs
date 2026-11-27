@@ -186,7 +186,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
         let facts = ItemFacts {
             item: item_id,
             flags,
-            position,
             columns,
             toggles: self.header.toggle_columns().map(|(key, _)| key).collect(),
             toggle_keys: Vec::new(),
@@ -310,7 +309,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
                 let row_width = layout.rect(row_at, ScrollPos::default()).width();
                 // A height an earlier run measured under the same inputs at this width serves: the row is not built.
                 let inputs =
-                    (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), self.row_position(row_at, cells.len(), tree), &cells)).flatten();
+                    (!wide).then(|| self.row_inputs(comp, row_at, (&state, flags), &cells)).flatten();
                 if inputs.is_some() && self.sizes.height_at(key, row_width, inputs.as_ref(), tolerance).is_some() {
                     continue;
                 }
@@ -412,13 +411,13 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
 
     /// What the item fn and `dress` take for the row `at` besides the app's data, with the source's version of the
     /// row: `None` when the source reports no version, so the row is built and measured each time. Two equal inputs
-    /// build the same row (`ItemSource::row_version`).
+    /// build the same row (`ItemSource::row_version`). The row's place in the set is not one of them: it goes to the
+    /// row's access node (`rt::ids::set_place`), so an insertion above a row keeps it.
     pub(super) fn row_inputs(
         &self,
         comp: &C,
         at: usize,
         (state, flags): (&RowState, Flags),
-        position: SetPosition,
         cells: &[(craft_behavior::ColumnKey, Rect)],
     ) -> Option<RowInputs> {
         let version = self.source.row_version(at)?;
@@ -427,9 +426,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             dress: comp.dress_inputs(),
             state: state.clone(),
             flags,
-            position,
             depth: self.source.depth(at),
-            row_count: self.source.len(),
             cells: cells.iter().map(|(key, cell)| (key.clone(), cell.width())).collect(),
         })
     }
@@ -485,9 +482,7 @@ pub(super) struct RowInputs {
     dress: u64,
     state: RowState,
     flags: Flags,
-    position: SetPosition,
     depth: usize,
-    row_count: usize,
     cells: Vec<(craft_behavior::ColumnKey, f32)>,
 }
 

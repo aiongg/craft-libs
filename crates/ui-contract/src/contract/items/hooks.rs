@@ -11,7 +11,7 @@ use super::drag::Drags;
 use super::header::HeaderMemory;
 use super::measure::{KeptRow, RowSizes, collect_cells};
 use super::members::Member;
-use super::{Held, ItemsHooks, LastLayout, Lead, Placement, Renaming, Rows, Source, key_hash};
+use super::{Anchor, Held, ItemsHooks, LastLayout, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
 use crate::contract::collection::{
@@ -116,6 +116,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             self.source = Source::Filtered(view);
         }
         self.previous = stage.session::<LastLayout<C::ItemLayout>>(sub(id, "item_layout")).0.take();
+        self.anchor = stage.session::<Anchor<C::Key>>(sub(id, "anchor")).0.clone();
         let bound = comp.column_layout().map(|bind| match bind.get() {
             Some(Mixed::Same(layout)) => layout,
             _ => ColumnLayout::default(),
@@ -339,6 +340,16 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // band: their key handling and editor live on their nodes.
         let (_, order) = self.held_rows(&layout, band);
         self.visible = order.iter().copied().min().unwrap_or(0)..order.iter().copied().max().map_or(0, |last| last + 1);
+        if self.scrolls && !ui.is_measuring() {
+            let top = view.offset.y as f32;
+            self.anchor = order
+                .iter()
+                .map(|&at| (at, layout.rect(at, ScrollPos::default())))
+                .filter(|(_, row)| row.max.y > top)
+                .min_by(|(_, a), (_, b)| a.min.y.total_cmp(&b.min.y))
+                .map(|(at, row)| (self.source.key(at), row.min.y));
+            cx.core.memory.session::<Anchor<C::Key>>(sub(id, "anchor")).0 = self.anchor.clone();
+        }
         // A section row the component declares as its own `section_part` reports its own node; any other one is the
         // collection's sub-node: a heading named by the row's text.
         self.sub_nodes.clear();
@@ -383,6 +394,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // nodes, facts, places, labels and openers.
         let reach = self.reach && !C::MEMBERS && self.header.fit.is_none();
         let mut next_kept = HashMap::new();
+        let keep_place = self.keep_place;
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             // The rows' content node is reached so too unless it is marked itself (a row it kept was still marked).
             let keep_rows = reach && ui.build_cx().reaching();
@@ -420,7 +432,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let mut cells = Vec::new();
                 layout.cells(at, ScrollPos::default(), &mut cells);
                 let measure_inputs = measuring.and_then(|(known, known_flags)| {
-                    self.row_inputs(comp, at, (&known, known_flags), self.row_position(at, cells.len(), tree), &cells)
+                    self.row_inputs(comp, at, (&known, known_flags), &cells)
                 });
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
@@ -458,7 +470,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let row_facts = ItemFacts {
                     item: item_id,
                     flags,
-                    position,
                     columns: column_keys,
                     toggles: toggle_keys,
                     toggle_keys: self.header.toggle_keys(),
@@ -468,11 +479,13 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     menu_open: state.menu_open,
                     toggle_nodes,
                 };
-                // The row's facts reach it before it is built: a change marks the row, and a marked row is built.
+                // The row's facts reach it before it is built: a change marks the row, and a marked row is built. Its
+                // place in the set goes to its access node alone, kept or built: an insertion above it runs nothing in it.
                 if let Some(facts) = facts {
                     facts.put(ui.build_cx(), item_id, row_facts);
+                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
                 }
-                let inputs = self.row_inputs(comp, at, (&state, flags), position, &cells);
+                let inputs = self.row_inputs(comp, at, (&state, flags), &cells);
                 macro_rules! item_cx {
                     ($cells:expr) => {
                         ItemCx {
@@ -619,7 +632,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             if C::MEMBERS {
                 place_rows(ui, None);
             } else {
-                rows_view(ui, view, (scroll, jump, follow), extent, |ui, facts| {
+                rows_view(ui, view, (scroll, jump, follow, keep_place), extent, |ui, facts| {
                     if let Some(at) = reveal {
                         ui.flow.reveal = Some(at);
                     }
@@ -886,6 +899,24 @@ pub(super) fn rows_height(layout: &impl ItemLayout, len: usize, rows: u16, row: 
 }
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
+    /// Keeps the first row in view in its place when rows before it came, went or changed height: the offset moves by
+    /// as much as the row moved in `layout`, before the band is chosen and any row is placed, so the rows that stay
+    /// keep their rects (and their runs). An offset the app holds, a glide and a drag's edge scroll move by
+    /// themselves.
+    fn keep_anchor(&mut self, at: &Measuring<'_, '_>, layout: &C::ItemLayout) {
+        self.keep_place = 0.0;
+        if !self.scrolls || self.scroll_bound || self.glides() || at.with_ui(|ui| crate::contract::rt::items::rows_glide(ui)) {
+            return;
+        }
+        let Some((key, top)) = &self.anchor else { return };
+        let Some(row) = self.index_of(key).filter(|&row| layout.shown(row)) else { return };
+        let moved = layout.rect(row, ScrollPos::default()).min.y - top;
+        if moved != 0.0 {
+            self.offset += f64::from(moved);
+            self.keep_place = moved;
+        }
+    }
+
     /// Step 5 in both runs: what the rows take in the room `measuring` gives. The auto rows in view are measured
     /// first (`measure_ahead`), so the collection takes its size, and places its rows, by this pass's measure.
     fn items_extent(&mut self, comp: &C, at: &Measuring<'_, '_>, id: Id) -> Vec2 {
@@ -953,6 +984,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         }
         self.restore_sizes(&mut layout);
         self.measure_ahead(comp, at, id, &mut layout, (width, room));
+        self.keep_anchor(at, &layout);
         let content = layout.content_size();
         self.content = Vec2::new(content.x as f32, content.y as f32);
         let props = comp.items();

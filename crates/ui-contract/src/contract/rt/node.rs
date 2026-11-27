@@ -1050,6 +1050,12 @@ impl Element for ComponentNode {
         }
         let mut node = kept.access.clone()?;
         kept.resolve_relations(&mut node);
+        // A collection's item takes its place in the set from the collection, unless its own access step set one.
+        if node.position_in_set().is_none()
+            && let Some(place) = kept.place()
+        {
+            super::access::position(&mut node, &place);
+        }
         Some(node)
     }
 }
