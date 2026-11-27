@@ -85,6 +85,38 @@ pub(crate) fn begin_in<C: Component>(component: &mut C, ui: &mut Ui<'_, '_>, env
     Begun { env, common, step1, style, facts: TypeFacts::of::<C>() }
 }
 
+/// Keeps the band row `id` its collection kept before building it (the source's row version and the collection's
+/// inputs held, docs/contract-rt.md 15.5): the row's node stays as it is, placed at `rect` in `ui`'s flow, and nothing
+/// of it runs. Returns false, keeping nothing, when the node is missing, has never run, or carries a mark or the path:
+/// the collection then builds the row.
+pub(crate) fn keep_row(ui: &mut Ui<'_, '_>, id: Id, rect: Rect) -> bool {
+    let parent = ui.cx.node();
+    let Some(peeked) = ui.cx.peek::<ComponentNode>(parent, id.value()) else { return false };
+    if peeked.state.marked || peeked.state.path || peeked.local.key.is_none() || peeked.local.variants.is_empty() {
+        return false;
+    }
+    let node = peeked.node;
+    crate::layout::replay(&ui.ctx, &peeked.local.column_reports);
+    ui.cx.keep_keyed(id.value());
+    place_in(&mut ui.flow, Some(node), ShowAt::Rect(rect), rect.size());
+    true
+}
+
+/// Whether `component`, built afresh for the band row `id` its collection kept, has the key the row's node holds: a
+/// debug check that the source's row version covers everything the row is built from.
+#[cfg(debug_assertions)]
+pub(crate) fn kept_row_key_holds<C: Component>(ui: &Ui<'_, '_>, id: Id, mut component: C) -> bool {
+    let common = std::mem::take(component.common_mut(Internal::new()));
+    let key = component_key(&component, &common);
+    ui.cx.peek::<ComponentNode>(ui.cx.node(), id.value()).is_some_and(|peeked| peeked.local.key == key)
+}
+
+/// The proposal a show measures its component with in its room: its least size under a least sweep, else its ideal
+/// size. A run caches its size under it.
+pub(crate) fn shown_proposal(env: &Env) -> Proposal {
+    if env.least { Proposal::Min } else { Proposal::Ideal }
+}
+
 /// Whether a node keeps its outputs: it ran before with this component key and carries no mark.
 /// The bridge's own key decides (ui-rt's `key_moved` is not consulted), so a run that writes its
 /// binding keeps the key taken after the write. Its room may have moved: what it shows depends on
@@ -257,7 +289,7 @@ pub(crate) fn show_shaped<C: Component>(
         // A kept node answers from its size cache and hands the open column groups its captured reports.
         hooks.reach(peeked.as_ref().is_some_and(|p| holds(p.local, key, p.state)) && ui.cx.reaching());
         let cached = peeked.filter(|p| !shaped && !begun.env.least && holds(p.local, key, p.state)).and_then(|p| {
-            let size = p.local.cached(room)?;
+            let size = p.local.cached(Proposal::Ideal, room)?;
             crate::layout::replay(&ui.ctx, &p.local.column_reports);
             Some(size)
         });
@@ -290,7 +322,7 @@ pub(crate) fn show_shaped<C: Component>(
                 // lays out from what step 5 found (15.4). Reached only for the marked nodes below it, the
                 // shape keeps what is not on the path.
                 hooks.reach(kept_outputs && cx.reaching());
-                let cached = kept.cached(room).filter(|_| kept_outputs && !shaped);
+                let cached = kept.cached(shown_proposal(&begun.env), room).filter(|_| kept_outputs && !shaped);
                 let size = match cached {
                     Some(size) => size,
                     None => {
@@ -300,7 +332,7 @@ pub(crate) fn show_shaped<C: Component>(
                 };
                 let rect = place_in(flow, Some(cx.node()), at, size);
                 if kept_outputs && size == kept.size {
-                    kept.cache(room, size);
+                    kept.cache(shown_proposal(&begun.env), room, size);
                     // Kept, it reports nothing: the column reports its last run captured join the open groups.
                     crate::layout::replay(&context, &kept.column_reports);
                     if shaped {
@@ -413,7 +445,8 @@ fn measure_reading<C: Component>(
     let host = RunHost::new(cx, run_flow(id, Pos2::ZERO, room, tokens, Some(node)), ctx.clone(), begun.env.clone());
     let mut lent: &RunHost<'_, '_, '_> = &host;
     let cell: RefCell<&mut dyn UiHost> = RefCell::new(&mut lent);
-    let (proposal, room_x) = if begun.env.least { (Proposal::Min, None) } else { (Proposal::Ideal, (!begun.env.content_column).then_some(room.x)) };
+    let proposal = shown_proposal(&begun.env);
+    let room_x = (!begun.env.least && !begun.env.content_column).then_some(room.x);
     let input = MeasureIn { env: &begun.env, proposal, room: room_x, host: &cell };
     let content = component.measure(&steps::measure_cx::<C>(&input, &begun.style, &resolved, value.value.as_deref()));
     let extent = match hooks.shaped() {
@@ -890,8 +923,12 @@ pub(crate) fn run_shaped<C: Component>(
     kept.place = place;
     kept.size = size;
     // The size cache holds only this run's size.
-    kept.sizes.clear();
-    kept.sizes.push((place.room, size));
+    // The size cache holds only this run's size (a field borrow: the run's core still borrows the node's memory).
+    {
+        let mut sizes = kept.sizes.borrow_mut();
+        sizes.clear();
+        sizes.push((shown_proposal(&begun.env), place.room, size));
+    }
     // The run's context facts, taken before `finish` consumes the core's borrow.
     let (late, made) = (cxx.core.run.context_asks.take(), cxx.core.run.context_made.get());
     let layer_asks = cxx.core.run.layer_asks.take();

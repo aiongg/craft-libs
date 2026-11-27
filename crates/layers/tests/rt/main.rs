@@ -204,10 +204,10 @@ fn a_footer_click_builds_no_row_until_its_layer_lands() {
         let mut h = panel(n);
         let target = h.get_by_label("New Layer");
         h.press(&target);
-        let _ = craft_ui_panels::contract::take_rows_placed();
+        let _ = craft_ui_panels::contract::take_row_items();
         h.release(&target);
         let released = h.last_report();
-        let placed = craft_ui_panels::contract::take_rows_placed();
+        let placed = craft_ui_panels::contract::take_row_items();
         let builds: u32 = placed.iter().map(|(_, times)| times).sum();
         // Of the release's rounds, only the ones after the edit build the band, once each.
         assert!(
@@ -229,10 +229,10 @@ fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
         let mut h = panel(n);
         let target = row(&h, "Layer 3");
         h.hover(&target);
-        let _ = craft_ui_panels::contract::take_rows_placed();
+        let _ = craft_ui_panels::contract::take_row_items();
         h.press(&target);
         let pressed = h.last_report();
-        let placed = craft_ui_panels::contract::take_rows_placed();
+        let placed = craft_ui_panels::contract::take_row_items();
         let again: Vec<_> = placed.iter().filter(|(_, times)| *times > 1).collect();
         assert!(pressed.frame.rounds > 1, "N={n}: the pressed row takes its facts in a later round: {pressed:?}");
         assert!(again.len() <= 1, "N={n}: only the pressed row is built in the later rounds: {again:?} of {placed:?}");

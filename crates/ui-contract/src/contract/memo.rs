@@ -324,7 +324,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::marker::PhantomData;
 use std::num::{
     NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroIsize, NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroU128,
@@ -338,7 +338,6 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Duration;
 
 use craft_tracked::{PlainData, Revision, Tracked};
-use siphasher::sip128::{Hasher128, SipHasher13};
 
 pub use craft_ui_macros::MemoProps;
 
@@ -379,12 +378,13 @@ pub trait ComponentKey {
     fn key(&self, key: &mut MemoKey);
 }
 
-/// A 128-bit hash of a memoized view's props (SipHash-1-3 with a 128-bit output, a fixed key). A collision has a chance
-/// of about 2⁻¹²⁸ per compare. A [`Stateless`] callback feeds the 64 bits its `TypeId` hashes, so two callbacks key
+/// A 128-bit hash of a memoized view's props: two aHash lanes with fixed, distinct keys, each 64 bits. The hash is not
+/// cryptographic: props are the app's own values, never an adversary's, and a key is compared only with the same
+/// node's previous key. A [`Stateless`] callback feeds the 64 bits its `TypeId` hashes, so two callbacks key
 /// apart unless those collide.
 #[derive(Clone, Default)]
 pub struct MemoKey {
-    hasher: SipHasher13,
+    hasher: KeyHasher,
     bytes: usize,
     /// The context of the view that takes the key: framework values whose writes the context counts (kept and saved
     /// bindings) feed that count.
@@ -472,7 +472,7 @@ impl MemoKey {
 
     /// The key of everything fed so far.
     pub fn finish(&self) -> u128 {
-        self.hasher.finish128().as_u128()
+        self.hasher.finish()
     }
 
     /// Feeds `value` through its `Hash`: for a foreign plain type whose `Hash` is derived over every field (this
@@ -485,6 +485,31 @@ impl MemoKey {
 
     fn write_len(&mut self, len: usize) {
         self.write(&(len as u64).to_le_bytes());
+    }
+}
+
+/// The two hash lanes of a [`MemoKey`]: aHash keyed twice, so the 128 bits come from independent 64-bit hashes.
+#[derive(Clone)]
+struct KeyHasher([ahash::AHasher; 2]);
+
+impl Default for KeyHasher {
+    fn default() -> Self {
+        const LOW: ahash::RandomState =
+            ahash::RandomState::with_seeds(0x243f_6a88_85a3_08d3, 0x1319_8a2e_0370_7344, 0xa409_3822_299f_31d0, 0x082e_fa98_ec4e_6c89);
+        const HIGH: ahash::RandomState =
+            ahash::RandomState::with_seeds(0x4528_21e6_38d0_1377, 0xbe54_66cf_34e9_0c6c, 0xc0ac_29b7_c97c_50dd, 0x3f84_d5b5_b547_0917);
+        KeyHasher([LOW.build_hasher(), HIGH.build_hasher()])
+    }
+}
+
+impl KeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0[0].write(bytes);
+        self.0[1].write(bytes);
+    }
+
+    fn finish(&self) -> u128 {
+        (u128::from(self.0[1].finish()) << 64) | u128::from(self.0[0].finish())
     }
 }
 

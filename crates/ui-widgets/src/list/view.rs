@@ -478,4 +478,8 @@ impl<K> ItemSource<K> for Filtered<'_, K> {
     fn sub_row(&self, at: usize) -> Option<usize> {
         self.source.sub_row(self.at[at])
     }
+
+    fn row_version(&self, at: usize) -> Option<u64> {
+        self.source.row_version(self.at[at])
+    }
 }
