@@ -135,8 +135,9 @@ fn layers_panel_frame_selected(ui: &mut Ui, data: &mut StoryData) -> StoryOutput
 #[story(LayersPanel<'static, FakeLayers>, covers = [], drive = Drive::Never)]
 fn layers_panel_effects_open(ui: &mut Ui, data: &mut StoryData) -> StoryOutput {
     let mut tree = selected();
-    for layer in &mut tree.layers {
-        layer.effects_open = layer.effects.is_some() || layer.smart_filters.is_some();
+    let ids: Vec<u32> = tree.layers.iter().filter(|layer| layer.effects.is_some() || layer.smart_filters.is_some()).map(|layer| layer.id).collect();
+    for id in ids {
+        tree.layer_mut(id).effects_open = true;
     }
     let shown = LayersPanel::new(&Tracked::new(tree)).show(ui);
     with_readout(data, shown)

@@ -95,7 +95,8 @@ fn an_idle_panel_builds_nothing_and_replays() {
 #[trial]
 fn one_layer_edit_builds_once() {
     let mut rig = rig(FakeLayers::fifty());
-    rig.tree.borrow_mut().layers[3].info.name = String::from("Renamed");
+    let id = rig.tree.borrow().layers[3].id;
+    rig.tree.borrow_mut().layer_mut(id).info.name = String::from("Renamed");
     rig.frame();
     assert_eq!(rig.builds(), 1, "the edit builds the display order once");
     assert_eq!(rig.host_runs().0, 1, "and runs the view once");
@@ -191,8 +192,7 @@ fn the_active_layers_blend_mode_runs_the_blend_rows() {
     {
         let mut tree = rig.tree.borrow_mut();
         let active = tree.selection.active.expect("the sample has an active layer");
-        let layer = tree.layers.iter_mut().find(|layer| layer.id == active).expect("the active layer is listed");
-        layer.info.blend_key = String::from("multiply");
+        tree.layer_mut(active).info.blend_key = String::from("multiply");
     }
     rig.frame();
     assert_eq!(rig.view_runs("BlendProps").0, 1, "the edit runs the blend rows");

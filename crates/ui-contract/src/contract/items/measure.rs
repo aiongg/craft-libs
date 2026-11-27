@@ -490,7 +490,8 @@ pub(super) struct RowInputs {
 /// the path.
 #[derive(Clone)]
 pub(super) struct KeptRow {
-    /// `None` when the source reports no version or the row has a detail body: only a reach keeps it.
+    /// `None` when the source reports no version, the row has a detail body or its measure moved its rect after its
+    /// build: only a reach keeps it.
     pub(super) inputs: Option<RowInputs>,
     pub(super) rect: Rect,
     /// The rect of the row's label, where a rename editor and a slow click go.

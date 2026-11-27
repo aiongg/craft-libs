@@ -120,6 +120,15 @@ pub trait LayerTree: PlainData {
     fn hovered(&self) -> Option<Self::Id> {
         None
     }
+
+    /// A number that moves whenever anything this tree reports for layer `id` moves: its [`info`](Self::info), its
+    /// [`sub_rows`](Self::sub_rows), [`effects_open`](Self::effects_open) and [`is_open`](Self::is_open). Its
+    /// thumbnails' pixels are the thumbnail source's, and the selection and canvas hover the panel reads itself. With
+    /// it, a row whose layer and list facts hold keeps its node without being built; `None` (the default, or a layer
+    /// the tree does not know) builds the row every time the list runs.
+    fn layer_revision(&self, _id: &Self::Id) -> Option<u64> {
+        None
+    }
 }
 
 /// What one layer row shows. Build it with [`LayerInfo::new`] and set the fields that differ.

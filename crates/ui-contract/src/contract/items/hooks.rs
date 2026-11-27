@@ -561,6 +561,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // An auto row takes the height its measure gives at the row's width; a kept row answers from its size
                 // cache and runs nothing. A height other than the layout's moves the rows after it: the collection
                 // builds again in this frame, laid out by the new heights.
+                let built_at = row;
                 let mut row = row;
                 if layout.auto_widths() {
                     let widths = Vec2::new(item.measure_in(ui, Proposal::Ideal).x, item.measure_in(ui, Proposal::Min).x);
@@ -630,8 +631,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 }
                 self.report_item_output(cx.core, id, &key, out);
                 // A row with a detail body is always built when the content runs (its body is not a node); a reach
-                // still keeps it off the path.
-                next_kept.insert(hash, KeptRow { inputs: inputs.filter(|_| !has_detail), rect: row, label, openers: kept_openers });
+                // still keeps it off the path. A row shown at another rect than the one its cells were taken at is
+                // built again in the next round (its height or width moved), so it is not kept by its inputs: its
+                // node holds the cells of the old rect.
+                let inputs = inputs.filter(|_| !has_detail && row == built_at);
+                next_kept.insert(hash, KeptRow { inputs, rect: row, label, openers: kept_openers });
                 if state.renaming {
                     self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
                 }

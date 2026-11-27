@@ -5,14 +5,16 @@ use craft_keymap::Mods;
 use craft_ui::Ui;
 use craft_ui::contract::{MemoKey, MemoProps, OpenChange, Revision, SweepApply, Tracked};
 use craft_ui::list::{ThumbTarget, tree_steps};
+use craft_ui::primitives::textures::Revision as PixelRevision;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::super::context::PanelContext;
+use super::super::context::{PanelContext, ThumbHost};
 use super::super::events::LayerColumn;
 use super::super::row::{EYE, LOCK};
 use super::super::{Groups, LayerRowLook, Session};
 use crate::ui::filter::LayerFilter;
+use crate::ui::thumbs::{LayerThumb, ThumbContents};
 use crate::ui::tree::{LayerInfo, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
 
 /// One displayed row.
@@ -63,21 +65,80 @@ impl<Id: Clone + PartialEq> RowsModel<Id> {
     }
 }
 
+/// What a layer row's build reads besides its layer (`LayerTree::layer_revision`) and the facts the list hands it
+/// (state, cells, position, depth): the inputs of [`ItemSource::row_version`].
+pub(in crate::ui::panel) struct RowReads<'t, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
+    /// The panel-wide inputs every row reads: the options, the words, the row look, the lock column, whether rows show
+    /// pictures, and the list and document a row's drags carry.
+    stamp: u64,
+    active: Option<Id>,
+    target: LayerPart,
+    /// The layer under the pointer on the canvas.
+    hovered: Option<Id>,
+    thumbs: Option<ThumbHost<'t, Id>>,
+    contents: ThumbContents,
+}
+
+impl<'t, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> RowReads<'t, Id> {
+    /// The reads of the rows `cx` builds; `None` while a row reads what no version covers: the host's trailing
+    /// component, or the held modifiers, which a thumbnail's load cursor follows while Cmd/Ctrl is held.
+    pub(in crate::ui::panel) fn of<T: LayerTree<Id = Id>>(cx: &PanelContext<'t, T>) -> Option<Self> {
+        if cx.trailing.is_some() || cx.held.cmd {
+            return None;
+        }
+        let words = MemoKey::of(cx.words) as u64;
+        let stamp = craft_ui_rt::hash_key(&(cx.options, words, cx.look, cx.lock_column, cx.thumbs.is_some(), cx.list, cx.document));
+        Some(RowReads {
+            stamp,
+            active: cx.selection.active.clone(),
+            target: cx.selection.target,
+            hovered: cx.tree.hovered(),
+            thumbs: cx.thumbs,
+            contents: cx.options.thumbnail_contents,
+        })
+    }
+
+    /// The pixel revisions of the thumbnails the row `key` may show: every picture its kind of row can carry, since
+    /// which of them it shows follows its layer, whose revision the version holds already.
+    fn pictures(&self, key: &LayerRowKey<Id>) -> [Option<PixelRevision>; 4] {
+        let Some(host) = self.thumbs else { return [None; 4] };
+        let revision = |thumb: LayerThumb<Id>| Some(host.source.key_revision(&thumb));
+        match key {
+            LayerRowKey::Layer(id) => [
+                revision(LayerThumb::pixels(id.clone(), self.contents)),
+                revision(LayerThumb::frame_content(id.clone(), self.contents)),
+                revision(LayerThumb::mask(id.clone())),
+                revision(LayerThumb::vector_mask(id.clone())),
+            ],
+            LayerRowKey::Filters(id, None) => [revision(LayerThumb::filter_mask(id.clone())), None, None, None],
+            LayerRowKey::Filters(..) | LayerRowKey::Effects(..) | LayerRowKey::Mask(..) => [None; 4],
+        }
+    }
+}
+
 /// The rows of the tree as the list shows them: layers, and under each layer whose effects are open
 /// the Smart Filter and effect rows.
 pub(in crate::ui::panel) struct LayerRows<'t, T: LayerTree> {
     tree: &'t T,
     model: Arc<RowsModel<T::Id>>,
+    reads: Option<RowReads<'t, T::Id>>,
 }
 
 impl<'t, T: LayerTree> LayerRows<'t, T> {
-    /// The rows for `filter` and `opened`, derived in the body `ui` builds from the tracked `tree`.
-    pub(in crate::ui::panel) fn new(ui: &mut Ui, tree: &'t Tracked<T>, filter: &LayerFilter, opened: &[T::Id]) -> Self {
+    /// The rows for `filter` and `opened`, derived in the body `ui` builds from the tracked `tree`; with `reads`, the
+    /// rows report versions.
+    pub(in crate::ui::panel) fn new(
+        ui: &mut Ui,
+        tree: &'t Tracked<T>,
+        filter: &LayerFilter,
+        opened: &[T::Id],
+        reads: Option<RowReads<'t, T::Id>>,
+    ) -> Self {
         let key = RowsKey { tree: tree.revision(), filter, opened };
         // The low half of the key's hash tells the list when the order changed.
         let revision = MemoKey::of(&key) as u64;
         let model = ui.derived(&key, || RowsModel::walk(&**tree, filter, opened, revision));
-        LayerRows { tree: &**tree, model }
+        LayerRows { tree: &**tree, model, reads }
     }
 
     pub(in crate::ui::panel) fn rows(&self) -> &[DisplayRow<T::Id>] {
@@ -140,6 +201,21 @@ impl<T: LayerTree> ItemSource<LayerRowKey<T::Id>> for LayerRows<'_, T> {
 
     fn sub_row(&self, at: usize) -> Option<usize> {
         self.model.rows[at].sub_steps
+    }
+
+    /// The layer's revision with what the row reads besides it: the panel stamp, whether the layer is the active one
+    /// (and then its target part), the canvas hover, the row's thumbnail pixels, and the display order's facts the
+    /// item fn hands the row (paint depth, group, open, sub-row steps).
+    fn row_version(&self, at: usize) -> Option<u64> {
+        let reads = self.reads.as_ref()?;
+        let row = &self.model.rows[at];
+        let id = row.key.layer();
+        let revision = self.tree.layer_revision(id)?;
+        let active = reads.active.as_ref() == Some(id);
+        let target = active.then_some(reads.target);
+        let hovered = reads.hovered.as_ref() == Some(id);
+        let shape = (row.paint_depth, row.has_children, row.open, row.sub_steps);
+        Some(craft_ui_rt::hash_key(&(reads.stamp, revision, target, hovered, reads.pictures(&row.key), shape)))
     }
 }
 

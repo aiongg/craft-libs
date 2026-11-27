@@ -6,6 +6,7 @@
 //! that marks only a node under the panel (a footer button's click, a pressed row) reaches it through the memoized view
 //! and builds only the band rows on its path. Every count assertion is a relation between counts, never a time. A
 //! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
+//! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -16,7 +17,7 @@ use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui};
+use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui, take_row_items};
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
@@ -180,6 +181,37 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");
 }
 
+/// The distinct rows the list's item fn built in a click on the row `label` (press and release), after the pointer
+/// came to rest over it.
+fn click_builds(h: &mut Harness<App>, label: &str) -> usize {
+    let target = row(h, label);
+    h.hover(&target);
+    let _ = take_row_items();
+    h.click(&target);
+    take_row_items().len()
+}
+
+#[test]
+fn a_rename_and_a_select_build_only_the_rows_whose_layer_or_facts_moved() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        // First, while no edit the panel made is still to reach its rows (a select's write to the tree reaches the
+        // rows at the list's next run).
+        let _ = take_row_items();
+        h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
+        h.step();
+        let renamed = take_row_items();
+        let _ = row(&h, "Renamed");
+        assert_eq!(renamed.len(), 1, "N={n}: a rename builds the renamed layer's row alone: {renamed:?}");
+        let first = click_builds(&mut h, "Layer 3");
+        assert_eq!(h.state().tree.selection.active, Some(3), "N={n}: the click selects Layer 3");
+        assert_eq!(first, 1, "N={n}: the select builds Layer 3's row alone; the other band rows are kept unbuilt");
+        let second = click_builds(&mut h, "Layer 5");
+        assert_eq!(h.state().tree.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
+        assert_eq!(second, 2, "N={n}: the rows of Layers 3 and 5 are built, and no other");
+    }
+}
+
 #[test]
 fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
@@ -192,9 +224,9 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert_eq!(place(&h, top), Some(0), "N={n}: {top} is the first row");
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
         let target = h.get_by_label("New Layer");
-        let _ = craft_ui_panels::contract::take_row_items();
+        let _ = take_row_items();
         let added = click(&mut h, target);
-        let built = craft_ui_panels::contract::take_row_items();
+        let built = take_row_items();
         assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: New Layer adds one layer");
         // The button's rounds reach it through the panel's view; with the edit's round, each band row is built at
         // most twice in the click, never once per round.
@@ -216,10 +248,10 @@ fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
         let mut h = panel(n);
         let target = row(&h, "Layer 3");
         h.hover(&target);
-        let _ = craft_ui_panels::contract::take_row_items();
+        let _ = take_row_items();
         h.press(&target);
         let pressed = h.last_report();
-        let placed = craft_ui_panels::contract::take_row_items();
+        let placed = take_row_items();
         let again: Vec<_> = placed.iter().filter(|(_, times)| *times > 1).collect();
         assert!(pressed.frame.rounds > 1, "N={n}: the pressed row takes its facts in a later round: {pressed:?}");
         assert!(again.len() <= 1, "N={n}: only the pressed row is built in the later rounds: {again:?} of {placed:?}");
