@@ -279,6 +279,12 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     edge_rate: f32,
     /// The glide velocity of the rows view this run starts, changes or stops (`edge_glide`), applied in `content`.
     glide: Option<Vec2>,
+    /// Drop zones set the rows view's glide between runs (this run's zones or the last run's): the run states its
+    /// edge rate again, so the glide follows the run's pointer and stops with the drag.
+    zones_glide: bool,
+    /// Where a drop of the drag over the collection would land, as its drop target accepted it this run: drawn on
+    /// the rows' content node over the rows, so it moves with them when the rows view glides.
+    drop_mark: Option<(crate::runtime::drag::DropMark, crate::runtime::drag::DragPreview)>,
     /// The access sub-nodes the rows declared this run (toggle cells, the collection's section headings).
     sub_nodes: Vec<crate::runtime::access::SubNode>,
 }
@@ -348,6 +354,8 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             sub_nodes: Vec::new(),
             edge_rate: 0.0,
             glide: None,
+            zones_glide: false,
+            drop_mark: None,
         }
     }
 }

@@ -317,6 +317,8 @@ pub(super) struct Drags<K> {
     middle_rate: Vec2,
     middle_wheels: u64,
     middle_held: bool,
+    /// The last run left drop zones for the drag over the collection (`Kept::drop_map`).
+    zoned: bool,
 }
 
 /// A press that opens a rename when it ends as a click on the item's label and no second press follows within the
@@ -353,6 +355,7 @@ impl<K> Default for Drags<K> {
             middle_rate: Vec2::ZERO,
             middle_wheels: 0,
             middle_held: false,
+            zoned: false,
         }
     }
 }
@@ -441,7 +444,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// Starts, changes or stops the rows view's glide when this run's edge rate (`edge_scroll`; zero when no drag or
     /// marquee sits in an edge band) differs from the one the glide runs at.
     pub(super) fn edge_glide(&mut self) {
-        if self.edge_rate != self.drags.edge_rate {
+        if self.edge_rate != self.drags.edge_rate || self.zones_glide {
             self.drags.edge_rate = self.edge_rate;
             self.glide = Some(Vec2::new(0.0, self.edge_rate));
         }
@@ -902,6 +905,164 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             }
             self.kind_drop(comp, cx, layout, (rect, offset, rtl), false);
         }
+        // The mark goes on the rows' content node (`content`), not into the collection's looks.
+        self.drop_mark = cx.core.run.drop_mark.take().map(|mark| {
+            let preview = cx.core.drag_over().map(|(data, ..)| crate::contract::rt::drag::preview_of(data)).unwrap_or_default();
+            (mark, preview)
+        });
+        let map = self.drop_zones(comp, cx, layout, (rect, offset, rtl), props);
+        self.zones_glide = map.is_some() || self.drags.zoned;
+        self.drags.zoned = map.is_some();
+        *cx.core.run.drop_map.borrow_mut() = map;
+    }
+
+    /// The drop result at `point` (window coordinates) for the drag over the collection: a hash of where a release
+    /// there lands and the mark it shows, 0 where nothing lands. The decision `drag_step` makes, without its effects.
+    fn drop_result(
+        &self,
+        comp: &C,
+        cx: &Cx<'_, C>,
+        layout: &C::ItemLayout,
+        place: (Rect, ScrollPos, bool),
+        props: &CollectionProps,
+        own: Option<&ListDrag<C::Key>>,
+        point: Pos2,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let (rect, offset, rtl) = place;
+        let mut state = std::hash::DefaultHasher::new();
+        if let (Some(payload), Some(rule)) = (own, props.reorder) {
+            let groups = rule.into_groups && matches!(layout.nav(), NavShape::Tree);
+            let step = groups.then(|| cx.env.control(cx.core.resolved.size).icon);
+            let spot = if self.source.is_empty() {
+                self.empty_spot(rect, point).filter(|spot| comp.accepts(payload, None, spot.insert))
+            } else {
+                self.spot(layout, rect, offset, rtl, step, point)
+                    .filter(|spot| comp.accepts(payload, Some(&self.source.key(spot.over)), spot.insert))
+                    .filter(|spot| !groups || !self.inside_dragged(payload, spot.parent))
+            };
+            if let Some(spot) = spot {
+                (0u8, spot.insert, spot.parent).hash(&mut state);
+                crate::contract::rt::drag::mark_hash(&spot.mark, &mut state);
+                return state.finish() | 1;
+            }
+        }
+        let drops = comp.drops();
+        for (n, kind) in drops.iter().enumerate() {
+            if own.is_some() && !matches!(kind.place(), DropPlace::Onto) {
+                continue;
+            }
+            let Some((payload, _)) = cx.core.dragging_of(kind.payload()) else { continue };
+            let onto_too = || drops.iter().any(|other| matches!(other.place(), DropPlace::Onto) && other.payload() == kind.payload());
+            if matches!(kind.place(), DropPlace::Between) && onto_too() && self.over_middle(layout, place, point) {
+                continue;
+            }
+            let Some((_, mark)) = self.kind_spot(layout, place, kind.place(), point).filter(|(at, _)| kind.accepts(&*payload, at)) else {
+                continue;
+            };
+            (1u8, n).hash(&mut state);
+            crate::contract::rt::drag::mark_hash(&mark, &mut state);
+            return state.finish() | 1;
+        }
+        0
+    }
+
+    /// The drop zones of the band rows for the drag over the collection (`Kept::drop_map`), `None` with no drag over
+    /// it. Each row splits where a drop's place can change: its edge shares and middle (`reorder::GROUP_EDGE`), and
+    /// across a row-wise layout or in a tree whose drops land in groups, along its width too (the middle and edge
+    /// shares, each indent step). Below the last row (and after it on its line) a drop lands after it. Each zone
+    /// takes the result at its centre.
+    fn drop_zones(
+        &self,
+        comp: &C,
+        cx: &Cx<'_, C>,
+        layout: &C::ItemLayout,
+        place: (Rect, ScrollPos, bool),
+        props: &CollectionProps,
+    ) -> Option<crate::contract::rt::drag::SharedDropMap> {
+        let (_, pointer, mods) = cx.core.drag_over()?;
+        let (pointer, mods) = (*pointer, *mods);
+        let (rect, offset, rtl) = place;
+        let own = cx.dragging::<ListDrag<C::Key>>().filter(|(payload, _)| payload.list == cx.core.id).map(|(payload, _)| payload);
+        let own = own.as_deref();
+        let result = |point: Pos2| self.drop_result(comp, cx, layout, place, props, own, point);
+        let nav = layout.nav();
+        let across =
+            !matches!(nav, NavShape::Flat | NavShape::Tree | NavShape::WrappedGrid { columns: 1, .. } | NavShape::BoundedGrid { columns: 1, .. });
+        let step = (props.reorder.is_some_and(|rule| rule.into_groups) && matches!(nav, NavShape::Tree))
+            .then(|| cx.env.control(cx.core.resolved.size).icon)
+            .filter(|step| *step > 0.0);
+        let shares = [0.0, reorder::GROUP_EDGE, 0.5, 1.0 - reorder::GROUP_EDGE, 1.0];
+        let mut zones = Vec::new();
+        let mut covers = Rect::NOTHING;
+        let zone = |area: Rect, zones: &mut Vec<(Rect, u64)>| {
+            if area.is_positive() {
+                zones.push((area, result(area.center())));
+            }
+        };
+        if self.source.is_empty() {
+            zone(rect, &mut zones);
+            covers = rect;
+        } else {
+            let mut band = Vec::new();
+            crate::contract::rt::items::RowsView::new(rect, offset, self.scrolls).band_rows(layout, &mut band);
+            for &at in &band {
+                let row = self.screen(layout, rect, at, offset, rtl);
+                covers = covers.union(row);
+                let ys: Vec<f32> = shares.iter().map(|share| row.min.y + share * row.height()).collect();
+                let mut xs: Vec<f32> = vec![row.min.x, row.max.x];
+                if across {
+                    xs.extend(shares[1..4].iter().map(|share| row.min.x + share * row.width()));
+                }
+                if let Some(step) = step {
+                    for level in 1..=self.source.depth(at) + 1 {
+                        let x = if rtl { row.max.x - level as f32 * step } else { row.min.x + level as f32 * step };
+                        if x > row.min.x && x < row.max.x {
+                            xs.push(x);
+                        }
+                    }
+                }
+                xs.sort_by(f32::total_cmp);
+                xs.dedup();
+                for y in ys.windows(2) {
+                    for x in xs.windows(2) {
+                        zone(Rect::from_min_max(Pos2::new(x[0], y[0]), Pos2::new(x[1], y[1])), &mut zones);
+                    }
+                }
+            }
+            if band.last() == Some(&(self.source.len() - 1)) {
+                let last = self.screen(layout, rect, self.source.len() - 1, offset, rtl);
+                let below = Rect::from_min_max(Pos2::new(rect.min.x, last.max.y), rect.max);
+                let after = if rtl {
+                    Rect::from_min_max(Pos2::new(rect.min.x, last.min.y), Pos2::new(last.min.x, last.max.y))
+                } else {
+                    Rect::from_min_max(Pos2::new(last.max.x, last.min.y), Pos2::new(rect.max.x, last.max.y))
+                };
+                for area in [below, after] {
+                    if area.is_positive() {
+                        covers = covers.union(area);
+                        zone(area, &mut zones);
+                    }
+                }
+            }
+        }
+        let scrolls = self.scrolls && !self.source.is_empty() && (own.is_none() || props.reorder.is_some());
+        let row = if scrolls { layout.rect(0, ScrollPos::default()).height() } else { 0.0 };
+        Some(std::rc::Rc::new(std::cell::RefCell::new(crate::contract::rt::drag::DropMap {
+            view: rect,
+            covers,
+            zones,
+            offset: Vec2::new(offset.x as f32, offset.y as f32),
+            placed: None,
+            result: result(pointer),
+            mods,
+            row,
+            own: own.is_some(),
+            glide: None,
+            pointer,
+            stale: None,
+            reported: false,
+        })))
     }
 
     /// A stacking key on the lead row `at`: the rows `acted_on` names move, as a row drag takes them

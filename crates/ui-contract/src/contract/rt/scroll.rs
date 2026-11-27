@@ -121,6 +121,8 @@ pub(crate) struct ScrollKept {
     anchor: Option<(NodeId, f32)>,
     /// A pressed strip: the direction it scrolls (-1 back, 1 forward) and when layout last paid it out.
     strip: Option<(f32, f64)>,
+    /// The drop zones of the collection that owns the view, for the drag over it: layout checks the rows it moves.
+    pub(crate) zones: Option<super::drag::SharedDropMap>,
     /// `jump_to` moved the offset since the last `finish_build`.
     jumped: bool,
     look: Look,
@@ -207,6 +209,7 @@ impl ScrollKept {
             at_end: true,
             anchor: None,
             strip: None,
+            zones: None,
             look: Look::NONE,
         }
     }
@@ -395,6 +398,9 @@ impl Element for ScrollNode {
         }
         if let Some(placed_at) = sk.placed_at {
             placed_at.set_if_changed(cx, sk.offset);
+        }
+        if let Some(zones) = &sk.zones {
+            zones.borrow_mut().scrolled(cx, sk.offset);
         }
         sk.kept.place_children(cx, sk.offset);
         // A collapsing container places its scroll body at the share of the view it shows; the clip in paint follows.
@@ -588,6 +594,13 @@ pub(crate) fn glide(cx: &mut BuildCx<'_>, owner: Id, velocity: Vec2) {
     if let Some(rate) = glide_rate(cx, node) {
         rate.set_if_changed(cx, velocity);
     }
+}
+
+/// The glide rate cell of the scroll body directly under the node of `owner`, for a glide set between its runs (a
+/// collection's drop zones set the edge scroll from a drag's moves); `None` when `owner` is not in the tree.
+pub(crate) fn glide_cell(cx: &mut BuildCx<'_>, owner: Id) -> Option<State<Vec2>> {
+    let node = node_of(cx, owner)?;
+    glide_rate(cx, node)
 }
 
 /// The glide rate cell of the scroll body directly under `owner`, on `owner`'s node; `None` when `owner` is not in

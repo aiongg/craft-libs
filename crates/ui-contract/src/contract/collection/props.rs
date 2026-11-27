@@ -731,8 +731,6 @@ pub struct RowState {
     pub selected: bool,
     /// The row holds the lead. Measured.
     pub lead: bool,
-    /// A drag would drop on the row.
-    pub drop_target: bool,
     /// The row is being dragged.
     pub dragging: bool,
     /// The row's name is being edited. Measured.

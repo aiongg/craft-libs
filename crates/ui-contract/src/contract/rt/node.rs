@@ -621,6 +621,9 @@ pub(crate) struct Kept {
     /// The drag over the node for those types, as the last offer left it: its payload, the pointer in window
     /// coordinates and the keys held. Cleared when it leaves or drops.
     pub(crate) drag_over: Option<(DragData, Pos2, Mods)>,
+    /// A collection's drop zones for that drag, as its last run found them: a move that keeps the drop result runs
+    /// nothing.
+    pub(crate) drop_map: Option<super::drag::SharedDropMap>,
     /// The node's last run took its page and end moves (`Focus::take_scroll_moves`): the page and end keys a focused
     /// descendant leaves bubble to it and queue as moves for its next run.
     pub(crate) scroll_owner: bool,
@@ -705,6 +708,7 @@ impl Kept {
             drop_types: smallvec::SmallVec::new(),
             drop_under_modal: false,
             drag_over: None,
+            drop_map: None,
         }
     }
 
@@ -983,8 +987,12 @@ impl Element for ComponentNode {
                     DropPhase::Over => {
                         if asked && let Some(pos) = d.pos {
                             kept.drag_over = Some((d.data.clone(), pos, d.mods));
-                            kept.queue.push(NodeInput::DragOver { data: d.data.clone(), pos, mods: d.mods });
-                            cx.request_build();
+                            // A collection's zones answer a move that keeps the drop result: it repaints nothing
+                            // and runs nothing. Any other move runs the node with the pointer.
+                            if kept.drop_map.as_ref().is_none_or(|map| map.borrow_mut().moved(cx, pos, d.mods)) {
+                                kept.queue.push(NodeInput::DragOver { data: d.data.clone(), pos, mods: d.mods });
+                                cx.request_build();
+                            }
                         }
                         let op = rule.map_or_else(|| cx.drop_operation(craft_behavior::CopyKeys::Alt), |rule| rule.op);
                         cx.accept_drop(op)

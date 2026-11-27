@@ -14,9 +14,7 @@ use super::members::Member;
 use super::{Held, ItemsHooks, LastLayout, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
-use crate::contract::collection::{
-    CollectionEvent, CollectionProps, ColumnLayout, DropAt, Gestures, HoverLead, ItemsOut, PendingDrop, Rename, RowState, ShownRow,
-};
+use crate::contract::collection::{CollectionEvent, CollectionProps, ColumnLayout, Gestures, HoverLead, ItemsOut, Rename, RowState, ShownRow};
 use crate::contract::cx::BodyCx;
 use crate::contract::rt::items::{RowFacts, RowsView, rows_view};
 use crate::contract::run::{Measuring, ShapeHooks};
@@ -364,13 +362,26 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // A bound offset is the app's: it sets the rows view's. While the rows view glides, step 5 took the offset the
         // glide paid out and the settle step writes it back, so the jump never pulls the glide back.
         let jump = (self.scrolls && self.scroll_bound).then(|| Vec2::new(self.offset_x as f32, self.offset as f32));
-        // A drag or marquee follows the glide under it: the rows view's offset is read tracked, one run per glide frame.
-        let follow = self.drags.edge_rate != 0.0;
+        // A marquee follows the glide under it: the rows view's offset is read tracked, one run per glide frame. A
+        // drag's drop zones follow it with no run (`Kept::drop_map`), and its mark moves with the rows' content node.
+        let follow = self.drags.edge_rate != 0.0 && self.drags.marquee.is_some();
+        let zones = cx.core.run.drop_map.borrow().clone();
+        let drop_mark = self.drop_mark.take();
+        let mark_env = env.clone();
         // A drag's or marquee's edge scroll is a glide of the rows view: ui-rt moves the rows in layout each frame and
         // runs nothing until the glide brings unbuilt rows into the band or the rate changes.
         self.middle_scroll(comp, ui, cx);
         if let Some(velocity) = self.glide.take() {
             crate::contract::rt::scroll::glide(ui.build_cx(), id, velocity);
+        }
+        // The zones set the edge glide between runs, and the rows view marks the run (a read of `stale`) when the rows
+        // it moves change the result under the still pointer.
+        if let Some(zones) = &zones {
+            let stale = ui.build_cx().slot("craft-drop-stale", || 0u32);
+            stale.get(ui.build_cx());
+            let mut map = zones.borrow_mut();
+            map.glide = crate::contract::rt::scroll::glide_cell(ui.build_cx(), id);
+            map.stale = Some(stale);
         }
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
@@ -389,7 +400,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // Hover is the row's own `Hovered` fact, read in its paint: never a row fact, so a hover runs nothing.
                 let state = RowState {
                     dragging: self.drags.grabbed.as_ref() == Some(&key),
-                    drop_target: matches!(&self.drags.pending, Some(PendingDrop::Drop(DropAt::Onto(over))) if *over == key),
                     pressed: self.pressed.as_ref().filter(|(held, _)| *held == at).map(|(_, pressed)| pressed.clone()),
                     menu_open: self.drags.menu.as_ref().is_some_and(|request| request.key == key) && menu_open,
                     activated_by_key: self.keyed_activation.as_ref() == Some(&key),
@@ -398,7 +408,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A list that never takes key focus (a popup list: the host forwards its keys) shows its lead always.
                 flags.set(crate::style::Flags::LEAD, state.lead && (focused || !comp.items().focus_on_press));
                 flags.set(crate::style::Flags::DRAGGING, state.dragging);
-                flags.set(crate::style::Flags::DROP_TARGET, state.drop_target);
                 let position = self.row_position(at, columns.len(), tree);
                 let mut cells = Vec::new();
                 layout.cells(at, ScrollPos::default(), &mut cells);
@@ -529,12 +538,23 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Env::run_in(ui, base_env.clone(), |ui| {
             if C::MEMBERS {
                 place_rows(ui, None);
+                // Member rows are parts of the collection's node: the mark goes over them there.
+                if let Some((mark, preview)) = &drop_mark {
+                    let draw = ui.draw();
+                    let canvas = draw.canvas();
+                    canvas.over(|| crate::contract::ghost::record_drop_mark(&draw, canvas, &mark_env.tokens, &mark_env.view(), *mark, preview));
+                }
             } else {
-                rows_view(ui, view, (scroll, jump, follow), extent, |ui, facts| {
+                rows_view(ui, view, (scroll, jump, follow, zones.clone()), extent, |ui, facts| {
                     if let Some(at) = reveal {
                         ui.flow.reveal = Some(at);
                     }
-                    place_rows(ui, Some(facts))
+                    place_rows(ui, Some(facts));
+                    if let Some((mark, preview)) = &drop_mark {
+                        let draw = ui.draw();
+                        let canvas = draw.canvas();
+                        canvas.over(|| crate::contract::ghost::record_drop_mark(&draw, canvas, &mark_env.tokens, &mark_env.view(), *mark, preview));
+                    }
                 });
             }
         });

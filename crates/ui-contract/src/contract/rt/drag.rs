@@ -130,3 +130,110 @@ pub(crate) fn ghost(preview: &DragPreview, tokens: &Tokens) -> Option<DragGhost>
     };
     Some(DragGhost::new(size, offset, move |cx| cx.extend(&list)))
 }
+
+/// A collection's drop zones, shared by its node (which checks a move of the drag against them) and its rows view
+/// (which checks the rows it moves under a still pointer).
+pub(crate) type SharedDropMap = std::rc::Rc<std::cell::RefCell<DropMap>>;
+
+/// A collection's drop zones for the drag over it, as its last run found them (docs/contract-rt.md 15.5): each band
+/// zone with the drop result there, so a move of the drag that keeps the result runs nothing. The rows view's glide
+/// moves the content node in layout, and the mark the run drew on it moves along; the zones follow through the offset
+/// layout pays out, and layout marks the collection when the rows it moves change the result under the pointer.
+pub(crate) struct DropMap {
+    /// The rows view, in window coordinates.
+    pub(crate) view: Rect,
+    /// The area the band zones cover and the zones, each with its result (a hash of where a release lands and the
+    /// mark it shows; 0 where nothing lands), in window coordinates at `offset`.
+    pub(crate) covers: Rect,
+    pub(crate) zones: Vec<(Rect, u64)>,
+    /// The rows view's offset when the run found the zones, and the cell layout writes the offset it pays out into.
+    pub(crate) offset: Vec2,
+    pub(crate) placed: Option<craft_ui_rt::State<Vec2>>,
+    /// The result under the pointer at the run and the keys held then (they pick a copy or a move).
+    pub(crate) result: u64,
+    pub(crate) mods: craft_ui_rt::Mods,
+    /// The edge scroll (`reorder::edge_step`): the first row's height, zero when the rows do not scroll; whether the
+    /// edge band scrolls wherever the pointer is over the rows' columns (the collection's own drag) or only over a
+    /// zone that takes the drop; and the rows view's glide rate cell.
+    pub(crate) row: f32,
+    pub(crate) own: bool,
+    pub(crate) glide: Option<craft_ui_rt::State<Vec2>>,
+    /// The drag's pointer at its last move (window coordinates).
+    pub(crate) pointer: Pos2,
+    /// The cell the collection's run reads, written once when the rows view moved the rows under the still pointer
+    /// to another result; `reported` after that write.
+    pub(crate) stale: Option<craft_ui_rt::State<u32>>,
+    pub(crate) reported: bool,
+}
+
+impl DropMap {
+    /// The result of a drop at `at` (window coordinates) with the rows view at `offset`; `None` where the band zones
+    /// do not reach (rows the run did not build came into view).
+    fn result_at(&self, at: Pos2, offset: Vec2) -> Option<u64> {
+        if !self.view.contains(at) {
+            return Some(0);
+        }
+        let at = at + (offset - self.offset);
+        if !self.covers.contains(at) {
+            return None;
+        }
+        Some(self.zones.iter().find(|(zone, _)| zone.contains(at)).map_or(0, |&(_, result)| result))
+    }
+
+    /// A move of the drag to `at` with `mods` held: sets the rows view's glide for an edge band and tells whether
+    /// the collection must run (the result or the keys changed, or the pointer reached rows it did not build).
+    pub(crate) fn moved(&mut self, cx: &mut craft_ui_rt::EventCx<'_>, at: Pos2, mods: craft_ui_rt::Mods) -> bool {
+        self.pointer = at;
+        let offset = self.placed.map_or(self.offset, |placed| placed.get(cx));
+        let result = self.result_at(at, offset);
+        if let Some(glide) = self.glide {
+            let over = if self.own { self.view.x_range().contains(at.x) } else { result.is_some_and(|result| result != 0) };
+            let rate = if over && self.row > 0.0 {
+                crate::contract::reorder::edge_step(self.view.height(), self.row, at.y - self.view.min.y, 1.0)
+            } else {
+                0.0
+            };
+            glide.set_if_changed(cx, Vec2::new(0.0, rate));
+        }
+        mods != self.mods || result != Some(self.result)
+    }
+
+    /// The rows view placed the rows at `offset`: when that changes the result under the drag's still pointer, the
+    /// collection runs (once, until its run finds new zones).
+    pub(crate) fn scrolled(&mut self, cx: &mut craft_ui_rt::LayoutCx<'_>, offset: Vec2) {
+        if !self.reported
+            && self.result_at(self.pointer, offset) != Some(self.result)
+            && let Some(stale) = self.stale
+        {
+            self.reported = true;
+            stale.update(cx, |n| *n = n.wrapping_add(1));
+        }
+    }
+}
+
+/// A hash of the drop mark `mark`, for a drop result.
+pub(crate) fn mark_hash(mark: &crate::runtime::drag::DropMark, state: &mut impl std::hash::Hasher) {
+    use crate::runtime::drag::DropMark;
+    let mut point = |p: Pos2| {
+        state.write_u32(p.x.to_bits());
+        state.write_u32(p.y.to_bits());
+    };
+    match *mark {
+        DropMark::Line { from, to } => {
+            point(from);
+            point(to);
+        }
+        DropMark::Into(rect) => {
+            point(rect.min);
+            point(rect.max);
+        }
+        DropMark::Region { area, line } => {
+            point(area.min);
+            point(area.max);
+            if let Some([from, to]) = line {
+                point(from);
+                point(to);
+            }
+        }
+    }
+}

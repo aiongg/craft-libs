@@ -34,7 +34,7 @@ pub(super) fn focus_within(fixture: &StoryHarness, root: accesskit::NodeId) -> b
 /// The roles of the rows of a collection: list items, list box options, tree items and table rows.
 const ROW_ROLES: [Role; 4] = [Role::ListItem, Role::ListBoxOption, Role::TreeItem, Role::Row];
 
-/// Whether `role` is a row of a collection, which the item step gives `LEAD`, `DRAGGING` and `DROP_TARGET`.
+/// Whether `role` is a row of a collection, which the item step gives `LEAD` and `DRAGGING`.
 pub(super) fn is_row_role(role: Role) -> bool {
     ROW_ROLES.contains(&role)
 }
