@@ -919,7 +919,12 @@ pub(crate) fn run_shaped<C: Component>(
     kept.place = place;
     kept.size = size;
     // The size cache holds only this run's size.
-    kept.reset_sizes(shown_proposal(&begun.env), place.room, size);
+    // The size cache holds only this run's size (a field borrow: the run's core still borrows the node's memory).
+    {
+        let mut sizes = kept.sizes.borrow_mut();
+        sizes.clear();
+        sizes.push((shown_proposal(&begun.env), place.room, size));
+    }
     // The run's context facts, taken before `finish` consumes the core's borrow.
     let (late, made) = (cxx.core.run.context_asks.take(), cxx.core.run.context_made.get());
     let layer_asks = cxx.core.run.layer_asks.take();

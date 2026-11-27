@@ -425,8 +425,7 @@ pub(crate) fn measure_under<C: Component>(
         }
         _ => None,
     };
-    let kept = |ui: &crate::contract::Ui<'_, '_>| kept_at.and_then(|(parent, key)| ui.cx.peek::<ComponentNode>(parent, key));
-    if let Some(size) = kept(ui).and_then(|kept| kept.local.cached(proposal, room)) {
+    if let Some(size) = kept_at.and_then(|(parent, key)| ui.cx.peek::<ComponentNode>(parent, key)?.local.cached(proposal, room)) {
         *comp.common_mut(Internal::new()) = common;
         return size;
     }
@@ -444,7 +443,7 @@ pub(crate) fn measure_under<C: Component>(
         let content = comp.measure(&steps::measure_cx::<C>(&input, &style, &resolved, value.value.as_deref()));
         steps::measure(&*style, &input, content, Vec2::ZERO, &resolved)
     };
-    if let Some(kept) = kept(ui) {
+    if let Some(kept) = kept_at.and_then(|(parent, key)| ui.cx.peek::<ComponentNode>(parent, key)) {
         kept.local.cache(proposal, room, size);
     }
     *comp.common_mut(Internal::new()) = common;

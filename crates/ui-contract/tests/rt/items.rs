@@ -286,14 +286,15 @@ fn select_runs_the_list_and_the_rows_whose_facts_moved() {
     assert_eq!(moved.frame.runs, 3, "the list, row 3 (deselected) and row 5 (selected) run: {moved:?}");
 }
 
-/// The rows the item fn built to show in a click on row `at` (press and release), and the list runs of the release.
-fn click_builds(rig: &mut Rig<RecordingRenderer>, app: &mut App, at: usize) -> (u32, u32) {
+/// The distinct rows the item fn built to show in a click on row `at` (press and release), and the list runs of the
+/// release.
+fn click_builds(rig: &mut Rig<RecordingRenderer>, app: &mut App, at: usize) -> (usize, u32) {
     let at = row_center(app, at);
     input(rig, app, craft_ui_platform_headless::Input::mouse_move(at));
     let _ = craft_ui::contract::take_row_items();
     input(rig, app, craft_ui_platform_headless::Input::mouse_down(at));
     let up = input(rig, app, craft_ui_platform_headless::Input::mouse_up(at));
-    (craft_ui::contract::take_row_items().iter().map(|(_, n)| n).sum(), up.frame.runs)
+    (craft_ui::contract::take_row_items().len(), up.frame.runs)
 }
 
 #[test]
@@ -308,11 +309,11 @@ fn a_select_builds_only_the_rows_whose_inputs_moved_when_the_source_reports_vers
         let (first, runs) = click_builds(&mut rig, &mut app, 3);
         assert_eq!(app.selection.lead, Some(3));
         assert_eq!(runs, 2, "{rows} rows: the list and row 3 run");
-        assert!(first <= 2, "{rows} rows: the item fn builds row 3 alone (once per round it runs in), not the band: {first}");
+        assert_eq!(first, 1, "{rows} rows: the item fn builds row 3 alone, not the band");
         let (second, _) = click_builds(&mut rig, &mut app, 5);
         assert_eq!(app.selection.lead, Some(5));
-        assert!(second <= 4, "{rows} rows: rows 3 and 5 are built, the other band rows are kept unbuilt: {second}");
-        assert!(unversioned > 4 * second.max(1), "{rows} rows: without versions every band row is built ({unversioned}), with them {second}");
+        assert_eq!(second, 2, "{rows} rows: rows 3 and 5 are built, the other band rows are kept unbuilt");
+        assert!(unversioned > 4 * second, "{rows} rows: without versions every band row is built ({unversioned}), with them {second}");
     }
 }
 

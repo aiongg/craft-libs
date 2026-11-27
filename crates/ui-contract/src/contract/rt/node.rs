@@ -727,13 +727,6 @@ impl Kept {
         sizes.push((proposal, room, size));
     }
 
-    /// Keeps only `size`, the size a run took for `proposal` in `room`: a run clears what earlier runs measured.
-    pub(crate) fn reset_sizes(&self, proposal: Proposal, room: Vec2, size: Vec2) {
-        let mut sizes = self.sizes.borrow_mut();
-        sizes.clear();
-        sizes.push((proposal, room, size));
-    }
-
     /// Places the children where the last build laid them out, moved by `shift` (a scroll body's
     /// offset); a child keeps its size.
     pub(crate) fn place_children(&self, cx: &mut LayoutCx<'_>, shift: Vec2) {
