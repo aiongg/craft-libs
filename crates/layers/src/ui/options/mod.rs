@@ -51,7 +51,7 @@ impl Default for LayersSettings {
 }
 
 /// Layers Panel Options: what the dialog edits and returns. Every field has a serde default.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct LayersOptions {

@@ -38,7 +38,7 @@ use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 use craft_ui::runtime::env::Env;
 use craft_ui::runtime::memory::Remember as _;
 
-use body::{LayerRows, ToggleSweeps, reveal_plan, show_body, start_rename};
+use body::{LayerRows, RowReads, ToggleSweeps, reveal_plan, show_body, start_rename};
 use context::{HostCell, HostDrop, HostDrops, PanelContext, ThumbHost, TrailingCell};
 use footer::show_footer;
 use menu::{OpenMenu, RowMenu, show_row_menus};
@@ -519,7 +519,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             .show(ui, |ui, stack| {
                 let filter = current.borrow().clone();
                 let plan = reveal_plan(tree, reveal.clone());
-                let rows = LayerRows::new(ui, tracked, &filter, &plan.opened());
+                let rows = LayerRows::new(ui, tracked, &filter, &plan.opened(), RowReads::of(&cx));
                 let session = stack.memory::<Session<T::Id>>();
                 if let Some(layer) = rename.clone() {
                     start_rename(ui, list, layer);

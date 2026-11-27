@@ -125,14 +125,14 @@ fn rows_are_listed_top_first_and_closed_groups_hide_their_layers() {
     let mut rig = rig();
     assert_eq!(rig.order(&SAMPLE_ORDER), SAMPLE_ORDER);
 
-    rig.tree.borrow_mut().layers[0].open = false;
+    rig.tree.borrow_mut().layer_mut(1).open = false;
     rig.fixture.idle(3);
     assert_eq!(rig.order(&SAMPLE_ORDER), ["Group 1", "Title", "Levels 1", "Smart Object", "Styled", "Hidden", "Background"]);
 
     {
         let mut tree = rig.tree.borrow_mut();
-        tree.layers[5].effects_open = true;
-        tree.layers[6].effects_open = true;
+        tree.layer_mut(6).effects_open = true;
+        tree.layer_mut(7).effects_open = true;
     }
     rig.fixture.idle(3);
     let all = ["Smart Object", "Gaussian Blur", "Sharpen", "Styled", "Effects", "Drop Shadow", "Stroke", "Hidden"];
@@ -145,8 +145,8 @@ fn smart_filters_reorder_within_their_object_and_effects_keep_their_order() {
     let mut rig = rig();
     {
         let mut tree = rig.tree.borrow_mut();
-        tree.layers[5].effects_open = true;
-        tree.layers[6].effects_open = true;
+        tree.layer_mut(6).effects_open = true;
+        tree.layer_mut(7).effects_open = true;
     }
     rig.fixture.idle(3);
     let moved = |from, to| Landing::SubRows(6, SubRowGroup::SmartFilters, from, to, false);

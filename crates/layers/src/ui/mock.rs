@@ -33,10 +33,13 @@ pub struct FakeLayer {
     pub effects: Option<SubRows>,
     /// The Smart Filter rows.
     pub smart_filters: Option<SubRows>,
+    /// The layer's revision ([`LayerTree::layer_revision`]): [`FakeLayers::layer_mut`] moves it.
+    revision: u64,
 }
 
 /// A fake document's layers, kept in plain vectors: the tests' and stories' `LayerTree`. Ids are
-/// `u32`; the app's state (open groups, selection, effects open) is a field the test sets.
+/// `u32`; the app's state (selection, canvas hover) is a field the test sets. A layer is changed through
+/// [`layer_mut`](Self::layer_mut), which moves its revision.
 #[derive(Clone, Debug, Default, PlainData)]
 #[non_exhaustive]
 pub struct FakeLayers {
@@ -51,6 +54,8 @@ pub struct FakeLayers {
     /// The linked smart objects whose file is not there, which only the app knows: the Smart Object
     /// filter's Missing.
     pub missing: Vec<u32>,
+    /// The last revision a layer took: each change gives the layer the next one, so no two states of a layer share it.
+    revision: u64,
 }
 
 impl FakeLayers {
@@ -73,14 +78,14 @@ impl FakeLayers {
         let mut smart = LayerInfo::new("Smart Object", LayerKind::SmartObject);
         smart.has_smart_filters = true;
         tree.push(6, None, smart, false);
-        tree.layers[5].smart_filters = Some(SubRows {
+        tree.layer_mut(6).smart_filters = Some(SubRows {
             header: SubRow { mask: true, ..SubRow::new("Smart Filters") },
             items: vec![sub_row("Gaussian Blur"), sub_row("Sharpen")],
         });
         let mut styled = LayerInfo::new("Styled", LayerKind::Pixel);
         styled.has_effects = true;
         tree.push(7, None, styled, false);
-        tree.layers[6].effects = Some(effects(&["Drop Shadow", "Stroke"]));
+        tree.layer_mut(7).effects = Some(effects(&["Drop Shadow", "Stroke"]));
         let mut hidden = LayerInfo::new("Hidden", LayerKind::Pixel);
         hidden.visible = false;
         hidden.dimmed = true;
@@ -359,20 +364,28 @@ impl FakeLayers {
         let id = u32::try_from(self.layers.len() + 1).expect("the mock tree holds fewer than 2^32 layers");
         let active = self.selection.active.and_then(|active| self.layers.iter().position(|layer| layer.id == active));
         let parent = active.and_then(|at| self.layers[at].parent);
-        let layer = FakeLayer { id, parent, info, open: false, effects_open: false, effects: None, smart_filters: None };
+        let revision = self.next_revision();
+        let layer = FakeLayer { id, parent, info, open: false, effects_open: false, effects: None, smart_filters: None, revision };
         self.layers.insert(active.unwrap_or(0), layer);
         self.selection = LayerSelection::new(vec![id], Some(id), LayerPart::Pixels);
         id
     }
 
-    /// The layer with `id`; the mock tree has it.
+    /// The layer with `id`, to change; the mock tree has it. Moves the layer's revision.
     pub fn layer_mut(&mut self, id: u32) -> &mut FakeLayer {
         let at = self.layers.iter().position(|layer| layer.id == id).expect("the layer is in the mock tree");
+        self.layers[at].revision = self.next_revision();
         &mut self.layers[at]
     }
 
+    fn next_revision(&mut self) -> u64 {
+        self.revision += 1;
+        self.revision
+    }
+
     fn push(&mut self, id: u32, parent: Option<u32>, info: LayerInfo, open: bool) {
-        self.layers.push(FakeLayer { id, parent, info, open, effects_open: false, effects: None, smart_filters: None });
+        let revision = self.next_revision();
+        self.layers.push(FakeLayer { id, parent, info, open, effects_open: false, effects: None, smart_filters: None, revision });
     }
 
     fn layer(&self, id: &u32) -> Option<&FakeLayer> {
@@ -508,6 +521,10 @@ impl LayerTree for FakeLayers {
 
     fn hovered(&self) -> Option<u32> {
         self.hovered
+    }
+
+    fn layer_revision(&self, id: &u32) -> Option<u64> {
+        self.layer(id).map(|layer| layer.revision)
     }
 
     fn footer(&self) -> LayersFooterState {

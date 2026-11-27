@@ -3,7 +3,8 @@
 //! and runs nothing, a select runs the same nodes at any list length and one row more when it moves the selection, a
 //! footer click adds one layer at the same cost at any list length, and an idle window runs no frame once the
 //! thumbnails have landed. Every count assertion is a relation between counts, never a time. A row's eye flips its
-//! layer from a click and from an assistive technology's click on the toggle under the row's cell.
+//! layer from a click and from an assistive technology's click on the toggle under the row's cell. With the tree's
+//! layer revisions, a rename and a select build only the rows whose layer or list facts moved.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -14,7 +15,7 @@ use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui};
+use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui, take_row_items};
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
@@ -176,6 +177,37 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
         first.push(selects.frame.runs);
     }
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");
+}
+
+/// The distinct rows the list's item fn built in a click on the row `label` (press and release), after the pointer
+/// came to rest over it.
+fn click_builds(h: &mut Harness<App>, label: &str) -> usize {
+    let target = row(h, label);
+    h.hover(&target);
+    let _ = take_row_items();
+    h.click(&target);
+    take_row_items().len()
+}
+
+#[test]
+fn a_rename_and_a_select_build_only_the_rows_whose_layer_or_facts_moved() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        // First, while no edit the panel made is still to reach its rows (a select's write to the tree reaches the
+        // rows at the list's next run).
+        let _ = take_row_items();
+        h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
+        h.step();
+        let renamed = take_row_items();
+        let _ = row(&h, "Renamed");
+        assert_eq!(renamed.len(), 1, "N={n}: a rename builds the renamed layer's row alone: {renamed:?}");
+        let first = click_builds(&mut h, "Layer 3");
+        assert_eq!(h.state().tree.selection.active, Some(3), "N={n}: the click selects Layer 3");
+        assert_eq!(first, 1, "N={n}: the select builds Layer 3's row alone; the other band rows are kept unbuilt");
+        let second = click_builds(&mut h, "Layer 5");
+        assert_eq!(h.state().tree.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
+        assert_eq!(second, 2, "N={n}: the rows of Layers 3 and 5 are built, and no other");
+    }
 }
 
 #[test]

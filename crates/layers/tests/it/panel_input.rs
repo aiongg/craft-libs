@@ -53,13 +53,20 @@ fn apply(tree: &mut FakeLayers, event: &LayersEvent<u32>) {
             }
         }
         LayersEvent::Open(change) => {
-            for layer in tree.layers.iter_mut().filter(|layer| layer.id == change.key || (change.all && layer.info.kind == LayerKind::Group)) {
-                layer.open = change.open;
+            let ids: Vec<u32> = tree
+                .layers
+                .iter()
+                .filter(|layer| layer.id == change.key || (change.all && layer.info.kind == LayerKind::Group))
+                .map(|layer| layer.id)
+                .collect();
+            for id in ids {
+                tree.layer_mut(id).open = change.open;
             }
         }
         LayersEvent::FxOpen { layer, open, all, .. } => {
-            for held in tree.layers.iter_mut().filter(|held| held.id == *layer || *all) {
-                held.effects_open = *open;
+            let ids: Vec<u32> = tree.layers.iter().filter(|held| held.id == *layer || *all).map(|held| held.id).collect();
+            for id in ids {
+                tree.layer_mut(id).effects_open = *open;
             }
         }
         _ => {}
