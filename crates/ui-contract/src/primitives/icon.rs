@@ -289,22 +289,27 @@ pub fn paint_icon(painter: &Canvas<'_>, tokens: &UiTokens, direction: Direction,
 /// the icon stands on a strong fill or scrim (the surface's ink is `Ink::OnDark`): its accent parts then paint in the
 /// icon's colour, since `accent.solid` would vanish on the brand fill.
 pub(crate) fn paint(painter: &Canvas<'_>, tokens: &UiTokens, direction: Direction, rect: Rect, spec: &IconSpec<'_>, single_ink: bool, on_dark: bool) {
-    let color = spec.color_in(tokens);
+    let color = || spec.color_in(tokens);
     let side = rect.width().min(rect.height());
     let square = Rect::from_center_size(rect.center(), vec2(side, side));
     match &spec.source {
         // `Draw::icon` paints swatches with the data-colour fill and initials as text.
         IconSource::Swatch(_) | IconSource::Initial(_) => {}
         IconSource::Disc => {
-            painter.circle_filled(square.center(), side / 2.0, color);
+            painter.circle_filled(square.center(), side / 2.0, color());
         }
-        IconSource::Glyph(glyph) => glyph.paint(painter, tokens, square, color, glyph_mirrored(*glyph, spec, direction)),
+        IconSource::Glyph(glyph) => glyph.paint(painter, tokens, square, color(), glyph_mirrored(*glyph, spec, direction)),
         IconSource::Svg(id) => {
             if let Some(icon) = SvgIcon::of(tokens, direction, side, id, spec.mirror) {
-                icon.paint_layers(painter, square, LayerInks::of(tokens, color, single_ink, on_dark || spec.ink == Ink::OnDark));
+                // The layers that paint in a theme colour that differs between looks take it as their tint, one item
+                // each with its colour per look (contract-rt 8).
+                let theme = spec.color.filter(|color| color.looks_of().is_some());
+                let color = theme.map_or_else(color, StyleColor::at_now);
+                let inks = LayerInks::of(tokens, color, single_ink, on_dark || spec.ink == Ink::OnDark);
+                icon.paint_layers(painter, square, LayerInks { theme, ..inks });
             }
         }
-        IconSource::Mark(badge) => super::pointer_art::paint_badge(painter, tokens, direction, square, *badge, color),
+        IconSource::Mark(badge) => super::pointer_art::paint_badge(painter, tokens, direction, square, *badge, color()),
     }
 }
 
@@ -391,14 +396,15 @@ impl SvgIcon {
             let tint = Color32::from_rgba_unmultiplied(r, g, b, a);
             painter.image(texture, rect, uv, tint);
         }
+        let ink_theme = |is_ink: bool| inks.theme.filter(|_| is_ink);
         let fixed = match inks.fixed {
-            Some(color) => (svg_set::Layer::FixedMask, color),
+            Some(color) => (svg_set::Layer::FixedMask, color, ink_theme(inks.fixed_is_ink)),
             // design: allow[raw-colour/const](a fixed layer keeps the colours it is drawn in: a white tint leaves them unchanged)
-            None => (svg_set::Layer::Fixed, Color32::WHITE),
+            None => (svg_set::Layer::Fixed, Color32::WHITE, None),
         };
-        let layers = [(svg_set::Layer::Ink, inks.ink), (svg_set::Layer::Accent, inks.accent), fixed];
+        let layers = [(svg_set::Layer::Ink, inks.ink, inks.theme), (svg_set::Layer::Accent, inks.accent, ink_theme(inks.accent_is_ink)), fixed];
         let count = if matches!(self.entry, svg_set::Entry::Catalog(_)) { 1 } else { layers.len() };
-        for (layer, color) in layers.into_iter().take(count) {
+        for (layer, color, theme) in layers.into_iter().take(count) {
             // Each layer is its own texture, so a disabled icon's one-ink fixed layer and the enabled one as drawn
             // are both kept.
             let key = (self.entry, self.set, px, stroke_px, self.mirrored, layer);
@@ -409,7 +415,8 @@ impl SvgIcon {
             };
             // A layer with no part is not painted.
             if services.image_if(texture, craft_ui_rt::ImageOptions::default(), &mut drawn) {
-                painter.image(texture, rect, uv, color);
+                let item = craft_ui_rt::Item::Image { key: texture, rect, uv, tint: super::items::rgba(color) };
+                painter.add(super::items::colored(item, theme, None));
             }
         }
     }
@@ -422,12 +429,17 @@ pub(crate) struct LayerInks {
     ink: Color32,
     accent: Color32,
     fixed: Option<Color32>,
+    /// Whether the accent and the fixed layer paint in the ink layer's colour.
+    accent_is_ink: bool,
+    fixed_is_ink: bool,
+    /// The theme colour the ink is, when its values per look go into the layers that paint in it.
+    theme: Option<StyleColor>,
 }
 
 impl LayerInks {
     /// Every layer in `color`.
     pub(crate) fn single(color: Color32) -> Self {
-        LayerInks { ink: color, accent: color, fixed: Some(color) }
+        LayerInks { ink: color, accent: color, fixed: Some(color), accent_is_ink: true, fixed_is_ink: true, theme: None }
     }
 
     /// The inks of an icon painted in `color`: the accent parts in `colors.accent.solid` and the fixed parts as drawn,
@@ -436,12 +448,13 @@ impl LayerInks {
     /// as drawn.
     pub(crate) fn of(tokens: &UiTokens, color: Color32, single_ink: bool, on_dark: bool) -> Self {
         if on_dark && !single_ink {
-            return LayerInks { ink: color, accent: color, fixed: None };
+            return LayerInks { ink: color, accent: color, fixed: None, accent_is_ink: true, fixed_is_ink: false, theme: None };
         }
         if single_ink {
             return LayerInks::single(color);
         }
-        LayerInks { ink: color, accent: crate::style::rgba_color(tokens.color.accent.solid), fixed: None }
+        let accent = crate::style::rgba_color(tokens.color.accent.solid);
+        LayerInks { ink: color, accent, fixed: None, accent_is_ink: false, fixed_is_ink: false, theme: None }
     }
 }
 

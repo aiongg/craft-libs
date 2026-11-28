@@ -508,28 +508,32 @@ impl<'a> Draw<'a> {
     /// directional, with its badge at the bottom-trailing corner.
     pub fn icon(&self, rect: Rect, icon: &super::IconSpec<'_>) {
         match icon.color.filter(|color| color.looks_of().is_some()) {
-            // An icon whose colour differs between pointer looks paints once per look in that look's colour.
+            // An SVG icon's layers take its colour as their tint: one item each with its colour per look.
+            Some(_) if matches!(icon.source, super::IconSource::Svg(_)) && icon.badge.is_none() => self.icon_in(rect, icon),
+            // Any other icon whose colour differs between looks paints once per look in that look's colour.
             Some(color) => self.canvas.by_look(Some(color), |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look))))),
             None => self.icon_in(rect, icon),
         }
     }
 
     fn icon_in(&self, rect: Rect, icon: &super::IconSpec<'_>) {
-        let color = icon.color_in(self.env.tokens);
+        let color = || icon.color_in(self.env.tokens);
         let side = rect.width().min(rect.height());
         let square = Rect::from_center_size(rect.center(), Vec2::splat(side));
         match icon.source {
             super::IconSource::Swatch(swatch) => {
                 // The icon's `None` is its own empty swatch (a mixed or theme-decided colour), so it keeps the dash.
                 self.swatch_well(square, CornerRadius::ZERO, swatch.map_or(WellFill::Mixed, WellFill::Color));
-                self.paint(&PaintShape::Rect(square, CornerRadius::ZERO), None, Some(Line::new(self.width(StrokeWidth::Thin), color)));
+                self.paint(&PaintShape::Rect(square, CornerRadius::ZERO), None, Some(Line::new(self.width(StrokeWidth::Thin), color())));
                 return;
             }
             super::IconSource::Initial(letter) => {
-                self.initial(rect, letter, StyleColor::new(color));
+                self.initial(rect, letter, StyleColor::new(color()));
                 return;
             }
-            super::IconSource::Glyph(glyph) => glyph.paint_draw(self, square, color, super::icon::glyph_mirrored(glyph, icon, self.flow_direction())),
+            super::IconSource::Glyph(glyph) => {
+                glyph.paint_draw(self, square, color(), super::icon::glyph_mirrored(glyph, icon, self.flow_direction()))
+            }
             _ => super::icon::paint(
                 &self.canvas,
                 self.env.tokens,
@@ -548,7 +552,7 @@ impl<'a> Draw<'a> {
                 } else {
                     square.right_bottom() - Vec2::splat(radius)
                 };
-                let ring = Line::new(self.width(StrokeWidth::Thin), color);
+                let ring = Line::new(self.width(StrokeWidth::Thin), color());
                 self.paint(&PaintShape::Circle(centre, radius), Some(self.data_color(badge)), Some(ring));
             }
             Some(super::IconMark::Bar { color: bar, weight }) => {
