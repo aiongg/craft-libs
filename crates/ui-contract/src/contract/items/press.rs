@@ -459,7 +459,8 @@ pub fn item_part_open(ctx: &Context, item: Id, part: impl Into<craft_behavior::P
 /// which the collection's next `show()` flips before its step 9. Any other press the collection resolves goes to the
 /// delivery as the input itself, which runs the collection's step 9 (`ItemsHooks::updated`) against its source; a
 /// release that resolves nothing runs nothing. Presses on the collection's parts, drags and the release that ends a
-/// drag go to the run.
+/// drag go to the run. On the model (`model_input`) the instance delivers nothing: row presses, toggle presses, their
+/// releases and the keys at the lead each queue one call that reaches the collection's `on_event` with the app.
 #[derive(Default)]
 pub(crate) struct ItemsInstance {
     /// The last run or delivery left something the release resolves ([`super::drag::Drags::waits_for_release`], a
@@ -474,8 +475,9 @@ pub(crate) struct ItemsInstance {
     pub(super) toggles: ToggleCells,
     /// Where the rows sit, to take a press point to the cells' coordinates.
     pub(super) rows: RowsPlace,
-    /// A collection on the model picks at the press, with the app, and delivers nothing.
-    pub(super) model: Option<std::rc::Rc<dyn super::model::ModelPress>>,
+    /// A collection on the model resolves its presses, toggle presses and keys at event time, with the app, and
+    /// delivers nothing.
+    pub(super) model: Option<std::rc::Rc<dyn super::model_input::ModelPress>>,
     /// The rows view's offset cell, which a press on the model reads: scrolls since the last run ran no collection.
     pub(super) offset_cell: Option<craft_ui_rt::State<Vec2>>,
 }
@@ -510,6 +512,18 @@ impl crate::contract::Instance for ItemsInstance {
     fn handle(&mut self, input: &crate::contract::NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, TogglePress>) -> crate::contract::Took {
         use crate::contract::Took;
         use craft_ui_rt::Gesture;
+        // A key at the lead of a collection on the model resolves now: its call moves the lead cell and reports the
+        // change to `on_event`, and nothing runs the collection.
+        if let crate::contract::NodeInput::Intent { intent, horizontal, .. } = input
+            && let Some(model) = &self.model
+        {
+            let now = cx.event().time();
+            let Some(key) = model.takes(intent, *horizontal, now) else { return Took::No };
+            let offset = self.offset_cell.map_or(self.rows.offset, |cell| cell.get(cx.event()));
+            let model = std::rc::Rc::clone(model);
+            cx.queue_with(|handlers, node| model.key(key, offset, handlers, node));
+            return Took::Yes;
+        }
         let crate::contract::NodeInput::Pointer { gesture, button, part: 0, pos, mods, .. } = input else { return Took::No };
         if *button == craft_ui_rt::PointerButton::Middle && self.middle_latches {
             return Took::No;
@@ -521,7 +535,13 @@ impl crate::contract::Instance for ItemsInstance {
                     .then(|| self.toggles.press(self.rows.content_point(*pos), *mods))
                     .flatten();
                 if let Some(toggle) = toggle {
-                    cx.deliver(toggle);
+                    match &self.model {
+                        Some(model) => {
+                            let model = std::rc::Rc::clone(model);
+                            cx.queue_with(|handlers, node| model.toggle(toggle, handlers, node));
+                        }
+                        None => cx.deliver(toggle),
+                    }
                     return Took::Yes;
                 }
                 if let (Some(model), craft_ui_rt::PointerButton::Primary, Gesture::Down { clicks }) = (&self.model, *button, gesture) {
@@ -535,12 +555,30 @@ impl crate::contract::Instance for ItemsInstance {
             }
             Gesture::DragStart { .. } | Gesture::Drag { .. } | Gesture::LongPress => {
                 self.dragged = true;
+                if let Some(model) = &self.model {
+                    model.dragged();
+                }
                 return Took::No;
             }
             Gesture::Up { .. } | Gesture::Cancel(_) if std::mem::take(&mut self.dragged) => return Took::No,
             // A secondary or middle release asks for a menu or makes a middle click; an output still undelivered goes
             // first, so the release follows it.
-            Gesture::Up { .. } | Gesture::Cancel(_) => *button != craft_ui_rt::PointerButton::Primary || self.waits_for_release || cx.pending(),
+            Gesture::Up { .. } | Gesture::Cancel(_) => {
+                // The end of a press on the model with no drag: a held selected row narrows on a click, a sweep that
+                // never moved ends.
+                if *button == craft_ui_rt::PointerButton::Primary
+                    && let Some(model) = self.model.clone()
+                {
+                    let end = match gesture {
+                        Gesture::Cancel(reason) => Err(super::drag::cancel_reason(*reason)),
+                        _ => Ok(matches!(gesture, Gesture::Up { click: true, .. })),
+                    };
+                    if cx.queue_with(|handlers, node| model.release(end, handlers, node)) {
+                        return Took::Yes;
+                    }
+                }
+                *button != craft_ui_rt::PointerButton::Primary || self.waits_for_release || cx.pending()
+            }
         };
         if resolves {
             cx.deliver_input(input.clone());
@@ -563,15 +601,28 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             offset: Vec2::new(offset.x as f32, offset.y as f32),
         };
         let waits = self.drags.waits_for_release() || props.menu_on_click;
-        let model = self.model.as_ref().and_then(|model| -> Option<std::rc::Rc<dyn super::model::ModelPress>> {
-            Some(std::rc::Rc::new(super::model::Press::<C::Key, C::ItemEvent> {
+        let model = self.model.as_ref().and_then(|model| -> Option<std::rc::Rc<dyn super::model_input::ModelPress>> {
+            Some(std::rc::Rc::new(super::model_input::Press::<C::Key, C::ItemEvent> {
                 order: std::sync::Arc::clone(&model.order),
                 layout: std::sync::Arc::new(layout.clone()),
                 shared: std::rc::Rc::clone(model.shared.as_ref()?),
                 rows: rows.rect,
                 mirrored: rows.mirrored,
-                mode: props.select,
-                beside_current: props.picks_beside_current,
+                rtl,
+                scrolls: self.scrolls,
+                props: super::model_input::KeyProps {
+                    mode: props.select,
+                    beside_current: props.picks_beside_current,
+                    allow_empty: props.allow_empty,
+                    arrows_select: props.arrows_select,
+                    arrows_wrap: props.arrows_wrap,
+                    space: props.space,
+                    deletable: props.deletable,
+                    delete_target: props.delete_target,
+                },
+                label: cx.core.label_arc(),
+                toggles: self.header.toggle_columns().collect(),
+                folder: std::rc::Rc::new(cx.core.env.folder()),
                 event: std::marker::PhantomData,
             }))
         });

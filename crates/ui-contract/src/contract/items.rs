@@ -104,6 +104,7 @@ pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;
 mod model;
+mod model_input;
 pub(crate) use model::NoRows;
 pub use model::{ListModel, RowOrder, RowUi};
 mod output;

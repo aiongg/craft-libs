@@ -1,44 +1,29 @@
 //! Count trials of a collection on the model (api-redesign 2.4, 3.3): its keys, `selected` test and `row` closure
 //! read the lent app; each band row is a view keyed by its key. A select restarts the two rows whose selected or lead
 //! fact flipped and runs no list content; a key added above the rows builds that row alone; scrolling builds only the
-//! rows that enter the band. Each trial runs at N = 20 and 600 rows; relations only, no times.
+//! rows that enter the band. Keys, toggle presses and releases resolve at event time and reach `on_event` with the
+//! app: an arrow restarts the two rows that flip, a toggle press calls the handler once, a plain press on a selected
+//! row narrows the selection on its release. Each trial runs at N = 20 and 600 rows; relations only, no times.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use craft_behavior::{DisplayOrder, ItemSource, Selection, SelectionChange, SpanLayout};
+use craft_behavior::{ColumnKey, ColumnWidth, ItemSource, Selection, SelectionChange, SpanLayout};
 use craft_ui::contract::{
-    Act, Collection, CollectionEvent, CollectionProps, CollectionResponse, Common, Component, ContainerProps, Cx, ItemOutput, ListModel, NoValue,
-    Outcome, Response, Role, RowUi, SelectMode, ShowCollection as _, Sizing, Tracked, Ui,
+    Act, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx, ItemOutput,
+    ListModel, NoValue, Outcome, Response, Role, RowUi, SelectMode, ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui,
 };
 use craft_ui::style::StyleCx;
 use craft_ui::testing::Harness;
 use craft_ui_platform_headless::Input;
-use craft_ui_rt::{FrameReport, Pos2, Rect, Vec2};
+use craft_ui_rt::{FrameReport, Key, Mods, Pos2, Rect, Vec2};
 use craft_ui_test_kit::contract::PlainStyle;
 
 const SIZES: [usize; 2] = [20, 600];
 const ROW_H: f32 = 20.0;
-
-/// The keys in display order, compared by value: an equal order marks nothing.
-#[derive(PartialEq)]
-struct Keys(Vec<usize>);
-
-impl DisplayOrder<usize> for Keys {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn key(&self, at: usize) -> usize {
-        self.0[at]
-    }
-
-    fn index_of(&self, key: &usize) -> Option<usize> {
-        self.0.iter().position(|held| held == key)
-    }
-}
-
-impl ItemSource<usize> for Keys {}
+const COL: f32 = 100.0;
+const NAME: ColumnKey = ColumnKey::new("name");
+const EYE: ColumnKey = ColumnKey::new("eye");
 
 #[derive(Clone, Debug, PartialEq)]
 enum Never {}
@@ -134,6 +119,22 @@ struct App {
     /// The keys the `row` closure ran for, in order.
     built: RefCell<Vec<usize>>,
     rect: Cell<Rect>,
+    props: CollectionProps,
+    /// The events the `on_event` handler got, by kind.
+    calls: RefCell<Vec<&'static str>>,
+}
+
+fn kind(event: &CollectionEvent<usize, Never>) -> &'static str {
+    match event {
+        CollectionEvent::Selection { .. } => "selection",
+        CollectionEvent::Picked { .. } => "picked",
+        CollectionEvent::LeadMoved { .. } => "lead",
+        CollectionEvent::Rested(_) => "rested",
+        CollectionEvent::Toggle(_) => "toggle",
+        CollectionEvent::Delete(_) => "delete",
+        CollectionEvent::Activate(_) => "activate",
+        _ => "other",
+    }
 }
 
 fn apply(selected: &mut Vec<usize>, change: SelectionChange<usize>) {
@@ -152,19 +153,16 @@ fn apply(selected: &mut Vec<usize>, change: SelectionChange<usize>) {
 
 fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
     let app: &App = app;
-    let mut list = ModelList {
-        common: Common::new(),
-        props: ContainerProps::new().sizing(Sizing::Fill),
-        items: CollectionProps::new().select(SelectMode::Multi),
-        model: ListModel::default(),
-    };
-    list.model.keys(|app: &App| Arc::new(Keys(app.order.to_vec())));
+    let mut list =
+        ModelList { common: Common::new(), props: ContainerProps::new().sizing(Sizing::Fill), items: app.props.clone(), model: ListModel::default() };
+    list.model.keys(|app: &App| Arc::new(app.order.to_vec()));
     list.model.selected(|app: &App, key: &usize| app.selected.contains(key));
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
         let _ = row.show(Row { common: Common::new() });
     });
     list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, Never>| {
+        act.app.calls.borrow_mut().push(kind(&event));
         if let CollectionEvent::Selection { change, .. } = event {
             apply(&mut act.app.selected, change);
         }
@@ -174,11 +172,17 @@ fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
 }
 
 fn harness(n: usize, view: Vec2) -> Harness<App> {
+    harness_with(n, view, CollectionProps::new().select(SelectMode::Multi))
+}
+
+fn harness_with(n: usize, view: Vec2, props: CollectionProps) -> Harness<App> {
     let app = App {
         order: Tracked::new((0..n).collect()),
         selected: Tracked::new(Vec::new()),
         built: RefCell::new(Vec::new()),
         rect: Cell::new(Rect::NOTHING),
+        props,
+        calls: RefCell::new(Vec::new()),
     };
     let mut h = Harness::builder().with_size(view).build_ui_state(app_ui, app);
     h.run();
@@ -194,7 +198,11 @@ fn row_center(h: &Harness<App>, at: usize) -> Pos2 {
 /// The report of the press on row `at` (the pick resolves at the press) and the keys the rows built in it; the release
 /// follows.
 fn press(h: &mut Harness<App>, at: usize) -> (FrameReport, Vec<usize>) {
-    let pos = row_center(h, at);
+    press_at(h, row_center(h, at))
+}
+
+/// [`press`] at the window position `pos`.
+fn press_at(h: &mut Harness<App>, pos: Pos2) -> (FrameReport, Vec<usize>) {
     h.send(Input::mouse_move(pos));
     h.state().built.borrow_mut().clear();
     h.send(Input::mouse_down(pos));
@@ -204,10 +212,24 @@ fn press(h: &mut Harness<App>, at: usize) -> (FrameReport, Vec<usize>) {
     (report, built)
 }
 
+/// The report of the press of `key` (it resolves at the press) and the keys the rows built in it; the release follows.
+fn key(h: &mut Harness<App>, key: Key) -> (FrameReport, Vec<usize>) {
+    let [down, up] = Input::key_press(key, Mods::NONE);
+    h.state().built.borrow_mut().clear();
+    h.state().calls.borrow_mut().clear();
+    h.send(down);
+    let report = h.last_report().frame;
+    let built = std::mem::take(&mut *h.state().built.borrow_mut());
+    h.send(up);
+    (report, built)
+}
+
 #[test]
 fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
+    let mut memos = Vec::new();
     for n in SIZES {
-        let mut h = harness(n, Vec2::new(300.0, 300.0));
+        // A view of 8 rows: the band holds fewer than 20 rows, so it is the same at both sizes.
+        let mut h = harness(n, Vec2::new(300.0, 160.0));
         press(&mut h, 3);
         assert_eq!(*h.state().selected, vec![3], "the press selects row 3 (n = {n})");
         let (moved, mut built) = press(&mut h, 5);
@@ -216,8 +238,10 @@ fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
         assert_eq!(built, vec![3, 5], "the row closure runs for row 3 (deselected, lead gone) and row 5 alone (n = {n}): {moved:?}");
         assert_eq!(moved.restarts, 2, "the two row views restart alone (n = {n}): {moved:?}");
         assert_eq!(moved.band_rows, 0, "the list's content does not run (n = {n}): {moved:?}");
-        assert!(moved.memo_evals <= 30, "at most the band's row memos are evaluated, whatever n is (n = {n}): {moved:?}");
+        assert!(moved.memo_evals > 0 && moved.memo_evals <= 20, "the press evaluates the band's row memos, no more (n = {n}): {moved:?}");
+        memos.push(moved.memo_evals);
     }
+    assert_eq!(memos[0], memos[1], "the memos a select evaluates do not grow with the rows");
 }
 
 #[test]
@@ -260,4 +284,77 @@ fn scrolling_builds_one_row_per_row_scrolled_and_runs_no_kept_row() {
         per_size.push(built);
     }
     assert_eq!(per_size[0], per_size[1], "the same rows enter the band at 20 and 600 rows");
+}
+
+#[test]
+fn an_arrow_key_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
+    for n in SIZES {
+        let mut h = harness(n, Vec2::new(300.0, 160.0));
+        press(&mut h, 3);
+        assert_eq!(*h.state().selected, vec![3], "the press selects row 3 and focuses the list (n = {n})");
+        let (moved, mut built) = key(&mut h, Key::Down);
+        assert_eq!(*h.state().selected, vec![4], "the arrow moves the lead and the selection to row 4 (n = {n})");
+        built.sort_unstable();
+        assert_eq!(built, vec![3, 4], "the row closure runs for rows 3 and 4 alone (n = {n}): {moved:?}");
+        assert_eq!(moved.restarts, 2, "the two row views restart alone (n = {n}): {moved:?}");
+        assert_eq!(moved.band_rows, 0, "the list's content does not run (n = {n}): {moved:?}");
+    }
+}
+
+#[test]
+fn delete_reaches_on_event_once() {
+    for n in SIZES {
+        let mut h = harness_with(n, Vec2::new(300.0, 160.0), CollectionProps::new().select(SelectMode::Multi).deletable(true));
+        press(&mut h, 2);
+        let (report, _) = key(&mut h, Key::Delete);
+        let calls = h.state().calls.borrow().clone();
+        assert_eq!(calls, vec!["delete"], "Delete calls the handler once (n = {n})");
+        assert_eq!(report.band_rows, 0, "the list's content does not run (n = {n}): {report:?}");
+    }
+}
+
+#[test]
+fn a_toggle_press_calls_the_handler_once_and_runs_no_list_content() {
+    let columns = vec![
+        ColumnSpec::new(NAME, "Name", ColumnWidth::Fixed(COL)),
+        ColumnSpec::new(EYE, "Eye", ColumnWidth::Fixed(COL)).kind(ColumnKind::Toggle(ToggleColumn::default())),
+    ];
+    for n in SIZES {
+        let props = CollectionProps::new().select(SelectMode::Multi).columns(columns.clone());
+        let mut h = harness_with(n, Vec2::new(300.0, 160.0), props);
+        let rect = h.state().rect.get();
+        let cell = Pos2::new(rect.min.x + COL * 1.5, row_center(&h, 2).y);
+        // A press on the list first: it focuses the list, which runs it once (its focus look).
+        let name = Pos2::new(rect.min.x + COL * 0.5, row_center(&h, 0).y);
+        press_at(&mut h, name);
+        let before = h.state().selected.to_vec();
+        h.state().calls.borrow_mut().clear();
+        let (report, built) = press_at(&mut h, cell);
+        let calls = h.state().calls.borrow().clone();
+        assert_eq!(calls, vec!["toggle"], "the press on the eye calls the handler once, with the toggle (n = {n})");
+        assert!(built.is_empty(), "no row runs: the handler wrote nothing (n = {n}): {report:?}");
+        assert_eq!(report.band_rows, 0, "the list's content does not run (n = {n}): {report:?}");
+        assert_eq!(*h.state().selected, before, "a toggle press picks nothing (n = {n})");
+    }
+}
+
+#[test]
+fn a_plain_press_on_a_selected_row_narrows_the_selection_on_release() {
+    for n in SIZES {
+        let mut h = harness(n, Vec2::new(300.0, 160.0));
+        press(&mut h, 3);
+        let five = row_center(&h, 5);
+        h.send(Input::mouse_move(five));
+        let cmd = craft_ui_platform_headless::Contact::MOUSE.with_mods(Mods::CMD);
+        h.send(Input::pointer(cmd, craft_ui_rt::PointerPhase::Down, five));
+        h.send(Input::pointer(cmd, craft_ui_rt::PointerPhase::Up, five));
+        assert_eq!(*h.state().selected, vec![3, 5], "Cmd+click adds row 5 (n = {n})");
+        // Row 3, not row 5 again: a second press on row 5 would be a double click.
+        let three = row_center(&h, 3);
+        h.send(Input::mouse_move(three));
+        h.send(Input::mouse_down(three));
+        assert_eq!(*h.state().selected, vec![3, 5], "the press on a selected row leaves the selection whole (n = {n})");
+        h.send(Input::mouse_up(three));
+        assert_eq!(*h.state().selected, vec![3], "its release as a click narrows the selection to the row (n = {n})");
+    }
 }

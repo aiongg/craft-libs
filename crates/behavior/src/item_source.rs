@@ -249,6 +249,19 @@ impl<'a, T, K> Keyed<'a, T, K> {
     }
 }
 
+/// A flat list of keys in display order: every row a plain item. A collection on the model passes its keys as one.
+impl<K: Clone> DisplayOrder<K> for Vec<K> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn key(&self, at: usize) -> K {
+        self[at].clone()
+    }
+}
+
+impl<K: Clone> ItemSource<K> for Vec<K> {}
+
 impl<T, K> DisplayOrder<K> for Keyed<'_, T, K> {
     fn len(&self) -> usize {
         self.items.len()

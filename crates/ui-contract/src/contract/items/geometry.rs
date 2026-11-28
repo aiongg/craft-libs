@@ -50,8 +50,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     }
 
     pub(super) fn page_rows(&self, layout: &C::ItemLayout, view: f32) -> usize {
-        let row = if self.source.is_empty() { 0.0 } else { layout.rect(0, ScrollPos::default()).height() };
-        if row > 0.0 { ((view / row) as usize).saturating_sub(1).max(1) } else { 1 }
+        super::keys::page_rows(layout, self.source.len(), view)
     }
 
     /// `point` of the rows' coordinates on the screen.

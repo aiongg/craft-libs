@@ -86,7 +86,8 @@ pub struct FrameReport {
     /// Kept access nodes the updates patched in place (a move's transform, an item's place in its
     /// set) and that changed.
     pub access_patches: u32,
-    /// Memo evaluations: at their creation and in the settles before each build round.
+    /// Memo evaluations since the last frame ended: at their creation, in the settles after each event's handler
+    /// calls (`Driver::input`) and before each build round.
     pub memo_evals: u32,
     /// Restart roots (views) the build pass ran alone, without their owners' builds.
     pub restarts: u32,
@@ -948,7 +949,6 @@ impl Runtime {
     fn run_frame(&mut self, text: &mut dyn TextEngine, app: &mut dyn Any, mut roots: Option<&mut Roots<'_>>) -> FrameReport {
         let mut report = FrameReport::default();
         self.counters = Counters::default();
-        self.store.memo_evals = 0;
         self.lent = <dyn Any>::type_id(&*app);
         self.note_text_stack(text.stack_generation());
         if std::mem::take(&mut self.away_check) && !self.windows.values().any(|w| *self.store.peek(w.env.window_focused)) {

@@ -4,18 +4,18 @@
 //! `selected` and calls the collection's `on_event` handler with the app.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use craft_behavior::{ColumnKey, DisplayOrder, ItemLayout, ItemSource, ScrollPos};
+use craft_behavior::{ColumnKey, DisplayOrder, ItemSource, TypeAhead};
 use craft_keymap::Mods;
-use craft_ui_rt::{BuildCx, MemoCell, MemoCx, Pos2, Rect, State, Vec2};
+use craft_ui_rt::{BuildCx, InteractFact, MemoCell, MemoCx, Rect, State};
 
-use super::pick::Picker;
-use crate::contract::collection::{CollectionEvent, LeadSource, RowState, SelectMode};
-use crate::contract::{Handlers, Props, Show, Ui, View};
+use super::model_input::SweepStart;
+use crate::contract::collection::RowState;
+use crate::contract::{Props, Show, Ui, View};
 use crate::primitives::Id;
 use crate::runtime::env::ItemFacts;
 use crate::style::Flags;
@@ -78,6 +78,8 @@ pub struct RowUi<'u, 'a, 'c, K> {
     item: Id,
     list_input: Option<&'u dyn Any>,
     row_input: Option<&'u dyn Any>,
+    /// Where the row's label sits (row-relative), for the rename editor of the row being renamed.
+    label: &'u Cell<Option<(Id, Rect)>>,
     ui: &'u mut Ui<'a, 'c>,
 }
 
@@ -121,6 +123,14 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
     /// The `Ui` of the row's view.
     pub fn ui(&mut self) -> &mut Ui<'a, 'c> {
         self.ui
+    }
+
+    /// Tells the collection where the row's label lies (the item's `ItemOutput::label_rect`, in the rows' content
+    /// coordinates): a rename of the row puts its editor there, else over the whole row.
+    pub fn label(&mut self, rect: Rect) {
+        if self.state.renaming {
+            self.label.set(Some((self.item, rect.translate(-self.rect.min.to_vec2()))));
+        }
     }
 
     /// Shows `item` as the row: at the row's rect, with the row's id, so it reads the facts the collection gives it.
@@ -279,12 +289,28 @@ pub(crate) struct ListState<K> {
     pub(crate) lead: State<Option<K>>,
     pub(crate) shows_lead: State<bool>,
     pub(crate) anchor: RefCell<Option<K>>,
+    /// The collection node's focus, which the lead shows only with, for a collection that takes focus on press.
+    pub(crate) focused: Cell<Option<State<bool>>>,
+    /// A key's lead out of view: a count the collection's run reads, so a request runs it once, and the key it scrolls
+    /// to. `reveal_seen` is the count its last run took.
+    pub(crate) reveal: State<u64>,
+    pub(crate) reveal_key: RefCell<Option<K>>,
+    pub(crate) reveal_seen: Cell<u64>,
+    pub(crate) typing: RefCell<TypeAhead>,
+    /// A plain press on a selected row, which a release as a click narrows the selection to: its key and modifiers.
+    pub(crate) held: RefCell<Option<(K, Mods)>>,
+    /// The sweep a press on a sweepable toggle cell began, until a run takes it over or the release ends it.
+    pub(crate) sweep: RefCell<Option<SweepStart<K>>>,
+    /// Where the label of the row being renamed lies, row-relative (`RowUi::label`).
+    pub(crate) label: Cell<Option<(Id, Rect)>>,
 }
 
 /// What a collection on the model keeps on its node: its closures (replaced in place at each run) and its state.
 pub(crate) struct ModelShared<K> {
     pub(crate) fns: RefCell<ModelFns<K>>,
     pub(crate) state: ListState<K>,
+    /// The order memo, which an input call reads as it is when the call runs.
+    pub(crate) order: Cell<Option<MemoCell<Order<K>>>>,
 }
 
 /// A collection run's model: what the content step builds the band rows from and the instance picks with.
@@ -294,27 +320,54 @@ pub(crate) struct ModelRun<K> {
     pub(crate) order: Arc<dyn RowOrder<K>>,
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
     inputs: RowInputs,
+    /// The lead as the input calls left it, for the run's own steps (the rename key, a reveal).
+    pub(crate) lead: Option<K>,
+    /// The key a key's lead moved out of view since the last run: the run scrolls its rows to it.
+    pub(crate) reveal: Option<K>,
+    /// The lead shows only while the collection has focus (`CollectionProps::focus_on_press`).
+    reads_focus: bool,
 }
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
     /// The model of a run of the collection: on its node (`cx`) the order is a memo the node reads, so an order that
     /// changes runs the collection and an equal one nothing, and the lead follows the app's active item
     /// (`ListModel::lead`); a measuring run (no node) takes the order now.
-    pub(crate) fn begin(model: &ListModel<K>, app: &dyn Any, cx: Option<&mut BuildCx<'_>>) -> ModelRun<K> {
+    pub(crate) fn begin(model: &ListModel<K>, app: &dyn Any, reads_focus: bool, cx: Option<&mut BuildCx<'_>>) -> ModelRun<K> {
         let lent = model.lent.clone().expect("a collection on the model has typed setters");
         let keys = model.fns.keys.clone().expect("a collection on the model has its keys");
+        let (mut lead_now, mut reveal) = (None, None);
         let (shared, order) = match cx {
             Some(cx) => {
                 let lead = cx.slot("craft-list-lead", || None::<K>);
                 let shows_lead = cx.slot("craft-list-shows-lead", || false);
+                let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
                 let slot = cx.slot("craft-list-model", || {
-                    let state = ListState { lead, shows_lead, anchor: RefCell::new(None) };
-                    Rc::new(ModelShared { fns: RefCell::new(ModelFns::default()), state })
+                    let state = ListState {
+                        lead,
+                        shows_lead,
+                        anchor: RefCell::new(None),
+                        focused: Cell::new(None),
+                        reveal: reveal_count,
+                        reveal_key: RefCell::new(None),
+                        reveal_seen: Cell::new(0),
+                        typing: RefCell::new(TypeAhead::new()),
+                        held: RefCell::new(None),
+                        sweep: RefCell::new(None),
+                        label: Cell::new(None),
+                    };
+                    Rc::new(ModelShared { fns: RefCell::new(ModelFns::default()), state, order: Cell::new(None) })
                 });
                 let shared = Rc::clone(cx.peek_state(slot));
                 *shared.fns.borrow_mut() = model.fns.clone();
                 if let Some(follow) = &model.fns.lead {
                     lead.set_if_changed(&mut *cx, follow(app));
+                }
+                let node = cx.node();
+                shared.state.focused.set(if reads_focus { cx.interaction_fact_cell(node, InteractFact::Focused) } else { None });
+                lead_now = cx.peek_state(lead).clone();
+                let count = reveal_count.get(&mut *cx);
+                if shared.state.reveal_seen.replace(count) != count {
+                    reveal = shared.state.reveal_key.borrow_mut().take();
                 }
                 let holder = cx.slot("craft-list-order", || None::<MemoCell<Order<K>>>);
                 let held = *cx.peek_state(holder);
@@ -322,11 +375,24 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 if held.is_none() {
                     holder.set(&mut *cx, Some(cell));
                 }
+                shared.order.set(Some(cell));
                 (Some(shared), cell.get(&mut *cx).0)
             }
             None => (None, keys(app)),
         };
-        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone() }
+        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, reads_focus }
+    }
+
+    /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.
+    pub(crate) fn take_sweep(&self) -> Option<SweepStart<K>> {
+        self.shared.as_ref()?.state.sweep.borrow_mut().take()
+    }
+
+    /// Where the rename editor of the band row `item` at `row` goes: the label its row closure told (`RowUi::label`),
+    /// else the whole row.
+    pub(crate) fn label(&self, item: Id, row: Rect) -> Rect {
+        let label = self.shared.as_ref().and_then(|shared| shared.state.label.get()).filter(|(held, _)| *held == item);
+        label.map_or(row, |(_, label)| label.translate(row.min.to_vec2()))
     }
 
     /// Shows the band row `key` at `rect` as a view keyed by `key`: kept, it moves without a run.
@@ -353,6 +419,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
             depth,
             shared: Rc::clone(self.shared.as_ref().expect("band rows are placed on the collection's node")),
             inputs: self.inputs.clone(),
+            reads_focus: self.reads_focus,
         };
         (self.place)(ui, app, rect, hash, row);
     }
@@ -393,6 +460,7 @@ pub(crate) struct BandRow<K> {
     depth: usize,
     shared: Rc<ModelShared<K>>,
     inputs: RowInputs,
+    reads_focus: bool,
 }
 
 impl<K: PartialEq> PartialEq for BandRow<K> {
@@ -405,6 +473,7 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
             && self.depth == other.depth
             && Rc::ptr_eq(&self.shared, &other.shared)
             && self.inputs == other.inputs
+            && self.reads_focus == other.reads_focus
     }
 }
 
@@ -419,17 +488,18 @@ struct RowSel {
 struct SelDeps<K> {
     key: K,
     shared: Rc<ModelShared<K>>,
+    reads_focus: bool,
 }
 
 impl<K: Clone> Clone for SelDeps<K> {
     fn clone(&self) -> Self {
-        SelDeps { key: self.key.clone(), shared: Rc::clone(&self.shared) }
+        SelDeps { key: self.key.clone(), shared: Rc::clone(&self.shared), reads_focus: self.reads_focus }
     }
 }
 
 impl<K: PartialEq> PartialEq for SelDeps<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && Rc::ptr_eq(&self.shared, &other.shared)
+        self.key == other.key && Rc::ptr_eq(&self.shared, &other.shared) && self.reads_focus == other.reads_focus
     }
 }
 
@@ -438,7 +508,10 @@ impl<K: PartialEq + 'static> SelDeps<K> {
         let selected = self.shared.fns.borrow().selected.clone();
         let selected = selected.is_some_and(|selected| selected(app, &self.key));
         let state = &self.shared.state;
-        let lead = state.shows_lead.get(cx) && state.lead.with(cx, |lead| lead.as_ref() == Some(&self.key));
+        // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
+        // popup list: the host forwards its keys) shows it always.
+        let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| focused.get(cx));
+        let lead = focused && state.shows_lead.get(cx) && state.lead.with(cx, |lead| lead.as_ref() == Some(&self.key));
         RowSel { selected, lead }
     }
 }
@@ -458,7 +531,7 @@ impl<A, K: PartialEq> PartialEq for Typed<A, K> {
 impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for Typed<A, K> {
     fn body(&self, app: &A, ui: &mut Ui) {
         let row = &self.row;
-        let deps = SelDeps { key: row.key.clone(), shared: Rc::clone(&row.shared) };
+        let deps = SelDeps { key: row.key.clone(), shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
         let sel = ui.memo_in(app, deps, |app: &A, deps: &SelDeps<K>, cx: &mut MemoCx<'_>| deps.read(app, cx));
         let mut facts = (*row.base).clone();
         facts.flags.set(Flags::SELECTED, sel.selected);
@@ -471,78 +544,8 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         let state = RowState { selected: sel.selected, lead: sel.lead, ..row.state.clone() };
         let show = row.shared.fns.borrow().row.clone().expect("a collection on the model has its row closure");
         let (list_input, row_input) = (row.inputs.list.as_deref().map(RowInput::as_any), row.inputs.row.as_deref().map(RowInput::as_any));
-        let mut row_ui = RowUi { key: &row.key, state, rect, cells, depth: row.depth, item: row.item, list_input, row_input, ui };
+        let label = &row.shared.state.label;
+        let mut row_ui = RowUi { key: &row.key, state, rect, cells, depth: row.depth, item: row.item, list_input, row_input, label, ui };
         show(app, &mut row_ui);
-    }
-}
-
-/// A collection's press on the model, which its instance holds between runs: the order and layout of its last run and
-/// where its rows sit.
-pub(crate) trait ModelPress {
-    /// The call a primary press at `point` (node coordinates) with `mods` makes, `None` off every row.
-    fn press(&self, point: Pos2, mods: Mods, clicks: u32, offset: Vec2, handlers: &Handlers, node: craft_ui_rt::NodeId) -> Option<craft_ui_rt::Call>;
-}
-
-pub(crate) struct Press<K, E> {
-    pub(crate) order: Arc<dyn RowOrder<K>>,
-    pub(crate) layout: Arc<dyn ItemLayout + Send + Sync>,
-    pub(crate) shared: Rc<ModelShared<K>>,
-    /// The rows' rect in the node's coordinates, and whether the layout mirrors them.
-    pub(crate) rows: Rect,
-    pub(crate) mirrored: bool,
-    pub(crate) mode: SelectMode,
-    pub(crate) beside_current: bool,
-    pub(crate) event: PhantomData<fn(E)>,
-}
-
-impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress for Press<K, E> {
-    fn press(&self, point: Pos2, mods: Mods, clicks: u32, offset: Vec2, handlers: &Handlers, node: craft_ui_rt::NodeId) -> Option<craft_ui_rt::Call> {
-        if !self.rows.contains(point) {
-            return None;
-        }
-        let local = point - self.rows.min.to_vec2();
-        let local = if self.mirrored { Pos2::new(self.rows.width() - local.x, local.y) } else { local };
-        let at = self.layout.hit(local, ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) })?;
-        if !self.order.enabled(at) || self.order.is_section(at) || !self.layout.shown(at) {
-            return None;
-        }
-        let (order, shared, handlers) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone());
-        let (mode, beside_current) = (self.mode, self.beside_current);
-        Some(Box::new(move |app: &mut dyn Any, rt: &mut craft_ui_rt::Runtime| {
-            let key = order.key(at);
-            let selected = shared.fns.borrow().selected.clone();
-            let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &order.key(at)));
-            let (extend, toggle) = (mods.shift, mods.cmd);
-            let state = &shared.state;
-            let event = {
-                let index = |key: Option<&K>| key.and_then(|key| order.index_of(key));
-                let picker = Picker {
-                    order: &*order,
-                    selected: &test,
-                    lead: index(rt.store_mut().peek(state.lead).as_ref()),
-                    anchor: index(state.anchor.borrow().as_ref()),
-                    seed: None,
-                    mode,
-                    beside_current,
-                };
-                if picker.keeps(at, clicks) {
-                    Some(CollectionEvent::Activate(key.clone()))
-                } else {
-                    picker.change(at, extend, toggle).map(|change| match picker.leaves_as_is(at, &change) && !(extend || toggle) {
-                        true => CollectionEvent::Picked { key: key.clone(), mods },
-                        false => CollectionEvent::Selection { change, by: LeadSource::Pointer, mods },
-                    })
-                }
-            };
-            if !extend {
-                *state.anchor.borrow_mut() = Some(key.clone());
-            }
-            state.lead.set_if_changed(rt.store_mut(), Some(key));
-            state.shows_lead.set_if_changed(rt.store_mut(), true);
-            let Some(event) = event else { return };
-            if let Some(call) = handlers.call::<CollectionEvent<K, E>>(event, node) {
-                call(app, rt);
-            }
-        }))
     }
 }
