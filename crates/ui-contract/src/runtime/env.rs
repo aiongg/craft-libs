@@ -415,6 +415,10 @@ pub struct ItemFacts {
     /// the model: `SELECTED` and `LEAD`): `flags` holds them as they are now, and a flip repaints the row and runs
     /// nothing (contract-rt 8).
     pub(crate) paint_flags: Vec<(crate::style::Flags, crate::contract::PaintFact)>,
+    /// The band of the edge line at the item's top (`ListModel::edge_press`), which a band row declares as its
+    /// `EDGE_BAND` part; `None` where no edge line lies above it.
+    #[doc(hidden)]
+    pub edge: Option<crate::contract::EdgeBand>,
 }
 
 impl ItemFacts {

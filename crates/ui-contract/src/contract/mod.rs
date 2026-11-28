@@ -96,14 +96,13 @@ pub use hosted::{Hosted, HostedKey, Hosting};
 pub use items::item_node;
 pub use items::lead_position;
 pub use items::{ColumnCommands, SweepApply, SweepStep, item_part_open, request_rename, section_part};
-pub use items::{ListModel, RowOrder, RowUi};
+pub use items::{EDGE_BAND, EdgeBand, ListModel, RowOrder, RowUi};
 #[doc(hidden)]
 pub use items::{measure_item, show_item, show_item_in_flow};
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use items::{
-    take_collection_measures, take_edge_runs, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
-    take_widest_runs,
+    take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections, take_widest_runs,
 };
 #[doc(hidden)]
 pub use label::colon_of;

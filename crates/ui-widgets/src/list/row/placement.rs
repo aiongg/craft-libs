@@ -321,6 +321,7 @@ impl ListRow<'_> {
             self.closed_toggles.clone_from(&facts.closed_toggles);
             self.aligns = facts.aligns.iter().map(|(key, align, tabular)| (key.clone(), halign(*align), *tabular)).collect();
             self.menu_open |= facts.menu_open;
+            self.edge.clone_from(&facts.edge);
         }
     }
 

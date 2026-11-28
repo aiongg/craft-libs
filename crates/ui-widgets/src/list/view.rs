@@ -4,7 +4,7 @@
 //! the rename lifecycle shows.
 
 use super::predicate::{DropTest, RowTest, RowText};
-use super::{ListRow, RowEvent, TreeLeaves};
+use super::{ListRow, RowEvent, RowOutput, TreeLeaves};
 use crate::contract::{
     Access, Act, ActivateOn, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnLayout, Common, Component,
     ContainerProps, Cx, DragPayload, DropKind, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Response, Role, RowExtent,
@@ -226,19 +226,20 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
-    /// While exactly `mods` are held, the line between two adjacent rows that `test` gives a cursor for is a target of
-    /// its own: the band around it shows the cursor and a click there reports `CollectionEvent::EdgePressed` with the
-    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). `test`
-    /// reads the app and the order `keys` gives (`O`), and names the rows by their place in it: the line between
-    /// `above` and `below == above + 1`. A toggle cell under the pointer keeps its press. Without it the rows take
-    /// every press. See `ListModel::edge_press`.
+    /// While exactly `mods` are held, the line between two adjacent rows where `line` holds is a target of its own:
+    /// the band around it shows `cursor`'s cursor and a press there reports `CollectionEvent::EdgePressed` with the
+    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). `line`
+    /// reads the order `keys` gives (`O`) and names the row above the line by its place in it; `cursor` reads the app
+    /// for the key of that row. A toggle cell under the pointer keeps its press. Without it the rows take every press.
+    /// See `ListModel::edge_press`.
     #[must_use]
     pub fn edge_press<A: 'static, O: 'static>(
         mut self,
         mods: craft_keymap::Mods,
-        test: impl Fn(&A, &O, usize, usize) -> Option<craft_behavior::Cursor> + 'static,
+        line: impl Fn(&O, usize) -> bool + 'static,
+        cursor: impl Fn(&A, &K) -> Option<craft_behavior::Cursor> + 'static,
     ) -> Self {
-        self.model.get_or_insert_default().edge_press(mods, test);
+        self.model.get_or_insert_default().edge_press(mods, line, cursor);
         self
     }
 
@@ -365,7 +366,17 @@ impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
             Some(dress) => dress.dress(row, self.state()),
             None => row,
         };
-        self.show::<_, RowEvent>(row)
+        // Texture thumbnails are views of their own, structure the row's run shows after the row at the rects its
+        // output reports; the row's paint draws only their frames.
+        let views = row.thumb_views();
+        let (response, ()) = self.show_with::<_, RowEvent, ()>(row, |out: &RowOutput, ui| {
+            for (at, view) in views {
+                if let Some(Some(rect)) = out.thumbs.get(at) {
+                    view(ui, craft_ui_rt::hash_key(&("craft-row-thumb", at)), *rect);
+                }
+            }
+        });
+        response
     }
 }
 

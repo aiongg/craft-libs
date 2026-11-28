@@ -45,7 +45,7 @@ pub use style::{CommandHighlight, ListRowStyle, RowStyleCx, ThumbRows};
 pub(crate) use thumb::RowThumb;
 pub(super) use thumb::Thumb;
 use thumb::ThumbPayload;
-pub use thumb::{ThumbAspect, ThumbPaint, ThumbPicture, ThumbSize, ThumbTarget, ThumbTargets};
+pub use thumb::{TextureThumb, ThumbAspect, ThumbPaint, ThumbPicture, ThumbSize, ThumbTarget, ThumbTargets};
 use trailing::Hosted;
 pub(super) use trailing::{Trailing, TrailingItem};
 pub use trailing::{TrailingFace, TrailingPart};
@@ -489,9 +489,20 @@ pub struct ListRow<'a> {
     /// The placed rect of each cell node, by the node's part: the access step reads them as the cells' bounds.
     #[key(skip)]
     pub(super) cell_bounds: Vec<(PartRef, Rect)>,
+    /// The band of the edge line at the row's top (`ListModel::edge_press`), from the item facts its collection gives
+    /// it: declared as the `EDGE_BAND` part. Left out of the key: other facts run the row.
+    #[key(skip)]
+    pub(super) edge: Option<crate::contract::EdgeBand>,
 }
 
 impl<'a> ListRow<'a> {
+    /// The views of the row's texture thumbnails, each with its place among the row's thumbnails (the first, then the
+    /// extra ones, as `RowOutput::thumbs` counts them): the band row's run shows them after the row.
+    pub(in crate::list) fn thumb_views(&self) -> Vec<(usize, std::rc::Rc<thumb::ThumbView<'a>>)> {
+        let paints = self.first.as_ref().into_iter().map(Some).chain(self.extras.iter().map(|extra| extra.paint.as_ref()));
+        paints.enumerate().filter_map(|(at, paint)| Some((at, paint?.value.view()?))).collect()
+    }
+
     /// A full-height bar at the start of the row's content, after its toggle cells and before the indent. It takes no
     /// room from the label and mirrors in right-to-left. It is not the `striped` list tint.
     #[must_use]
@@ -560,6 +571,7 @@ impl<'a> ListRow<'a> {
             toggle_columns: Vec::new(),
             toggle_keys: Vec::new(),
             closed_toggles: Vec::new(),
+            edge: None,
             toggles: Vec::new(),
             texts: Vec::new(),
             statuses: Vec::new(),

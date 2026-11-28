@@ -252,14 +252,17 @@ pub(super) fn part_drop_event<K: Clone + PartialEq>(
     Some(LayersEvent::Drop(EditEvent::set(Mixed::Mixed, drop, label, None)))
 }
 
-/// The cursor of the line under row `above` of the display order `rows` while Alt is held, where a click there clips
-/// the upper layer to the one below it or releases it: the walk marked the row as stacked on the next one (a layer
-/// whose next sibling follows it), so the line is not inside an open group, under a group's last layer, beside a
-/// sub-row or across layers a filter hides. `None` elsewhere. It walks no siblings: a document write costs one
-/// `info` per line in the band.
-pub(super) fn clip_cursor<T: LayerTree>(tree: &T, rows: &RowsModel<T::Id>, above: usize) -> Option<Cursor> {
-    let row = rows.rows.get(above).filter(|row| row.stacked)?;
-    let LayerRowKey::Layer(upper) = &row.key else { return None };
+/// Whether the line under row `above` of the display order `rows` clips: the walk marked the row as stacked on the
+/// next one (a layer whose next sibling follows it), so the line is not inside an open group, under a group's last
+/// layer, beside a sub-row or across layers a filter hides. It walks no siblings.
+pub(super) fn clip_line<Id>(rows: &RowsModel<Id>, above: usize) -> bool {
+    rows.rows.get(above).is_some_and(|row| row.stacked && matches!(row.key, LayerRowKey::Layer(_)))
+}
+
+/// The cursor of a clip line under the layer row `upper` while Alt is held, where a click clips the upper layer to the
+/// one below it or releases it.
+pub(super) fn clip_cursor<T: LayerTree>(tree: &T, upper: &LayerRowKey<T::Id>) -> Option<Cursor> {
+    let LayerRowKey::Layer(upper) = upper else { return None };
     let icon = if tree.info(upper).clipped { "clip_release" } else { "clip_below" };
     Some(Cursor::Painted(PaintedCursor::tool(IconId::new(icon), craft_ui_rt::Vec2::from(CLIP_HOTSPOT), None)))
 }

@@ -3,7 +3,7 @@
 use super::placement::{Placed, StatusMeasure, action_link};
 use super::show::{LINK, STATUS_ACTION, TEXT_CELL, TOGGLE};
 use super::style::{ListRowStyle, RowForm, row_ink_of};
-use super::thumb::{RowThumb, target_at};
+use super::thumb::{ThumbPicture, target_at};
 use super::trailing::{TrailingFace, TrailingItem, cell_key, field_key, trailing_run};
 use super::{LabelUnderline, ListRow, RowRun};
 use crate::buttons::IconButton;
@@ -127,7 +127,7 @@ impl ListRow<'_> {
         let mut paints = self.first.as_ref().into_iter().map(Some).chain(self.extras.iter().map(|extra| extra.paint.as_ref()));
         for (at, thumb) in rects.iter().enumerate() {
             if let Some(Some(paint)) = paints.next() {
-                let _ = ui.child(("thumb", at), thumb.shrink(frame), RowThumb::new(paint));
+                ThumbPicture::paint_into(paint, ui, ("thumb", at), thumb.shrink(frame));
             }
             // The frame is the slot's square edge, and the picture fills the slot inside it.
             ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);

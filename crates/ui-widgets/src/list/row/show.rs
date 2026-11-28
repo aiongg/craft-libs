@@ -12,6 +12,7 @@ use crate::contract::{
     Access, Bind, Component, Cx, DragPreview, Focus as _, MeasureCx, Name, OpenChange, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowExtent,
     Sizing, Styled as _, WordSetCx as _,
 };
+use crate::contract::{EDGE_BAND, EdgeBand};
 use crate::controls::disclosure::Disclosure;
 use crate::display::Progress;
 use crate::list::toggle::{ToggleCell, ToggleFace, ToggleState};
@@ -20,7 +21,7 @@ use crate::primitives::{DocRun, DocText, RectSide, RuleKind, StrokeWidth, TextRu
 use crate::runtime::commands::FireSource;
 use crate::runtime::env::{Label, WordTemplate};
 use crate::style::{DataColor, Flags, IconLook, StyleColor, StyleCx, SurfaceLook, TextLook, UiTokens};
-use craft_behavior::{ColumnKey, Metrics, NavShape, PartKey, PartRef, PointerButton, PressPhase, Proposal, Roving, Sense};
+use craft_behavior::{ColumnKey, Metrics, ModClaims, NavShape, PartKey, PartRef, PointerButton, PressPhase, Proposal, Roving, Sense};
 use craft_keymap::Mods;
 use craft_theme::variant::Tone;
 use craft_theme::{Rgba, Stateful, TypeRole, over};
@@ -229,6 +230,7 @@ impl Component for ListRow<'_> {
         self.record_cell_bounds(&placed, rect.min);
         let _ = cx.part(LABEL, placed.label).sense(Sense::empty());
         self.toggle_parts(&placed, cx);
+        self.edge_parts(&placed, rect, cx);
         for (at, position, _) in &placed.texts {
             if self.cell_selects(*at) {
                 cx.selectable_text(TEXT_CELL.at(*position as u64), &self.cell_run(cx.style, *at));
@@ -696,7 +698,10 @@ impl Component for ListRow<'_> {
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOutput {
         let label = cx.part_if_declared(LABEL).map_or(Rect::NOTHING, |part| part.rect);
-        RowOutput { response: cx.response.clone(), event: self.event, open: self.open, menu: self.menu, label }
+        // The thumbnail parts name the slots; the picture lies inside the frame, as `paint_thumbs` draws it.
+        let frame = cx.style.thumb_frame_width;
+        let thumbs = (0..=self.extras.len()).map(|at| cx.part_if_declared(target_at(at).part()).map(|part| part.rect.shrink(frame))).collect();
+        RowOutput { response: cx.response.clone(), event: self.event, open: self.open, menu: self.menu, label, thumbs }
     }
 }
 
@@ -839,6 +844,24 @@ impl ListRow<'_> {
     /// Disabled state and shows no hover.
     pub(super) fn toggle_closed(&self, toggle: &ToggleCell) -> bool {
         self.closed_toggles.contains(&toggle.column)
+    }
+
+    /// The band of the edge line at the row's top, when its collection gives it one: across the row but for its toggle
+    /// cells (a toggle keeps its press), over the row's children, taking hits only under the rule's modifiers. A press
+    /// on it goes on to the collection as an edge press (`EDGE_BAND`), which picks no row.
+    fn edge_parts(&self, placed: &Placed, rect: Rect, cx: &mut PartsCx<'_, Self>) {
+        let Some(band) = &self.edge else { return };
+        let cut = placed.toggles.iter().map(|(_, cell)| cell.x_range());
+        for (at, shape) in EdgeBand::rects(rect, cut).into_iter().enumerate() {
+            let _ = cx
+                .part(EDGE_BAND.at(at as u64), shape)
+                .sense(Sense::CLICK)
+                .only_with(ModClaims::NONE.with(band.mods))
+                .cursor(band.cursor.clone())
+                .over()
+                .exact_hit()
+                .pointer_only("The edge press is a pointer shortcut; the app's commands do the same from the keyboard");
+        }
     }
 
     /// The parts of the row's toggle cells: their flags, inactive state and tooltip with the toggle's key.

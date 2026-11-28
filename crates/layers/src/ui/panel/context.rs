@@ -1,21 +1,29 @@
 //! What the panel's parts share in one pass: the tree, the settings, the thumbnails and the words.
 
+use craft_ui::contract::CxCore;
 use craft_ui::contract::Id;
 use craft_ui::contract::{DropAt, DropKind, DropPlace, Show};
 use craft_ui::list::{List, ListRow, ListWords};
-use craft_ui::primitives::textures::{Revision as PixelRevision, ThumbSource, Thumbnails};
+use craft_ui::list::{TextureThumb, ThumbPicture};
+use craft_ui::primitives::ContentPainterCx;
+use craft_ui::primitives::textures::{Priority, Revision as PixelRevision, TextureState, ThumbRequest, ThumbSource, Thumbnails};
+use craft_ui_rt::Rect;
+use std::rc::Rc;
 
+use super::body::SourceOf;
 use super::events::LayerPosition;
+use super::row::PictureSpec;
 use super::{LayerRowLook, LayersPanelWords};
 use crate::ui::options::LayersOptions;
 use crate::ui::thumbs::LayerThumb;
 use crate::ui::tree::{LayerInfo, LayerPart, LayerRowKey, LayerSelection, LayerTree, SubRow};
 use std::marker::PhantomData;
 
-/// The thumbnail cache and the app's source of the rows' pictures.
+/// The app's source of the rows' pictures (taken with no read, for the pictures' revisions) and the views that show
+/// them.
 pub(super) struct ThumbHost<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
-    pub(super) thumbnails: &'a Thumbnails<LayerThumb<Id>>,
     pub(super) source: &'a dyn ThumbSource<LayerThumb<Id>>,
+    pub(super) pictures: &'a dyn LayerPictures<Id>,
 }
 
 impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Clone for ThumbHost<'_, Id> {
@@ -25,6 +33,61 @@ impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Clone for ThumbHo
 }
 
 impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Copy for ThumbHost<'_, Id> {}
+
+/// Makes a row's pictures over the app the panel is lent, with its type erased so a row holds one.
+pub(super) trait LayerPictures<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
+    /// The picture `spec` describes, read from the texture in a view of its own at the thumbnail's cell.
+    fn picture(&self, spec: PictureSpec<Id>) -> ThumbPicture<'_>;
+}
+
+/// The pictures of the rows over the app `A`: the thumbnail cache and the app's source.
+pub(super) struct AppPictures<'a, A, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
+    pub(super) app: &'a A,
+    pub(super) thumbnails: Thumbnails<LayerThumb<Id>>,
+    pub(super) source: SourceOf<A, Id>,
+}
+
+impl<A: 'static, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> LayerPictures<Id> for AppPictures<'_, A, Id> {
+    fn picture(&self, spec: PictureSpec<Id>) -> ThumbPicture<'_> {
+        ThumbPicture::texture(self.app, LayerPicture { spec, thumbnails: self.thumbnails.clone(), source: Rc::clone(&self.source) })
+    }
+}
+
+/// A layer thumbnail as its view holds it: what it shows and the cache and source it reads the texture through.
+struct LayerPicture<A, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
+    spec: PictureSpec<Id>,
+    thumbnails: Thumbnails<LayerThumb<Id>>,
+    source: SourceOf<A, Id>,
+}
+
+impl<A, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Clone for LayerPicture<A, Id> {
+    fn clone(&self) -> Self {
+        LayerPicture { spec: self.spec.clone(), thumbnails: self.thumbnails.clone(), source: Rc::clone(&self.source) }
+    }
+}
+
+impl<A, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> PartialEq for LayerPicture<A, Id> {
+    // The source is the panel's accessor into the app, made again at each panel run; what it gives is read in the
+    // view's run, so it is not compared.
+    fn eq(&self, other: &Self) -> bool {
+        self.spec == other.spec && self.thumbnails == other.thumbnails
+    }
+}
+
+impl<A: 'static, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> TextureThumb for LayerPicture<A, Id> {
+    type App = A;
+
+    fn read(&self, app: &A, cx: &mut CxCore<'_>, request: &ThumbRequest) -> TextureState {
+        // The source is taken with no read, or every document write would run every thumbnail.
+        let source = craft_ui_rt::untracked(|| (self.source)(app));
+        self.thumbnails.state(cx, source, &self.spec.thumb, request, Priority::VISIBLE)
+    }
+
+    fn paint(&self, painter: &ContentPainterCx<'_>, rect: Rect, state: &TextureState) {
+        let painted = self.thumbnails.paint(painter, rect, state, &self.spec.paint);
+        self.spec.fallback.paint(painter, rect, painted);
+    }
+}
 
 /// A host's trailing cell on layer rows (`LayersPanel::trailing`): its component, built from the app and the row's
 /// layer. The component reports through its own handlers.

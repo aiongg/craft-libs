@@ -538,14 +538,19 @@ impl crate::contract::Instance for ItemsInstance {
             return Took::No;
         }
         // A press a part of a row claimed, handed on at once (`DescendantWatch::hand_on`): the lead moves to the row at
-        // the press, and nothing is picked or left for the run.
-        if let crate::contract::NodeInput::DescendantPress { gesture, pos, .. } = input
+        // the press, and nothing is picked or left for the run. A press on a row's edge band (`EDGE_BAND`) is an edge
+        // press: it reports the line under it and moves no lead.
+        if let crate::contract::NodeInput::DescendantPress { gesture, pos, part, mods, .. } = input
             && let Some(model) = &self.model
         {
             if matches!(gesture, Gesture::Down { .. }) {
                 let offset = self.offset_cell.map_or(self.rows.offset, |cell| cell.get(cx.event()));
-                let (model, point) = (std::rc::Rc::clone(model), *pos);
-                cx.queue_with(|handlers, node| model.claimed(point, offset, handlers, node));
+                let (model, point, mods) = (std::rc::Rc::clone(model), *pos, *mods);
+                if part.is_some_and(|part| part.key == super::edge::EDGE_BAND) {
+                    cx.queue_with(|handlers, node| model.edge(point, mods, offset, handlers, node));
+                } else {
+                    cx.queue_with(|handlers, node| model.claimed(point, offset, handlers, node));
+                }
             }
             return Took::Yes;
         }

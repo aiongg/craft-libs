@@ -144,6 +144,8 @@ pub enum NodeInput {
         sense: Sense,
         /// The modifier sets the pressed part claims (all modified for `owner`'s own shape).
         claims: craft_behavior::ModClaims,
+        /// The keys held at the phase.
+        mods: craft_keymap::Mods,
     },
     /// Two or more fingers tapped together on the node (ui-rt's touch tracker), around a window point:
     /// `Pointer::take_multi_tap`.
@@ -496,7 +498,7 @@ impl DescendantWatch {
         (sense, claims): (Sense, craft_behavior::ModClaims),
     ) {
         let Some(origin) = cx.window_rect(self.node).map(|rect| rect.min) else { return };
-        let input = NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos: Pos2::ZERO + (p.pos - origin), sense, claims };
+        let input = NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos: Pos2::ZERO + (p.pos - origin), sense, claims, mods: p.mods };
         self.shared.queue.borrow_mut().push(input);
         cx.request_build_of(self.node);
     }
@@ -1380,7 +1382,7 @@ impl ComponentNode {
         // row, and the press stays the part's.
         if let Some((owner, part, sense, claims)) = DescendantWatch::take_claim(kept, cx) {
             DescendantWatch::note(kept, cx, p, 0);
-            kept.take_input(cx, NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos, sense, claims }, false);
+            kept.take_input(cx, NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos, sense, claims, mods: p.mods }, false);
             return;
         }
         let part = p.hit.filter(|h| h.node == cx.node()).map_or(0, |h| h.part);

@@ -56,6 +56,9 @@ pub(crate) trait ModelPress {
     /// The call a press that a part of a row claimed makes at `point` (node coordinates): the lead moves to the row,
     /// and the selection stays as it is.
     fn claimed(&self, point: Pos2, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call>;
+    /// The call a press on a row's edge band at `point` (node coordinates) with `mods` makes: the collection reports
+    /// `CollectionEvent::EdgePressed` for the line nearest the point, and neither the lead nor the selection moves.
+    fn edge(&self, point: Pos2, mods: Mods, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call>;
     /// The key `intent` is, when the model takes it at event time; `None` leaves it to the run. A horizontal arrow
     /// reads in the collection's direction; `now` is the event's time.
     fn takes(&self, intent: &Intent, horizontal: bool, now: f64) -> Option<ModelKey>;
@@ -370,6 +373,21 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
             }
             emit(events, &handlers, node, app, rt);
         }))
+    }
+
+    fn edge(&self, point: Pos2, mods: Mods, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {
+        let Hit::Row(at) = self.hit(point, offset)? else { return None };
+        let row = self.layout.rect(at, ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) });
+        // The band lies across the line at its lower row's top, reaching into the row above: the line nearest the
+        // point is the band's.
+        let y = self.local(point).y;
+        let below = if y - row.top() <= row.bottom() - y { at } else { at + 1 };
+        let above = below.checked_sub(1)?;
+        if below >= self.order.len() {
+            return None;
+        }
+        let (above, below) = (self.order.key(above), self.order.key(below));
+        handlers.call(CollectionEvent::<K, E>::EdgePressed { above, below, mods }, node)
     }
 
     fn takes(&self, intent: &Intent, horizontal: bool, now: f64) -> Option<ModelKey> {
