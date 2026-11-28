@@ -17,7 +17,7 @@ use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::context::{PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
+use super::context::{AppPictures, PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
 use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, host_drop_place, layer_drop};
 use super::events::{LayerDrop, LayerMove, LayersEvent};
 use super::row::{EYE, LOCK, NAME, build_row};
@@ -197,11 +197,11 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
     #[cfg(feature = "screen-testing")]
     super::note_row_run(&key);
     // The facts memo reads every picture's revision, so a picture change runs the row; the source itself is taken with
-    // no read, or every document write would run every band row.
-    let thumbs = match (&input.thumbs, source) {
-        (Some(thumbnails), Some(source)) => Some(ThumbHost { thumbnails, source: craft_ui_rt::untracked(|| source(app)) }),
-        _ => None,
-    };
+    // no read, or every document write would run every band row. Each picture is a view of its own over the app, which
+    // reads its texture: a picture that lands runs that view alone.
+    let pictures =
+        input.thumbs.as_ref().zip(source).map(|(thumbnails, source)| AppPictures { app, thumbnails: thumbnails.clone(), source: Rc::clone(source) });
+    let thumbs = pictures.as_ref().map(|pictures| ThumbHost { source: craft_ui_rt::untracked(|| (pictures.source)(app)), pictures });
     let app_any: &dyn Any = app;
     let cx = RowCx {
         list: input.list,

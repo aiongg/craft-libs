@@ -2,7 +2,7 @@
 
 #[cfg(doc)]
 use super::ListRow;
-use crate::contract::{Common, Component, Cx, CxCore, DisabledLook, PaintUi, Role, Versioned};
+use crate::contract::{Common, Component, Cx, CxCore, DisabledLook, PaintUi, Role, Show as _, Ui, Versioned, View};
 use crate::list::words::ListWords;
 use crate::primitives::ContentPainterCx;
 use crate::primitives::textures::{TextureState, ThumbRequest};
@@ -130,36 +130,89 @@ impl<const N: usize> From<[ThumbTarget; N]> for ThumbTargets {
     }
 }
 
-/// A thumbnail's picture: `read` asks for the texture state at the cell's request in the thumbnail's build, so the
-/// thumbnail runs again when the picture lands and nothing else does; `paint` paints that state through the content
-/// painter, which is clipped to the thumbnail's rect. A painter that reads no texture has no `read` and paints with
-/// [`TextureState::Empty`].
+/// A thumbnail's picture: painted through the content painter, which is clipped to the thumbnail's rect.
+///
+/// A picture read from a texture ([`ThumbPicture::texture`]) shows as a keyed view of its own in the row: the
+/// texture is read in that view, so when the picture lands the view restarts alone and the row runs nothing.
 pub struct ThumbPicture<'a> {
-    read: Option<ThumbRead<'a>>,
-    paint: Box<dyn Fn(&ContentPainterCx, Rect, &TextureState) + 'a>,
+    kind: Picture<'a>,
+}
+
+enum Picture<'a> {
+    /// Paints with no texture.
+    Painter(Box<dyn Fn(&ContentPainterCx, Rect) + 'a>),
+    /// Shows the thumbnail's view at the cell's rect, keyed among the row's paint children.
+    View(Box<dyn Fn(&mut PaintUi<'_>, (&'static str, usize), Rect) + 'a>),
+    /// Inside a texture thumbnail's view: `read` asks for the texture state at the cell's request in RowThumb's update,
+    /// and `paint` paints what it gave.
+    Read { read: ThumbRead<'a>, paint: ThumbFill<'a> },
 }
 
 type ThumbRead<'a> = Box<dyn Fn(&mut CxCore<'_>, &ThumbRequest) -> TextureState + 'a>;
+type ThumbFill<'a> = Box<dyn Fn(&ContentPainterCx, Rect, &TextureState) + 'a>;
 
 impl<'a> ThumbPicture<'a> {
-    /// A picture read by `read` at the cell's request and painted by `paint`.
-    pub fn new(
-        read: impl Fn(&mut CxCore<'_>, &ThumbRequest) -> TextureState + 'a,
-        paint: impl Fn(&ContentPainterCx, Rect, &TextureState) + 'a,
-    ) -> Self {
-        ThumbPicture { read: Some(Box::new(read)), paint: Box::new(paint) }
-    }
-
     /// A picture that `paint` draws without a texture.
     pub fn painter(paint: impl Fn(&ContentPainterCx, Rect) + 'a) -> Self {
-        ThumbPicture { read: None, paint: Box::new(move |painter, rect, _| paint(painter, rect)) }
+        ThumbPicture { kind: Picture::Painter(Box::new(paint)) }
+    }
+
+    /// A picture read from a texture: `thumb` reads it with the app `app` and paints it, in a view of its own that
+    /// the row shows at the thumbnail's cell. The view runs when `thumb` differs from the one it last ran with, or
+    /// when what it read changes (the picture lands).
+    pub fn texture<T: TextureThumb>(app: &'a T::App, thumb: T) -> Self {
+        ThumbPicture { kind: Picture::View(Box::new(move |ui: &mut PaintUi<'_>, key, rect| ui.view(key, rect, app, TextureView(thumb.clone())))) }
+    }
+
+    /// Shows the picture at `rect` from `ui`'s paint: a texture picture as its view, any other as a RowThumb.
+    pub(crate) fn show(paint: &'a ThumbPaint<'a>, ui: &mut PaintUi<'_>, key: (&'static str, usize), rect: Rect) {
+        match &paint.value.kind {
+            Picture::View(show) => show(ui, key, rect),
+            Picture::Painter(_) | Picture::Read { .. } => {
+                let _ = ui.child(key, rect, RowThumb::new(paint));
+            }
+        }
+    }
+}
+
+/// A thumbnail read from a texture ([`ThumbPicture::texture`]): what its view holds, compared by value, so a row run
+/// that shows the same thumbnail keeps the view.
+pub trait TextureThumb: Clone + PartialEq + 'static {
+    /// The app the view is lent.
+    type App: 'static;
+
+    /// The texture state at `request`, read in the thumbnail's own run: the view runs again when it changes.
+    fn read(&self, app: &Self::App, cx: &mut CxCore<'_>, request: &ThumbRequest) -> TextureState;
+
+    /// Paints `state` into `rect`.
+    fn paint(&self, painter: &ContentPainterCx, rect: Rect, state: &TextureState);
+}
+
+/// The view of a texture thumbnail: its body shows the RowThumb that reads the texture.
+struct TextureView<T>(T);
+
+impl<T: PartialEq> PartialEq for TextureView<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T: TextureThumb> View<T::App> for TextureView<T> {
+    fn body(&self, app: &T::App, ui: &mut Ui) {
+        let thumb = &self.0;
+        let read = move |cx: &mut CxCore<'_>, request: &ThumbRequest| thumb.read(app, cx, request);
+        let paint = move |painter: &ContentPainterCx, rect: Rect, state: &TextureState| thumb.paint(painter, rect, state);
+        // No version: the RowThumb runs whenever the view does, which is when the thumbnail or what it read changed.
+        let picture = Versioned::new(ThumbPicture { kind: Picture::Read { read: Box::new(read), paint: Box::new(paint) } });
+        let rect = ui.max_rect();
+        let _ = RowThumb::new(&picture).show_at(ui, rect);
     }
 }
 
 /// A thumbnail's picture as a row holds it.
 ///
-/// [`Versioned`]: `ThumbPaint::versioned(v, picture)` names the version of the data the picture's closures read
-/// besides the texture, and a picture without one reruns its row at every build.
+/// [`Versioned`]: `ThumbPaint::versioned(v, picture)` names the version of the data the picture reads besides the
+/// texture, and a picture without one reruns its row at every build.
 pub type ThumbPaint<'a> = Versioned<ThumbPicture<'a>>;
 
 /// A thumbnail after the first: its painter and the link glyph before it.
@@ -229,15 +282,18 @@ impl Component for RowThumb<'_> {
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
-        let Some(read) = self.paint.and_then(|paint| paint.value.read.as_ref()) else { return };
+        let Some(Picture::Read { read, .. }) = self.paint.map(|paint| &paint.value.kind) else { return };
         let request = ThumbRequest::for_cell(cx.rect.width().max(cx.rect.height()), cx.context().pixels_per_point());
         self.state = read(cx.core, &request);
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let painter = ui.content_painter(cx);
-        if let Some(paint) = self.paint {
-            (paint.value.paint)(&painter, cx.rect, &self.state);
+        match self.paint.map(|paint| &paint.value.kind) {
+            Some(Picture::Painter(paint)) => paint(&painter, cx.rect),
+            Some(Picture::Read { paint, .. }) => paint(&painter, cx.rect, &self.state),
+            // `ThumbPicture::show` shows a texture picture as its view, never as a RowThumb.
+            Some(Picture::View(_)) | None => {}
         }
     }
 

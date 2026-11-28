@@ -428,7 +428,7 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
 /// layer) and is selected, so each click runs the new row and the row it deselects, and the edge node once; the frame
-/// after a click runs the new thumbnail alone. The same nodes at 20 and 600 layers.
+/// after a click restarts the new thumbnail's view alone. The same nodes at 20 and 600 layers.
 #[test]
 fn repeated_footer_clicks_run_the_new_row_and_the_row_they_deselect_at_any_length() {
     let mut counts = Vec::new();
@@ -451,11 +451,11 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_they_deselect_at_any_lengt
             expect.sort_unstable();
             assert_eq!(built, expect, "N={n}: click {k} runs the new row and the row it deselects: {added:?}");
             assert_eq!(edges, 1, "N={n}: click {k} runs the edge node once for the moved lines");
-            // The new layer's thumbnail lands in the next frame: the thumbnail is the one component that runs, reached
-            // through the new row's view (its nearest restart root); no other row's view runs.
+            // The new layer's thumbnail lands in the next frame: the thumbnail is a view of its own in the row, which
+            // restarts alone and runs its one component; no row's view runs.
             assert_eq!((next.frame.restarts, next.frame.runs), (1, 1), "N={n}: the frame after click {k} runs the new thumbnail alone: {next:?}");
             let reached = take_row_runs();
-            assert!(reached.iter().all(|&row| row == layer(n + 1 + k)), "N={n}: the frame after click {k} reaches only the new row: {reached:?}");
+            assert!(reached.is_empty(), "N={n}: the frame after click {k} runs no row's view: {reached:?}");
             clicks.push((added.frame.runs, added.frame.restarts, added.frame.rounds, added.frame.access_rebuilds));
         }
         counts.push(clicks);
@@ -570,18 +570,26 @@ fn a_landing_thumbnail_runs_only_its_own_node() {
     // Few enough layers that every row shows, so the access tree lists every row the band built.
     for n in [5, 10] {
         let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, app(n));
-        let mut runs = Vec::new();
-        for _ in 0..30 {
+        let (mut runs, mut restarts) = (Vec::new(), Vec::new());
+        for step in 0..30 {
             let report = h.step_dt(FRAME);
             if !report.ran {
                 break;
             }
+            if step == 0 {
+                let _ = take_row_runs();
+            }
             runs.push(report.frame.runs);
+            restarts.push(report.frame.restarts);
         }
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
-        // The first frame builds the panel; each later one runs only the thumbnails whose pictures landed, one run each.
+        // The first frame builds the panel; each later one restarts only the views of the thumbnails whose pictures
+        // landed, each running its one component.
         let landed: u32 = runs.iter().skip(1).sum();
         assert_eq!(landed, rows, "N={n}: every row's thumbnail lands with one run of its own node and no row runs: {runs:?}");
+        let views: u32 = restarts.iter().skip(1).sum();
+        assert_eq!(views, rows, "N={n}: each landing restarts its thumbnail's view alone: {restarts:?}");
+        assert_eq!(take_row_runs(), Vec::new(), "N={n}: no landing runs a row's view");
     }
 }
 

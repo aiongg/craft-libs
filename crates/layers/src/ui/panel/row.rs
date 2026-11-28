@@ -5,11 +5,11 @@ use craft_behavior::{ColumnKey, Cursor, CursorBadge, CursorIcon, IconId, ModClai
 use craft_keymap::Mods;
 use craft_theme::{LabelColor, Rgba, Srgba};
 use craft_ui::contract::Props as _;
-use craft_ui::contract::{CxCore, Versioned};
+use craft_ui::contract::Versioned;
 use craft_ui::list::{
     ListRow, RowDragSpot, RowInk, ThumbPicture, ThumbSize, ThumbTarget, ToggleCell, ToggleFace, ToggleState, TrailingFace, TrailingPart,
 };
-use craft_ui::primitives::textures::{Priority, TextureState, ThumbPaint as PicturePaint, ThumbRequest};
+use craft_ui::primitives::textures::{Revision as PixelRevision, ThumbPaint as PicturePaint};
 use craft_ui::primitives::{Color32, ContentPainterCx, IconSpec, StrokeWidth};
 use craft_ui::runtime::env::Label;
 use craft_ui::style::{Corners, DataColor, SurfaceKind};
@@ -180,29 +180,61 @@ fn sub_row_description(words: &LayersPanelWords, group: SubRowGroup, layer_name:
     craft_i18n::fmt(pattern.as_str(), &[("layer", layer_name)])
 }
 
-/// A thumbnail showing `thumb`'s picture: read in the thumbnail's build at the request of the cell it shows in (the
-/// thumbnail runs again when the picture lands, and nothing else does), then painted with `paint`. `fallback` paints
-/// over or instead of it and is told whether a picture was painted. The version covers what the closures read
-/// besides the picture, so a row that did not change stays kept.
+/// What a layer thumbnail shows, as its view compares it: the picture, how it is fitted, the revision of its pixels
+/// and what paints over or instead of it.
+#[derive(Clone, PartialEq)]
+pub(super) struct PictureSpec<Id> {
+    pub(super) thumb: LayerThumb<Id>,
+    pub(super) paint: PicturePaint,
+    pub(super) pixels: PixelRevision,
+    pub(super) fallback: Fallback,
+}
+
+/// What paints over a layer thumbnail's picture, or instead of it when none painted.
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub(super) enum Fallback {
+    None,
+    /// A layer's kind tile while no picture paints, and its badge.
+    Kind { kind: LayerKind, glyph: Option<IconId>, badge: Option<ThumbBadge> },
+    /// A mask's disabled cross and the badge that names its kind.
+    Mask { mask: MaskInfo, badges: bool },
+}
+
+impl Fallback {
+    /// Paints into `rect`, told whether a picture was painted.
+    pub(super) fn paint(&self, painter: &ContentPainterCx<'_>, rect: Rect, painted: bool) {
+        match self {
+            Fallback::None => {}
+            Fallback::Kind { kind, glyph, badge } => {
+                if !painted {
+                    paint_kind_tile(painter, rect, *kind, glyph.clone());
+                }
+                if let Some(mark) = badge {
+                    paint_thumb_badge(painter, rect, *mark);
+                }
+            }
+            Fallback::Mask { mask, badges } => paint_mask_marks(painter, rect, mask, *badges),
+        }
+    }
+}
+
+/// A thumbnail showing `thumb`'s picture: read from the texture in a view of its own at the thumbnail's cell (the
+/// view runs again when the picture lands, and the row does not), then painted with `paint`, with `fallback` over or
+/// instead of it. The version covers what the picture shows besides the texture, so a row that did not change stays
+/// kept; a new pixel revision runs the row, which shows the view with it.
 fn picture<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
     host: Option<ThumbHost<'a, Id>>,
     thumb: LayerThumb<Id>,
     paint: PicturePaint,
-    extra: u64,
-    fallback: impl Fn(&ContentPainterCx<'_>, Rect, bool) + 'a,
+    fallback: Fallback,
 ) -> Versioned<ThumbPicture<'a>> {
     let pixels = host.map(|host| host.source.key_revision(&thumb));
-    let version = craft_ui_rt::hash_key(&(&thumb, extra, pixels));
-    let read_thumb = thumb.clone();
-    let read = move |cx: &mut CxCore<'_>, request: &ThumbRequest| -> TextureState {
-        let Some(host) = host else { return TextureState::Empty };
-        host.thumbnails.state(cx, host.source, &read_thumb, request, Priority::VISIBLE)
+    let version = craft_ui_rt::hash_key(&(&thumb, &fallback, pixels));
+    let picture = match (host, pixels) {
+        (Some(host), Some(pixels)) => host.pictures.picture(PictureSpec { thumb, paint, pixels, fallback }),
+        _ => ThumbPicture::painter(move |painter, rect| fallback.paint(painter, rect, false)),
     };
-    let show = move |painter: &ContentPainterCx<'_>, rect: Rect, state: &TextureState| {
-        let painted = host.is_some_and(|host| host.thumbnails.paint(painter, rect, state, &paint));
-        fallback(painter, rect, painted);
-    };
-    Versioned::versioned(version, ThumbPicture::new(read, show))
+    Versioned::versioned(version, picture)
 }
 
 /// The tile of a layer whose thumbnail has no picture: the sunken placeholder with `glyph` (a pixel layer has none),
@@ -344,48 +376,22 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
     let glyph_only = !info.thumbnail || matches!(info.kind, LayerKind::Guide | LayerKind::Spine);
     if tiled && !glyph_only {
         let host = cx.thumbs;
-        let (layer, kind, badge) = (id.clone(), info.kind, info.thumb_badge);
-        let extra = craft_ui_rt::hash_key(&(kind, badge, &glyph));
-        row = row.thumb_picture(
-            size,
-            picture(host, LayerThumb::pixels(layer, contents), PicturePaint::default(), extra, move |painter, rect, painted| {
-                if !painted {
-                    paint_kind_tile(painter, rect, kind, glyph.clone());
-                }
-                if let Some(mark) = badge {
-                    paint_thumb_badge(painter, rect, mark);
-                }
-            }),
-        );
+        let fallback = Fallback::Kind { kind: info.kind, glyph: glyph.clone(), badge: info.thumb_badge };
+        row = row.thumb_picture(size, picture(host, LayerThumb::pixels(id.clone(), contents), PicturePaint::default(), fallback));
         let frame = info.kind == LayerKind::Frame;
         let first = if frame { LayerPart::FrameShape } else { LayerPart::Pixels };
         row = with_thumb_input(row, ThumbTarget::First, first, &info);
         if frame {
             let layer = id.clone();
-            row = row.extra_thumb_picture(picture(
-                host,
-                LayerThumb::frame_content(layer, contents),
-                PicturePaint::default(),
-                0,
-                |painter, rect, painted| {
-                    if !painted {
-                        paint_kind_tile(painter, rect, LayerKind::Frame, kind_icon(LayerKind::Frame));
-                    }
-                },
-            ));
+            let fallback = Fallback::Kind { kind: LayerKind::Frame, glyph: kind_icon(LayerKind::Frame), badge: None };
+            row = row.extra_thumb_picture(picture(host, LayerThumb::frame_content(layer, contents), PicturePaint::default(), fallback));
             row = with_thumb_input(row, ThumbTarget::Extra(0), LayerPart::FrameContent, &info);
         }
         let masks_from = usize::from(frame);
         for (at, mask) in info.masks.iter().enumerate() {
             let (layer, mask, badges, part) = (id.clone(), *mask, cx.options.show_layer_mask_badges, mask.part);
-            let extra = craft_ui_rt::hash_key(&(mask, badges));
-            row = row.extra_thumb_picture(picture(
-                host,
-                LayerThumb::of_part(layer, part, contents),
-                PicturePaint::default().checker(false),
-                extra,
-                move |painter, rect, _| paint_mask_marks(painter, rect, &mask, badges),
-            ));
+            let fallback = Fallback::Mask { mask, badges };
+            row = row.extra_thumb_picture(picture(host, LayerThumb::of_part(layer, part, contents), PicturePaint::default().checker(false), fallback));
             let word = if part == LayerPart::VectorMask { &words.vector_mask } else { &words.layer_mask };
             let pattern = if mask.linked { &words.unlink_mask } else { &words.link_mask };
             row = row.thumb_link(mask.linked, craft_i18n::fmt(pattern.as_str(), &[("mask", word.as_str()), ("layer", info.name.as_str())]));
@@ -469,7 +475,7 @@ fn sub_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
     let header_mask = group == SubRowGroup::SmartFilters && index.is_none() && sub.mask && size != ThumbSize::None;
     if header_mask {
         let (host, layer) = (cx.thumbs, id.clone());
-        row = row.thumb_picture(size, picture(host, LayerThumb::filter_mask(layer), PicturePaint::default().checker(false), 0, |_, _, _| {}));
+        row = row.thumb_picture(size, picture(host, LayerThumb::filter_mask(layer), PicturePaint::default().checker(false), Fallback::None));
         if cx.facts.active && cx.facts.target == LayerPart::FilterMask {
             row = row.thumb_target(ThumbTarget::First);
         }

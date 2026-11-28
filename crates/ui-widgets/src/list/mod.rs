@@ -31,7 +31,7 @@ pub use predicate::{DropTest, RowTest, RowText};
 pub(crate) use row::RowThumb;
 pub use row::{
     CellStatus, CommandHighlight, HueTarget, LabelUnderline, ListRow, ListRowKind, ListRowStyle, RowDragSpot, RowEvent, RowInk, RowLines, RowOutput,
-    RowRun, RowStyleCx, ThumbAspect, ThumbPaint, ThumbPicture, ThumbRows, ThumbSize, ThumbTarget, ThumbTargets, TrailingFace, TrailingPart,
+    RowRun, RowStyleCx, TextureThumb, ThumbAspect, ThumbPaint, ThumbPicture, ThumbRows, ThumbSize, ThumbTarget, ThumbTargets, TrailingFace, TrailingPart,
     TreeLeaves, label_color_label, tree_steps,
 };
 pub use toggle::{ToggleCell, ToggleFace, ToggleState};
