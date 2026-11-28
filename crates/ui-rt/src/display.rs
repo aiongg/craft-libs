@@ -267,6 +267,14 @@ pub enum Item {
         facts: u8,
         looks: Arc<[Item]>,
     },
+    /// One item whose colours differ between the looks of the node or of one of its parts (`of`) and whose geometry
+    /// does not: the item once, with its fill and stroke colours per look, indexed as [`Item::Looks`]' entries over the
+    /// paint facts `facts`. The node's paint resolves it as it resolves [`Item::Looks`]. Renderers never see one.
+    Colored {
+        of: LookOf,
+        facts: u8,
+        colored: Arc<Colored>,
+    },
     /// Items shown only in the looks of the node or of one of its parts (`of`) that `shown` marks, a bit per look
     /// indexed as [`Item::Looks`]' entries over the paint facts `facts`: a part that exists in one interaction state (a
     /// trailing button shown while its row is hovered) or under one fact (the mark on the active layer's row). The
@@ -288,6 +296,39 @@ pub enum Item {
         bounds: Rect,
     },
     PopOpacity,
+}
+
+/// The item of an [`Item::Colored`] and the colours it takes in each look.
+#[derive(Clone, Debug)]
+pub struct Colored {
+    /// The item; the colours that follow the looks are set from `values` for the look shown.
+    pub item: Item,
+    /// Whether the item's fill follows the looks: a shape's fill, a text's, a mask's or a shadow's colour, an image's
+    /// tint.
+    pub fill: bool,
+    /// Whether the item's stroke follows the looks: a shape's stroke, a line.
+    pub stroke: bool,
+    /// Per look, the fill's value then the stroke's, for those that follow the looks.
+    pub values: smallvec::SmallVec<[Rgba; 12]>,
+}
+
+impl Colored {
+    fn per_look(&self) -> usize {
+        usize::from(self.fill) + usize::from(self.stroke)
+    }
+
+    fn values_of(&self, look: usize) -> &[Rgba] {
+        let n = self.per_look();
+        &self.values[look * n..look * n + n]
+    }
+
+    /// The item in look `look`.
+    pub fn in_look(&self, look: usize) -> Item {
+        let values = self.values_of(look);
+        let mut item = self.item.clone();
+        item.set_colors(self.fill.then(|| values[0]), self.stroke.then(|| values[values.len() - 1]));
+        item
+    }
 }
 
 /// A filled range of a text (a selection), painted with the text: line by line, each line's full
@@ -342,6 +383,7 @@ impl Item {
                 }
             }
             Item::Looks { looks, .. } => return looks.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
+            Item::Colored { colored, .. } => return colored.item.ink(),
             Item::Shown { items, .. } => return items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
             Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => return None,
         };
@@ -356,6 +398,7 @@ impl Item {
             Item::Mesh(mesh) => Some((Media::Image(mesh.texture?), mesh.bounds()?)),
             Item::Surface { key, rect } => Some((Media::Surface(*key), *rect)),
             Item::Looks { looks, .. } => looks[0].media(),
+            Item::Colored { colored, .. } => colored.item.media(),
             _ => None,
         }
     }
@@ -400,6 +443,7 @@ impl DisplayList {
         for item in &self.items {
             let (of, facts, (hover, press)) = match item {
                 Item::Looks { of, facts, looks } => (of, *facts, look_varies(*facts, |a, b| looks[a].same_colors(&looks[b]))),
+                Item::Colored { of, facts, colored } => (of, *facts, look_varies(*facts, |a, b| colored.values_of(a) == colored.values_of(b))),
                 Item::Shown { of, facts, shown, .. } => (of, *facts, look_varies(*facts, |a, b| (shown >> a & 1) == (shown >> b & 1))),
                 _ => continue,
             };
@@ -435,6 +479,7 @@ impl Item {
     pub fn resolve_into(&self, at: Pointed, out: &mut Vec<Item>) {
         match self {
             Item::Looks { of, facts, looks } => looks[at.index(*of, *facts)].resolve_into(at, out),
+            Item::Colored { of, facts, colored } => out.push(colored.in_look(at.index(*of, *facts))),
             Item::Shown { of, facts, shown, items } => {
                 if shown >> at.index(*of, *facts) & 1 == 1 {
                     items.iter().for_each(|item| item.resolve_into(at, out));
@@ -491,8 +536,59 @@ impl Item {
                 }
             }
             Item::Looks { looks, .. } => looks.iter().for_each(|item| item.each_color(f)),
+            Item::Colored { colored, .. } => {
+                colored.item.each_color(f);
+                colored.values.iter().for_each(|c| f(*c));
+            }
             Item::Shown { items, .. } => items.iter().for_each(|item| item.each_color(f)),
             Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
+        }
+    }
+}
+
+impl Item {
+    /// Sets the item's fill colour (a shape's fill, a text's, a mask's or a shadow's colour, an image's tint) to `fill`
+    /// and its stroke colour (a shape's stroke, a line) to `stroke`, where given and where the item has one.
+    pub fn set_colors(&mut self, fill: Option<Rgba>, stroke: Option<Rgba>) {
+        let line = |s: &mut Option<Stroke>| {
+            if let (Some(s), Some(color)) = (s, stroke) {
+                s.color = color;
+            }
+        };
+        match self {
+            Item::Rect { fill: f, stroke: s, .. } | Item::Circle { fill: f, stroke: s, .. } => {
+                if let Some(fill) = fill {
+                    *f = fill;
+                }
+                line(s);
+            }
+            Item::Line { stroke: s, .. } => {
+                if let Some(color) = stroke {
+                    s.color = color;
+                }
+            }
+            Item::Path { fill: f, stroke: s, .. } => {
+                if let (Some(f), Some(fill)) = (f, fill) {
+                    f.color = fill;
+                }
+                line(s);
+            }
+            Item::Text { color, .. } => {
+                if fill.is_some() {
+                    *color = fill;
+                }
+            }
+            Item::Shadow { color, .. } | Item::ImageMask { color, .. } => {
+                if let Some(fill) = fill {
+                    *color = fill;
+                }
+            }
+            Item::Image { tint, .. } => {
+                if let Some(fill) = fill {
+                    *tint = fill;
+                }
+            }
+            _ => {}
         }
     }
 }

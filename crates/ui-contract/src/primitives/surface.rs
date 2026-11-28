@@ -1,7 +1,7 @@
 //! `Surface`: the pure display items of a surface kind.
 
 use super::items;
-use crate::style::{SurfaceEdge, SurfaceStyle};
+use crate::style::{StyleColor, SurfaceEdge, SurfaceStyle};
 use craft_i18n::Direction;
 use craft_ui_rt::{Item, Mesh, StrokeAlign};
 use craft_ui_rt::{Pos2, Rect, Vec2, vec2};
@@ -18,7 +18,7 @@ impl Surface {
     /// kind's fill (the state fill), so washes never stack. A bevel is whole physical pixels wide.
     pub fn items(
         style: &SurfaceStyle,
-        fill: Option<Color32>,
+        fill: Option<StyleColor>,
         rect: Rect,
         corners: Corners,
         direction: Direction,
@@ -37,9 +37,12 @@ impl Surface {
                 color: items::rgba(shadow.color),
             });
         }
-        let fill = fill.unwrap_or(style.fill);
-        if fill != Color32::TRANSPARENT {
-            out.push(items::rect_filled(rect, radius, fill));
+        match fill {
+            // A state fill that differs between looks is one item with its colour per look (contract-rt 8).
+            Some(fill) if fill.shows() => out.push(items::colored(items::rect_filled(rect, radius, fill.at_now()), Some(fill), None)),
+            Some(_) => {}
+            None if style.fill != Color32::TRANSPARENT => out.push(items::rect_filled(rect, radius, style.fill)),
+            None => {}
         }
         match style.edge {
             SurfaceEdge::Border(stroke) => out.push(items::rect_stroke(rect, radius, stroke.width, stroke.color, StrokeAlign::Inside)),

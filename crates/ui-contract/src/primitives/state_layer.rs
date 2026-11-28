@@ -21,12 +21,16 @@ pub enum StateLayerKind {
 pub struct StateLayer;
 
 impl StateLayer {
-    /// The shape of `color` over `rect`; an outline is `width` wide.
+    /// The shape of `color` over `rect`; an outline is `width` wide. A colour that differs between looks is one item
+    /// with its colour per look (contract-rt 8).
     pub fn items(kind: StateLayerKind, color: StyleColor, rect: Rect, radius: CornerRadius, width: f32) -> Vec<Item> {
-        let color = color.egui();
-        match kind {
-            StateLayerKind::Fill => vec![items::rect_filled(rect, radius, color)],
-            StateLayerKind::Outline => vec![items::rect_stroke(rect, radius, width, color, StrokeAlign::Inside)],
-        }
+        let item = match kind {
+            StateLayerKind::Fill => items::colored(items::rect_filled(rect, radius, color.at_now()), Some(color), None),
+            StateLayerKind::Outline => {
+                let stroke = items::theme_stroke(width, color, StrokeAlign::Inside);
+                items::colored(items::rect(rect, radius, egui::Color32::TRANSPARENT, stroke), None, Some(color))
+            }
+        };
+        vec![item]
     }
 }

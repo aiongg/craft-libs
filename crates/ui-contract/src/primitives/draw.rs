@@ -11,7 +11,7 @@ use crate::fonts::{FaceBytes, FaceState, FontRef};
 use crate::style::{Corners, DataColor, Ink, StyleColor, SurfaceKind, SurfaceStyle, TypeRole, UiTokens, ink_color, rule_look, surface_style};
 use craft_i18n::Direction;
 use craft_theme::Srgba;
-use craft_ui_rt::{ImageKey, Item, Mesh, StrokeAlign};
+use craft_ui_rt::{ImageKey, Item, Mesh, Stroke, StrokeAlign};
 use craft_ui_rt::{Pos2, Rect, Vec2};
 use egui::{Color32, CornerRadius};
 use std::cell::RefCell;
@@ -497,9 +497,9 @@ impl<'a> Draw<'a> {
         if layout.ink() == Rect::NOTHING {
             return;
         }
-        // A one-colour run whose colour differs between pointer looks paints in each look's colour.
+        // A one-colour run whose colour differs between looks is one item with its colour per look.
         match layout.looks {
-            Some(color) => self.canvas.by_look(Some(color), |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look)))),
+            Some(color) => self.canvas.text_colored(layout.rt(), pos, layout.rotation, color),
             None => self.canvas.text_turned(layout.rt(), pos, layout.rotation),
         }
     }
@@ -687,7 +687,11 @@ impl<'a> Draw<'a> {
 
     /// Fills `shape`.
     pub fn fill(&self, shape: &PaintShape, color: StyleColor) {
-        self.canvas.by_look(Some(color), |look| self.paint(shape, Some(color.in_look(look)), None));
+        match shape {
+            // A polygon fills as a feathered mesh, which no colour slot holds: it records in each look.
+            PaintShape::Polygon(_) => self.canvas.by_look(Some(color), |look| self.paint(shape, Some(color.in_look(look)), None)),
+            _ => self.paint_shape(shape, Some(ShapeColor::theme(color)), None, shape.stroke_place()),
+        }
     }
 
     /// Strokes `shape` at a theme width or a width from the document, in a theme colour or a colour from data (a
@@ -700,12 +704,7 @@ impl<'a> Draw<'a> {
     /// Strokes `shape` as [`stroke`](Self::stroke) does, with the stroke `place`d against the shape's edge: an outline
     /// around a selected item that must not cover it strokes `Outside`.
     pub fn stroke_placed(&self, shape: &PaintShape, place: StrokePlace, width: impl Into<DataStrokeWidth>, color: impl Into<StrokeColor>) {
-        let (width, color) = (width.into(), color.into());
-        let theme = match color {
-            StrokeColor::Theme(color) => Some(color),
-            _ => None,
-        };
-        self.canvas.by_look(theme, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
+        self.paint_shape(shape, None, Some(self.line(width.into(), color.into())), place);
     }
 
     /// Fills `shape` with a colour from data (a swatch well, a layer label dot, an avatar). A component that paints its
@@ -816,7 +815,7 @@ impl<'a> Draw<'a> {
     /// [`Self::stroke`] takes. `kit::dashed` is the one implementation; the kit painter's `dashed` calls it too.
     pub fn dashed(&self, path: &[Pos2], pattern: Dashes, width: impl Into<DataStrokeWidth>, color: impl Into<StrokeColor>) {
         let line = self.line(width.into(), color.into());
-        self.canvas.extend(super::kit::dashed(path, pattern, line.width, line.color));
+        self.canvas.extend(super::kit::dashed(path, pattern, line.width, line.egui()));
     }
 
     /// The theme's dash pattern: `stroke.dash` dashes with `stroke.dash_gap` gaps.
@@ -825,22 +824,17 @@ impl<'a> Draw<'a> {
         Dashes::new(stroke.dash, stroke.dash_gap)
     }
 
-    /// The width in points and colour a stroke of `width` and `color` paints with.
+    /// The width in points and colour a stroke of `width` and `color` paints with: a theme colour keeps its values per
+    /// look for the items it strokes.
     fn line(&self, width: DataStrokeWidth, color: StrokeColor) -> Line {
-        self.line_in(width, color, None)
-    }
-
-    /// The line of [`line`](Self::line) in look `look` ([`StyleColor::in_look`]).
-    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<crate::style::LookAt>) -> Line {
         let points = match width {
             DataStrokeWidth::Named(width) => self.width(width),
             DataStrokeWidth::Data(DataWidth(points)) => points,
         };
-        let color = match color {
-            StrokeColor::Theme(color) => color.in_look(look),
-            StrokeColor::Data(color) => self.data_color(color),
-        };
-        Line::new(points, color)
+        match color {
+            StrokeColor::Theme(color) => Line::theme(points, color),
+            StrokeColor::Data(color) => Line::new(points, self.data_color(color)),
+        }
     }
 
     /// Runs `paint` with a `Draw` whose painting is cut to `rect` (inside the clip already in force): scrolled content
@@ -863,15 +857,24 @@ impl<'a> Draw<'a> {
     }
 
     fn paint_placed(&self, shape: &PaintShape, fill: Option<Color32>, line: Option<Line>, place: StrokePlace) {
-        let fill_color = fill.unwrap_or(Color32::TRANSPARENT);
+        self.paint_shape(shape, fill.map(ShapeColor::plain), line, place);
+    }
+
+    /// Paints `shape` as [`paint_placed`](Self::paint_placed) does. A fill or line in a theme colour that differs
+    /// between looks records each item once, its colours per look in the item (`items::colored`, contract-rt 8); a
+    /// polygon's fill is a feathered mesh, which no colour slot holds: [`fill`](Self::fill) records it per look.
+    fn paint_shape(&self, shape: &PaintShape, fill: Option<ShapeColor>, line: Option<Line>, place: StrokePlace) {
+        let fill_color = fill.map_or(Color32::TRANSPARENT, |fill| fill.now);
+        let fill_theme = fill.and_then(|fill| fill.theme);
         let align = match place {
             StrokePlace::Inside => StrokeAlign::Inside,
             StrokePlace::Centre => StrokeAlign::Middle,
             StrokePlace::Outside => StrokeAlign::Outside,
         };
         let line = line.unwrap_or(Line::NONE);
+        let add = |item: Item, fill: Option<StyleColor>, stroke: Option<StyleColor>| self.canvas.add(items::colored(item, fill, stroke));
         match shape {
-            PaintShape::Rect(rect, radius) => self.canvas.add(items::rect(*rect, *radius, fill_color, items::stroke(line.width, line.color, align))),
+            PaintShape::Rect(rect, radius) => add(items::rect(*rect, *radius, fill_color, line.stroke(align)), fill_theme, line.theme),
             PaintShape::Circle(center, radius) => {
                 // A circle strokes outside its radius, so the fill and the stroke paint as two circles when the stroke
                 // moves in.
@@ -881,18 +884,18 @@ impl<'a> Draw<'a> {
                     StrokePlace::Outside => 0.0,
                 };
                 if offset != 0.0 && fill.is_some() {
-                    self.canvas.add(items::circle_filled(*center, *radius, fill_color));
+                    add(items::circle_filled(*center, *radius, fill_color), fill_theme, None);
                 }
-                let fill_color = if offset == 0.0 { fill_color } else { Color32::TRANSPARENT };
+                let (fill_color, fill_theme) = if offset == 0.0 { (fill_color, fill_theme) } else { (Color32::TRANSPARENT, None) };
                 let radius = (*radius + offset).max(0.0);
-                let stroke = items::stroke(line.width, line.color, StrokeAlign::Outside);
-                self.canvas.add(Item::Circle { center: *center, radius, fill: items::rgba(fill_color), stroke });
+                let item = Item::Circle { center: *center, radius, fill: items::rgba(fill_color), stroke: line.stroke(StrokeAlign::Outside) };
+                add(item, fill_theme, line.theme);
             }
             PaintShape::Polygon(points) => {
-                if fill.is_some() {
+                if let Some(fill) = fill {
                     // One physical pixel of feathering, as egui's tessellator fades a convex fill.
                     let feather = 1.0 / self.canvas.pixels_per_point();
-                    self.canvas.extend(items::mesh(super::kit::fill_polygon(points, fill_color, feather)));
+                    self.canvas.extend(items::mesh(super::kit::fill_polygon(points, fill.egui(), feather)));
                 }
                 // A path's stroke is centred on it: an inside or outside stroke strokes the outline moved by half
                 // its width.
@@ -902,12 +905,38 @@ impl<'a> Draw<'a> {
                     StrokePlace::Outside => line.width / 2.0,
                 };
                 let outline = if shift == 0.0 { points.clone() } else { super::focus_ring::grow_polygon(points, shift) };
-                self.canvas.extend(items::polyline(&outline, true, items::stroke(line.width, line.color, StrokeAlign::Middle)));
+                if let Some(item) = items::polyline(&outline, true, line.stroke(StrokeAlign::Middle)) {
+                    add(item, None, line.theme);
+                }
             }
             PaintShape::Path(points) => {
-                self.canvas.extend(items::polyline(points, false, items::stroke(line.width, line.color, StrokeAlign::Middle)));
+                if let Some(item) = items::polyline(points, false, line.stroke(StrokeAlign::Middle)) {
+                    add(item, None, line.theme);
+                }
             }
         }
+    }
+}
+
+/// A fill's colour as shown now, and the theme colour it is when its values per look go into the items.
+#[derive(Clone, Copy, Debug)]
+struct ShapeColor {
+    now: Color32,
+    theme: Option<StyleColor>,
+}
+
+impl ShapeColor {
+    fn plain(now: Color32) -> ShapeColor {
+        ShapeColor { now, theme: None }
+    }
+
+    fn theme(color: StyleColor) -> ShapeColor {
+        ShapeColor { now: color.at_now(), theme: Some(color) }
+    }
+
+    /// The colour shown now for a draw that keeps no looks: a theme colour that differs between looks is a build read.
+    fn egui(self) -> Color32 {
+        self.theme.map_or(self.now, StyleColor::egui)
     }
 }
 
@@ -916,13 +945,32 @@ impl<'a> Draw<'a> {
 struct Line {
     width: f32,
     color: Color32,
+    /// The theme colour `color` shows now, when its values per look go into the items.
+    theme: Option<StyleColor>,
 }
 
 impl Line {
-    const NONE: Line = Line { width: 0.0, color: Color32::TRANSPARENT };
+    const NONE: Line = Line { width: 0.0, color: Color32::TRANSPARENT, theme: None };
 
     const fn new(width: f32, color: Color32) -> Line {
-        Line { width, color }
+        Line { width, color, theme: None }
+    }
+
+    fn theme(width: f32, color: StyleColor) -> Line {
+        Line { width, color: color.at_now(), theme: Some(color) }
+    }
+
+    /// The colour shown now for a draw that keeps no looks: a theme colour that differs between looks is a build read.
+    fn egui(&self) -> Color32 {
+        self.theme.map_or(self.color, StyleColor::egui)
+    }
+
+    /// The stroke at `align`; `None` when it paints nothing in any look.
+    fn stroke(&self, align: StrokeAlign) -> Option<Stroke> {
+        match self.theme {
+            Some(theme) => items::theme_stroke(self.width, theme, align),
+            None => items::stroke(self.width, self.color, align),
+        }
     }
 }
 
@@ -996,41 +1044,31 @@ pub(crate) fn surface_look_items(
     let fill = state.resolve(&look.fill);
     let border = look.border.as_ref().map(|border| state.resolve(border));
     let inner = look.inner.as_ref().map(|inner| state.resolve(inner));
-    let keyed = crate::style::shared_looks([Some(fill), border, inner].into_iter().flatten());
     let kind = look.kind_in(state);
-    // Each look's items in that look's colours (contract-rt 8).
-    let colors = |at| (fill.in_look(Some(at)), border.map(|c| c.in_look(Some(at))), inner.map(|c| c.in_look(Some(at))));
-    super::items::by_look(
-        keyed,
-        |a, b| colors(a) == colors(b),
-        |at, out| {
-            let pick = |color: StyleColor| StyleColor::new(color.in_look(at));
-            let fill = pick(fill);
-            let radius = look.corners.apply(look.radius, direction);
-            let mut shapes = match kind {
-                Some(kind) => {
-                    let mut style = surface_style(tokens, kind);
-                    // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
-                    if look.radius != egui::CornerRadius::ZERO {
-                        style.radius = look.radius;
-                    }
-                    if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
-                        style.edge = crate::style::SurfaceEdge::None;
-                    }
-                    Surface::items(&style, Some(fill.egui()), rect, look.corners, direction, ppp)
-                }
-                None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
-            };
-            if let Some(border) = border {
-                shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, pick(border), rect, radius, look.border_width));
+    let radius = look.corners.apply(look.radius, direction);
+    // Each item once, its colour per look where it differs between looks (contract-rt 8).
+    let mut shapes = match kind {
+        Some(kind) => {
+            let mut style = surface_style(tokens, kind);
+            // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
+            if look.radius != egui::CornerRadius::ZERO {
+                style.radius = look.radius;
             }
-            if let Some(inner) = inner.map(pick).filter(|inner| inner.egui().a() > 0) {
-                let inset = look.border_width;
-                let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
-                let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
-                shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
+            if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
+                style.edge = crate::style::SurfaceEdge::None;
             }
-            out.extend(shapes);
-        },
-    )
+            Surface::items(&style, Some(fill), rect, look.corners, direction, ppp)
+        }
+        None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
+    };
+    if let Some(border) = border {
+        shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, border, rect, radius, look.border_width));
+    }
+    if let Some(inner) = inner.filter(|inner| inner.shows()) {
+        let inset = look.border_width;
+        let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
+        let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
+        shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
+    }
+    shapes
 }

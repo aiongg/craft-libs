@@ -99,6 +99,14 @@ impl StyleColor {
         self.color
     }
 
+    /// Whether the colour paints in some look (has any opacity there), without reading the pointer state.
+    pub(crate) fn shows(self) -> bool {
+        match self.looks_of() {
+            None => self.color.a() > 0,
+            Some(of) => (0..of.count()).any(|i| self.value(i).a() > 0),
+        }
+    }
+
     /// Whose pointer looks the colour differs between and the paint facts it is keyed by, if it differs.
     pub(crate) fn looks_of(self) -> Option<LooksOf> {
         self.looks.map(|place| LooksOf { of: place.of, facts: place.facts })

@@ -25,6 +25,15 @@ pub fn stroke(width: f32, color: Color32, align: StrokeAlign) -> Option<Stroke> 
     (width > 0.0 && color != Color32::TRANSPARENT).then(|| Stroke::new(width, rgba(color)).aligned(align))
 }
 
+/// A stroke of `width` points in the theme colour `color` (shown now), at `align`: present in every look when the colour
+/// differs between looks, so one item holds its colour per look (`colored`); `None` when it paints nothing.
+pub(crate) fn theme_stroke(width: f32, color: crate::style::StyleColor, align: StrokeAlign) -> Option<Stroke> {
+    match color.looks_of() {
+        Some(_) => (width > 0.0).then(|| Stroke::new(width, rgba(color.at_now())).aligned(align)),
+        None => stroke(width, color.at_now(), align),
+    }
+}
+
 /// A rect with `fill` and `stroke`.
 pub fn rect(rect: Rect, radius: CornerRadius, fill: Color32, stroke: Option<Stroke>) -> Item {
     Item::Rect { rect, radii: radii(radius), fill: rgba(fill), stroke }
@@ -131,6 +140,7 @@ pub fn translate(item: &mut Item, by: Vec2) {
         Item::PushClip(clip) => clip.rect = clip.rect.translate(by),
         Item::PushOpacity { bounds, .. } => *bounds = bounds.translate(by),
         Item::Looks { looks, .. } => Arc::make_mut(looks).iter_mut().for_each(|item| translate(item, by)),
+        Item::Colored { colored, .. } => translate(&mut Arc::make_mut(colored).item, by),
         Item::Shown { items, .. } => Arc::make_mut(items).iter_mut().for_each(|item| translate(item, by)),
         Item::Slot(_) | Item::PopClip | Item::PopOpacity => {}
     }
@@ -175,6 +185,11 @@ fn map_each(item: &mut Item, map: &dyn Fn(Rgba) -> Rgba) {
             }
         }
         Item::Looks { looks, .. } => Arc::make_mut(looks).iter_mut().for_each(|item| map_each(item, map)),
+        Item::Colored { colored, .. } => {
+            let colored = Arc::make_mut(colored);
+            map_each(&mut colored.item, map);
+            colored.values.iter_mut().for_each(|value| *value = map(*value));
+        }
         Item::Shown { items, .. } => Arc::make_mut(items).iter_mut().for_each(|item| map_each(item, map)),
         Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
     }
@@ -184,6 +199,24 @@ fn map_each(item: &mut Item, map: &dyn Fn(Rgba) -> Rgba) {
 pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
     let [r, g, b, a] = color.0;
     rgba(Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
+}
+
+/// `item` with its fill in `fill` and its stroke in `stroke` (contract-rt 8): one `Item::Colored` that the node's paint
+/// resolves for the look shown when one of them differs between looks, its values from the recording's value table;
+/// `item` itself otherwise. `item` carries the colours shown now (`StyleColor::at_now`), and its geometry is the same
+/// in every look. Colours of two owners record the look shown now and become build reads, as `shared_looks` notes.
+pub(crate) fn colored(item: Item, fill: Option<crate::style::StyleColor>, stroke: Option<crate::style::StyleColor>) -> Item {
+    let Some(of) = crate::style::shared_looks([fill, stroke].into_iter().flatten()) else {
+        return item;
+    };
+    let mut values = smallvec::SmallVec::new();
+    for i in 0..of.count() {
+        let at = Some(of.at(i));
+        values.extend(fill.map(|color| rgba(color.in_look(at))));
+        values.extend(stroke.map(|color| rgba(color.in_look(at))));
+    }
+    let colored = craft_ui_rt::Colored { item, fill: fill.is_some(), stroke: stroke.is_some(), values };
+    Item::Colored { of: of.of, facts: of.facts, colored: Arc::new(colored) }
 }
 
 /// The items `emit` gives in each look of `of` (each combination of its paint facts in each pointer look: rest,
@@ -299,5 +332,42 @@ mod tests {
             other => panic!("the varying item is one Looks: {other:?}"),
         }
         assert!(matches!(joined[1], Item::Rect { .. }), "the item the looks share is recorded once: {:?}", joined[1]);
+    }
+
+    /// A colour that differs by `k` paint facts and by pointer look records one item whatever `k`: one geometry with its
+    /// colour per look (`Item::Colored`), no `Item::Looks`, and each look resolves to its own value.
+    #[test]
+    fn a_colour_keyed_by_facts_records_one_geometry_whatever_the_facts() {
+        use crate::primitives::{StateLayer, StateLayerKind};
+        use crate::style::StyleColor;
+        use craft_theme::Mix as _;
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(8.0));
+        for k in 1..=3u8 {
+            let facts = (1u8 << k) - 1;
+            let of = crate::style::LooksOf { of: craft_ui_rt::LookOf::Node, facts };
+            let value = |i: usize| Color32::from_rgb(10 + i as u8 * 7, 0, 0);
+            {
+                let looks: Vec<StyleColor> = (0..of.count()).map(|i| StyleColor::new(value(i))).collect();
+                let (color, _) = StyleColor::by_look(&looks, facts, 0, None);
+                for kind in [StateLayerKind::Fill, StateLayerKind::Outline] {
+                    let items = StateLayer::items(kind, color, area, CornerRadius::ZERO, 1.0);
+                    assert_eq!(items.len(), 1, "k={k}: one item");
+                    let Item::Colored { facts: keyed, colored, .. } = &items[0] else { panic!("k={k}: one Colored item: {items:?}") };
+                    assert_eq!((*keyed, colored.values.len()), (facts, of.count()), "k={k}: one value per look, one geometry");
+                    let list = craft_ui_rt::DisplayList { items };
+                    for i in 0..of.count() {
+                        let at = of.at(i);
+                        let look = [craft_ui_rt::Look::Rest, craft_ui_rt::Look::Hover, craft_ui_rt::Look::Press][at.look];
+                        let shown = list.at(craft_ui_rt::Pointed { facts: at.facts, ..craft_ui_rt::Pointed::node(look) });
+                        let painted = match &shown.items[..] {
+                            [Item::Rect { fill, stroke: None, .. }] => *fill,
+                            [Item::Rect { stroke: Some(stroke), .. }] => stroke.color,
+                            other => panic!("k={k}: a plain rect in look {i}: {other:?}"),
+                        };
+                        assert_eq!(painted, rgba(value(i)), "k={k}: look {i} paints its own value");
+                    }
+                }
+            }
+        }
     }
 }

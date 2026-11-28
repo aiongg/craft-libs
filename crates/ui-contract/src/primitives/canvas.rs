@@ -429,14 +429,22 @@ impl<'a> Canvas<'a> {
 
     /// Records a laid-out text turned by `angle` radians (clockwise on screen) about its top-left corner `pos`.
     pub fn text_turned(&self, layout: &RtLayout, pos: Pos2, angle: f32) {
-        self.text_in(layout, pos, angle, None);
+        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color: layout.ink, highlight: None, angle });
     }
 
-    /// Records a laid-out text as [`text_turned`](Self::text_turned) does, in `color` in place of its layout's ink (the
-    /// colour the text cache asked it to be drawn in): a look's colour re-inks the kept layout and never reshapes it.
-    pub(crate) fn text_in(&self, layout: &RtLayout, pos: Pos2, angle: f32, color: Option<Color32>) {
-        let color = color.map(super::items::rgba).or(layout.ink);
-        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color, highlight: None, angle });
+    /// Records a laid-out text as [`text_turned`](Self::text_turned) does, in the theme colour `color` in place of its
+    /// layout's ink: a look's colour re-inks the kept layout and never reshapes it. It is one item whose colour the
+    /// node's paint resolves for the look shown when `color` differs between looks (contract-rt 8).
+    pub(crate) fn text_colored(&self, layout: &RtLayout, pos: Pos2, angle: f32, color: crate::style::StyleColor) {
+        let item = Item::Text {
+            layout: layout.handle.clone(),
+            origin: pos,
+            size: layout.size,
+            color: Some(super::items::rgba(color.at_now())),
+            highlight: None,
+            angle,
+        };
+        self.add(super::items::colored(item, Some(color), None));
     }
 
     /// Records `image` in `rect`, its part `uv`, multiplied by `tint`.
@@ -457,9 +465,13 @@ impl<'a> Canvas<'a> {
             self.push(item);
             return;
         }
+        let text = match &item {
+            Item::Colored { colored, .. } => matches!(colored.item, Item::Text { .. }),
+            item => matches!(item, Item::Text { .. }),
+        };
         match item {
             // A text keeps its layout's colours (its underline, its background): the fade composites it.
-            Item::Text { .. } => {
+            item if text => {
                 self.push(Item::PushOpacity { opacity, bounds: item.ink().unwrap_or(Rect::NOTHING) });
                 self.push(item);
                 self.push(Item::PopOpacity);

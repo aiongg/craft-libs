@@ -194,6 +194,7 @@ impl RecordingRenderer {
                     | Item::Surface { .. }
                     | Item::Slot(_)
                     | Item::Looks { .. }
+                    | Item::Colored { .. }
                     | Item::Shown { .. }
                     | Item::VGradient { .. }
                     | Item::PushOpacity { .. }
