@@ -17,4 +17,4 @@ pub use props::{
 };
 pub(crate) use response::Gestures;
 pub(crate) use response::ItemsOut;
-pub use response::{CollectionResponse, PendingDrop, ShownRow};
+pub use response::{CollectionResponse, PendingDrop, RowCells, ShownRow};

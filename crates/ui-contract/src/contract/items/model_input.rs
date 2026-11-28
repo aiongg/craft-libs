@@ -264,7 +264,7 @@ fn emit<K: 'static, E: 'static>(events: Vec<CollectionEvent<K, E>>, handlers: &H
 
 /// Moves the lead to `key`; whether it moved. The lead stays there until the input moves it again or its row leaves the
 /// order.
-fn moves_lead<K: Clone + PartialEq + 'static>(state: &super::model::ListState<K>, rt: &mut Runtime, key: &K) -> bool {
+fn moves_lead<K: Clone + PartialEq + std::hash::Hash + 'static>(state: &super::model::ListState<K>, rt: &mut Runtime, key: &K) -> bool {
     if state.lead_now(rt.store()).as_ref() == Some(key) {
         return false;
     }
@@ -551,8 +551,16 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                         prefix = typing.push(letter, time).to_owned();
                     }
                     drop(typing);
-                    let to =
-                        craft_behavior::TypeAhead::pick(&prefix, lead, order.len(), |at| order.text(at).unwrap_or_default(), |text| folder.key(text));
+                    // A row's text is asked now, of the app (`ListModel::text`), else of the order.
+                    let named = shared.fns.borrow().text.clone();
+                    let name = |at: usize| {
+                        let name = match &named {
+                            Some(named) => named(&*app, &order.key(at)).map(std::borrow::Cow::Owned),
+                            None => order.text(at),
+                        };
+                        name.unwrap_or_default()
+                    };
+                    let to = craft_behavior::TypeAhead::pick(&prefix, lead, order.len(), name, |text| folder.key(text));
                     if let Some(to) = to {
                         moved = Some(to);
                         anchor = picked(to, false, &mut events);

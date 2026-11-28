@@ -48,6 +48,29 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         nodes
     }
 
+    /// What every band row of a run on the model shares (`model::RowCommon`): the toggle columns and their keys, the
+    /// columns' alignments, and each toggle column's cell node as the header names it, served by the collection
+    /// `owner`. A band row builds its toggle cells' nodes from it when it runs, so its placement builds none.
+    pub(super) fn row_common(&self, ctx: &Context, owner: Id, env: &crate::runtime::env::EnvView<'_>) -> super::model::RowCommon {
+        let toggle_cells = self
+            .header
+            .toggle_columns()
+            .map(|(column, toggle)| super::model::ToggleCell {
+                role: if toggle.exclusive { Role::RADIO_BUTTON } else { Role::SWITCH },
+                name: self.header.toggle_header_name(&column, env),
+                shortcut: toggle.key.map(|chord| chord.display(ctx.os())),
+                column,
+            })
+            .collect();
+        super::model::RowCommon {
+            owner,
+            toggles: self.header.toggle_columns().map(|(key, _)| key).collect(),
+            toggle_keys: self.header.toggle_keys(),
+            aligns: self.header.aligns(),
+            toggle_cells,
+        }
+    }
+
     /// The collection's node for the section row `at` that the component does not lay out itself: a heading named by
     /// the row's text, expandable when it has children, that serves Click, Expand and Collapse.
     pub(super) fn report_section_node(&mut self, at: usize, rect: Rect, enabled: bool, origin: Pos2) {
