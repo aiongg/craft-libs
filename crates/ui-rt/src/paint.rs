@@ -250,11 +250,21 @@ impl PaintCx<'_> {
     }
 
     /// Appends a recorded list's items at the current level: a node replaying display lists it
-    /// recorded earlier (the contract bridge's paint variants).
+    /// recorded earlier. Its [`Item::Looks`] stay unresolved; [`Self::extend_at`] resolves them.
     pub fn extend(&mut self, list: &DisplayList) {
         match self.part {
             Part::Content => self.content.items.extend(list.items.iter().cloned()),
             Part::Overlay => self.overlay.items.extend(list.items.iter().cloned()),
+        }
+    }
+
+    /// Appends a recorded list's items at the current level in pointer look `look`: each [`Item::Looks`] as its item
+    /// for that look (the contract bridge's state-keyed paint values).
+    pub fn extend_at(&mut self, list: &DisplayList, look: crate::Look) {
+        let items = list.items.iter().map(|item| item.at(look).clone());
+        match self.part {
+            Part::Content => self.content.items.extend(items),
+            Part::Overlay => self.overlay.items.extend(items),
         }
     }
 

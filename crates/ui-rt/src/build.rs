@@ -739,6 +739,11 @@ impl BuildCx<'_> {
         self.rt.counters.runs += 1;
     }
 
+    /// Counts a run of a contract component's `paint` hook in the frame's report.
+    pub fn count_paint(&mut self) {
+        self.rt.counters.paints += 1;
+    }
+
     /// Counts a run of a contract component's `measure` hook in the frame's report.
     pub fn count_measure(&mut self) {
         self.rt.counters.measures += 1;

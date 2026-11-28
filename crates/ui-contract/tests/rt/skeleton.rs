@@ -80,14 +80,12 @@ impl Component for IconButton {
         let tokens = theme(ui);
         let bounds = cx.rect;
         let draw = ui.draw();
-        let fill = match cx.state().state {
-            craft_theme::State::Hover => Some(tokens.color.state.hover),
-            craft_theme::State::Pressed => Some(tokens.color.state.pressed),
-            _ => None,
-        };
-        if let Some(fill) = fill {
-            draw.fill(&PaintShape::Rect(bounds, UiTokens::corner(CONTROL / 4.0)), StyleColor(rgba_color(fill)));
-        }
+        // The hover and press fills are state-keyed values: ui-rt's paint phase picks them, so a hover runs nothing.
+        let (hover, pressed) = (StyleColor::new(rgba_color(tokens.color.state.hover)), StyleColor::new(rgba_color(tokens.color.state.pressed)));
+        let clear = StyleColor::new(rgba_color(tokens.color.state.hover).gamma_multiply(0.0));
+        let fill =
+            cx.resolve(&craft_ui_contract::style::Stateful::new(clear).off(craft_ui_contract::style::States::new(clear, hover, pressed, clear)));
+        draw.fill(&PaintShape::Rect(bounds, UiTokens::corner(CONTROL / 4.0)), fill);
         let glyph = Rect::from_center_size(bounds.center(), Vec2::splat(CONTROL * 0.66));
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         draw.canvas().image_mask(ImageKey(hash_key(&self.icon)), glyph, uv, rgba_color(tokens.color.text.normal));
@@ -307,10 +305,10 @@ impl Component for Slider<'_> {
         let bounds = cx.rect;
         let draw = ui.draw();
         let groove = Rect::from_center_size(bounds.center(), Vec2::new(bounds.width(), CONTROL / 6.0));
-        draw.fill(&PaintShape::Rect(groove, UiTokens::corner(groove.height() / 2.0)), StyleColor(rgba_color(tokens.color.state.hover)));
+        draw.fill(&PaintShape::Rect(groove, UiTokens::corner(groove.height() / 2.0)), StyleColor::new(rgba_color(tokens.color.state.hover)));
         let at = self.fraction(cx.value().copied().unwrap_or(*self.range.start())).clamp(0.0, 1.0);
         let thumb = Rect::from_center_size(Pos2::new(bounds.min.x + at * bounds.width(), bounds.center().y), Vec2::splat(bounds.height() / 2.0));
-        draw.fill(&PaintShape::Rect(thumb, UiTokens::corner(thumb.height() / 2.0)), StyleColor(rgba_color(tokens.color.text.normal)));
+        draw.fill(&PaintShape::Rect(thumb, UiTokens::corner(thumb.height() / 2.0)), StyleColor::new(rgba_color(tokens.color.text.normal)));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> EditResponse<f64> {
@@ -376,7 +374,7 @@ impl Component for Toggle<'_> {
         let tokens = theme(ui);
         let bounds = cx.rect.shrink(CONTROL / 6.0);
         let fill = if cx.value().copied().unwrap_or(false) { tokens.color.text.normal } else { tokens.color.state.hover };
-        ui.draw().fill(&PaintShape::Rect(bounds, UiTokens::corner(bounds.height() / 4.0)), StyleColor(rgba_color(fill)));
+        ui.draw().fill(&PaintShape::Rect(bounds, UiTokens::corner(bounds.height() / 4.0)), StyleColor::new(rgba_color(fill)));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> EditResponse<bool> {
@@ -426,7 +424,7 @@ impl Component for Chip {
     fn style(cx: &StyleCx<'_>, _: ChipStyleKey) -> ChipStyle {
         let raised = cx.surface(SurfaceKind::Raised);
         let state = &cx.tokens.color.state;
-        let rest = StyleColor(raised.fill);
+        let rest = StyleColor::new(raised.fill);
         let fill = States::new(rest, cx.color(state.hover), cx.color(state.pressed), cx.color(state.disabled_fill));
         let surface = SurfaceLook::new(Stateful::new(rest).off(fill)).kind(SurfaceKind::Raised).radius(raised.radius);
         ChipStyle { surface, metrics: Metrics::new() }

@@ -54,6 +54,8 @@ pub struct FrameReport {
     pub scopes: u32,
     /// Runs of contract component `measure` hooks ([`crate::BuildCx::count_measure`]).
     pub measures: u32,
+    /// Runs of contract component `paint` hooks ([`crate::BuildCx::count_paint`]).
+    pub paints: u32,
     /// Access nodes contract runs built ([`crate::BuildCx::count_access_build`]).
     pub access_builds: u32,
     pub access_ms: f64,
@@ -69,6 +71,7 @@ pub(crate) struct Counters {
     pub(crate) runs: u32,
     pub(crate) scopes: u32,
     pub(crate) measures: u32,
+    pub(crate) paints: u32,
     pub(crate) access_builds: u32,
 }
 
@@ -920,6 +923,7 @@ impl Runtime {
         report.runs = self.counters.runs;
         report.scopes = self.counters.scopes;
         report.measures = self.counters.measures;
+        report.paints = self.counters.paints;
         report.access_builds = self.counters.access_builds;
         self.tree.build_q.extend(held);
         report

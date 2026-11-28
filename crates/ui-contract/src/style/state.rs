@@ -1,10 +1,11 @@
 //! `StateSet`: what a style resolves against.
 
 use craft_theme::{Flags, Mix, Resolve, State, StateMix, Stateful};
+use craft_ui_rt::Look;
 
 /// The state of a component or one of its parts at step 12: the interaction state, the value flags and the
 /// animated blend. `StateSet.flags` is the only source of AccessKit states.
-#[derive(Clone, Copy, Debug, PartialEq, crate::contract::MemoProps)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct StateSet {
     /// Disabled, pressed, hover or rest; `Flags::OPEN` counts as pressed.
@@ -14,12 +15,23 @@ pub struct StateSet {
     flags: Flags,
     /// The animated hover, press and on values.
     pub t: StateMix,
+    /// The state and blend in each pointer look the node's paint can show (rest, hover, press), and the look shown
+    /// now: a paint records a look's value per pointer look from them (contract-rt 8).
+    looks: [(State, StateMix); 3],
+    now: Look,
 }
 
 impl StateSet {
-    /// A state set.
+    /// A state set, the same in every pointer look.
     pub const fn new(state: State, flags: Flags, t: StateMix) -> Self {
-        StateSet { state, flags, t }
+        StateSet { state, flags, t, looks: [(state, t); 3], now: Look::Rest }
+    }
+
+    /// The state set with the state and blend of each pointer look (rest, hover, press) and the look shown now.
+    pub(crate) const fn with_looks(mut self, looks: [(State, StateMix); 3], now: Look) -> Self {
+        self.looks = looks;
+        self.now = now;
+        self
     }
 
     /// The merged value flags. Any of them may be a focus flag, so the read notes a read of the focus facts by the
@@ -53,14 +65,31 @@ impl StateSet {
     /// is disabled or a flag look wins. The run then records the hover look, and the press look for a
     /// node that takes presses, only for a look that changes with them.
     pub fn resolve<T: Mix>(&self, look: &Stateful<T>) -> T {
-        let reads = look.pointer_dependence(self.state, self.flags);
-        if reads.hover || reads.press {
-            note_pointer_read(reads.hover, reads.press);
-        }
         if look.flag_dependence(self.state, Flags::FOCUSED | Flags::FOCUS_VISIBLE) {
             note_focus_read();
         }
+        let reads = look.pointer_dependence(self.state, self.flags);
+        if (reads.hover || reads.press) && recording_look() {
+            // One value per pointer look: a type the paint keeps per look (a theme colour) is resolved by the node's
+            // paint from its interaction state; any other value is the one shown now, and the node reruns when a
+            // pointer fact it varies by flips.
+            let looks = self.looks.map(|(state, t)| look.resolve(state, self.flags, t));
+            let (value, kept) = T::by_look(looks, self.now as usize);
+            if !kept {
+                note_pointer_read(reads.hover, reads.press);
+            }
+            return value;
+        }
         look.resolve(self.state, self.flags, self.t)
+    }
+}
+
+/// The key covers what a component reads: the state, the flags and the blend. The pointer looks are the paint's.
+impl crate::contract::MemoProps for StateSet {
+    fn key(&self, key: &mut crate::contract::MemoKey) {
+        self.state.key(key);
+        self.flags.key(key);
+        self.t.key(key);
     }
 }
 

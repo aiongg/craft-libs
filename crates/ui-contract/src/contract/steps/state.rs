@@ -53,7 +53,8 @@ pub(crate) fn value_flags<C: Component>(comp: &C, cx: &Cx<'_, C>) -> Flags {
 /// run, CHECKED from a command's checked state), then the interaction state of the look
 /// (`hovered`, `pressed`); the ink of the surface, else `inherited`. A look is discrete: ui-rt fades
 /// between the kept looks at paint time, so no tween runs here.
-pub(crate) fn state<C: Component>(comp: &C, cx: &mut Cx<'_, C>, open: bool, hovered: bool, pressed: bool, inherited: crate::style::Ink) {
+pub(crate) fn state<C: Component>(comp: &C, cx: &mut Cx<'_, C>, open: bool, now: craft_ui_rt::Look, takes_press: bool, inherited: crate::style::Ink) {
+    let (hovered, pressed) = (now != craft_ui_rt::Look::Rest, now == craft_ui_rt::Look::Press);
     let mut flags = value_flags(comp, cx);
     let core = &mut *cx.core;
     if open {
@@ -69,31 +70,41 @@ pub(crate) fn state<C: Component>(comp: &C, cx: &mut Cx<'_, C>, open: bool, hove
         flags |= Flags::INVALID;
     }
     // A faded component shows no hover or press: its rest look is its disabled look.
-    let (hovered, pressed) = if core.faded { (false, false) } else { (hovered, pressed || core.press.phase.is_press()) };
+    let pointer = |hovered: bool, pressed: bool| if core.faded { (false, false) } else { (hovered, pressed || core.press.phase.is_press()) };
+    let (hovered, pressed) = pointer(hovered, pressed);
     if core.focus.focused {
         flags |= Flags::FOCUSED;
     }
     if core.focus.visible {
         flags |= Flags::FOCUS_VISIBLE;
     }
-    let state = if !core.looks_enabled() {
-        State::Disabled
-    } else if !core.resolved.enabled {
-        State::Rest
-    } else if pressed || flags.contains(Flags::OPEN) {
-        State::Pressed
-    } else if hovered {
-        State::Hover
-    } else {
-        State::Rest
+    let state_of = |hovered: bool, pressed: bool| {
+        if !core.looks_enabled() {
+            State::Disabled
+        } else if !core.resolved.enabled {
+            State::Rest
+        } else if pressed || flags.contains(Flags::OPEN) {
+            State::Pressed
+        } else if hovered {
+            State::Hover
+        } else {
+            State::Rest
+        }
     };
+    let state = state_of(hovered, pressed);
+    let on = flags.intersects(Flags::ON);
+    let mix = |hovered: bool, pressed: bool| StateMix::new(f32::from(u8::from(hovered)), f32::from(u8::from(pressed)), f32::from(u8::from(on)));
+    let t = mix(hovered, pressed);
+    // Each pointer look the node's paint can show: rest, hover, and press for a node that takes presses.
+    let looks = [(false, false), (true, false), (true, takes_press)].map(|(h, p)| {
+        let (h, p) = pointer(h, p);
+        (state_of(h, p), mix(h, p))
+    });
     if !core.face_mode {
         let report = Hover { over: hovered, entered: false, left: false, clicked: hovered && core.response.clicked() };
         *core.memory.shown::<Hover>(super::ShownState::hover_slot(core.id)) = report;
     }
-    let on = flags.intersects(Flags::ON);
-    let t = StateMix::new(f32::from(u8::from(hovered)), f32::from(u8::from(pressed)), f32::from(u8::from(on)));
-    core.state = StateSet::new(state, flags, t);
+    core.state = StateSet::new(state, flags, t).with_looks(looks, now);
     core.ink = surface_ink(cx.style.surface(), &core.state, inherited);
     core.stated = true;
 }

@@ -19,7 +19,7 @@ use craft_theme::{Motion, Rgba, Tokens};
 use craft_ui_rt::{DisplayList, Item, PaintCx, Pos2, Rect, Stroke, Vec2};
 
 use super::env::EnvCells;
-use super::node::{Kept, Pointer, Variant};
+use super::node::{Kept, Pointer};
 pub(crate) use crate::runtime::motion::{MotionSpec, spec};
 
 /// A value a tween can run over.
@@ -187,23 +187,22 @@ impl Level {
     }
 }
 
-fn variant(kept: &Kept, look: Pointer) -> &Variant {
-    kept.variants.iter().find(|v| v.look == look).unwrap_or(&kept.variants[0])
+/// The node's lists in pointer look `look`.
+fn lists_at(kept: &Kept, look: Pointer) -> (DisplayList, DisplayList) {
+    kept.painted.as_ref().map(|p| (p.content.at(look), p.overlay.at(look))).unwrap_or_default()
 }
 
-/// Paints the node's kept looks for `look`, blended while a fade runs; reads the frame time only
-/// while it does.
+/// Paints the node's kept paint in pointer look `look`, blended while a fade between looks runs; reads the frame time
+/// only while it does.
 pub(crate) fn paint_looks(kept: &Kept, cx: &mut PaintCx<'_>, look: Pointer) {
-    if kept.variants.len() < 2 {
-        if let Some(v) = kept.variants.first() {
-            extend(cx, &v.content, &v.overlay);
-        }
+    let Some(painted) = &kept.painted else { return };
+    if !painted.varies.hover && !painted.varies.press {
+        extend(cx, &painted.content, &painted.overlay, look);
         return;
     }
     let (motion, playback) = fade_motion(cx);
     let now = cx.time_until(|_| None);
     let mut fade = kept.fade.borrow_mut();
-    let target = variant(kept, look);
     if fade.to.is_some_and(|prev| prev != look) {
         let shown = shown_lists(&fade, kept, now, motion, playback);
         fade.from = Some(shown);
@@ -222,24 +221,22 @@ pub(crate) fn paint_looks(kept: &Kept, cx: &mut PaintCx<'_>, look: Pointer) {
     match (&fade.from, t) {
         (Some((content, overlay)), Some(t)) => {
             cx.time();
-            let content = blend_lists(content, &target.content, t);
-            let overlay = blend_lists(overlay, &target.overlay, t);
-            extend(cx, &content, &overlay);
+            let (to_content, to_overlay) = lists_at(kept, look);
+            let content = blend_lists(content, &to_content, t);
+            let overlay = blend_lists(overlay, &to_overlay, t);
+            extend(cx, &content, &overlay, look);
         }
         _ => {
             fade.from = None;
             fade.started = None;
-            extend(cx, &target.content, &target.overlay);
+            extend(cx, &painted.content, &painted.overlay, look);
         }
     }
 }
 
 /// The lists the node shows at `now`: the running fade's blend, or the settled look's lists.
 fn shown_lists(fade: &Fade, kept: &Kept, now: f64, motion: Motion, playback: Playback) -> (DisplayList, DisplayList) {
-    let settled = |look| {
-        let v = variant(kept, look);
-        (v.content.clone(), v.overlay.clone())
-    };
+    let settled = |look| lists_at(kept, look);
     let Some(to) = fade.to else { return settled(Pointer::Rest) };
     let (Some((content, overlay)), Some(started)) = (&fade.from, fade.started) else { return settled(to) };
     let seconds = f64::from(motion.millis) / 1000.0;
@@ -248,14 +245,14 @@ fn shown_lists(fade: &Fade, kept: &Kept, now: f64, motion: Motion, playback: Pla
         return settled(to);
     }
     let t = motion.easing.at(progress.max(0.0));
-    let v = variant(kept, to);
-    (blend_lists(content, &v.content, t), blend_lists(overlay, &v.overlay, t))
+    let (to_content, to_overlay) = lists_at(kept, to);
+    (blend_lists(content, &to_content, t), blend_lists(overlay, &to_overlay, t))
 }
 
-fn extend(cx: &mut PaintCx<'_>, content: &DisplayList, overlay: &DisplayList) {
-    cx.extend(content);
+fn extend(cx: &mut PaintCx<'_>, content: &DisplayList, overlay: &DisplayList, look: Pointer) {
+    cx.extend_at(content, look);
     if !overlay.is_empty() {
-        cx.over(|cx| cx.extend(overlay));
+        cx.over(|cx| cx.extend_at(overlay, look));
     }
 }
 

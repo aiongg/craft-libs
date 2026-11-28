@@ -256,6 +256,10 @@ pub enum Item {
     /// node keeps slot `key`'s items beside its display lists and paints them here. ui-rt puts them in place
     /// before a list reaches a renderer, so renderers never see a slot.
     Slot(u64),
+    /// One item in each pointer look of its node, indexed by [`Look`]: the same item with the colours of that look.
+    /// The node's paint resolves it for the node's interaction state ([`DisplayList::at`],
+    /// [`crate::PaintCx::extend_at`]), so a hover or press repaints the node and runs nothing. Renderers never see one.
+    Looks(Arc<[Item; 3]>),
     PushClip(Clip),
     PopClip,
     /// Items up to the matching [`Item::PopOpacity`] composite as one group at `opacity`. Nothing
@@ -319,6 +323,7 @@ impl Item {
                     Rect::from_points(&corners).expand(reach)
                 }
             }
+            Item::Looks(looks) => return looks.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
             Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => return None,
         };
         // Rects built from flipped corners are normalised before the margin goes on.
@@ -331,6 +336,7 @@ impl Item {
             Item::Image { key, rect, .. } | Item::ImageMask { key, rect, .. } => Some((Media::Image(*key), *rect)),
             Item::Mesh(mesh) => Some((Media::Image(mesh.texture?), mesh.bounds()?)),
             Item::Surface { key, rect } => Some((Media::Surface(*key), *rect)),
+            Item::Looks(looks) => looks[0].media(),
             _ => None,
         }
     }
@@ -356,6 +362,108 @@ impl DisplayList {
     /// The union of the items' [`Item::ink`]; `None` when nothing paints.
     pub fn ink(&self) -> Option<Rect> {
         self.items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b))
+    }
+
+    /// The pointer facts the list's [`Item::Looks`] vary by: hover when an item's hover look differs from its rest
+    /// look, press when its press look differs from its hover look.
+    pub fn varies(&self) -> Varies {
+        let mut varies = Varies::default();
+        for item in &self.items {
+            if let Item::Looks(looks) = item {
+                varies.hover |= !looks[0].same_colors(&looks[1]);
+                varies.press |= !looks[1].same_colors(&looks[2]);
+            }
+        }
+        varies
+    }
+
+    /// The list in pointer look `look`: each [`Item::Looks`] replaced by its item for `look`.
+    pub fn at(&self, look: Look) -> DisplayList {
+        DisplayList { items: self.items.iter().map(|item| item.at(look).clone()).collect() }
+    }
+}
+
+impl Item {
+    /// The item shown in pointer look `look`: an [`Item::Looks`]'s item for it, any other item itself.
+    pub fn at(&self, look: Look) -> &Item {
+        match self {
+            Item::Looks(looks) => &looks[look as usize],
+            item => item,
+        }
+    }
+
+    /// Whether the two items paint with the same colours, in order (the looks of an [`Item::Looks`] differ only there).
+    pub fn same_colors(&self, other: &Item) -> bool {
+        let mut a = Vec::new();
+        self.each_color(&mut |c| a.push(c));
+        let mut at = 0;
+        let mut same = true;
+        other.each_color(&mut |c| {
+            same &= a.get(at) == Some(&c);
+            at += 1;
+        });
+        same && at == a.len()
+    }
+
+    fn each_color(&self, f: &mut impl FnMut(Rgba)) {
+        let mut line = |s: &Option<Stroke>, f: &mut dyn FnMut(Rgba)| {
+            if let Some(s) = s {
+                f(s.color);
+            }
+        };
+        match self {
+            Item::Rect { fill, stroke, .. } | Item::Circle { fill, stroke, .. } => {
+                f(*fill);
+                line(stroke, f);
+            }
+            Item::Line { stroke, .. } => f(stroke.color),
+            Item::Path { fill, stroke, .. } => {
+                if let Some(fill) = fill {
+                    f(fill.color);
+                }
+                line(stroke, f);
+            }
+            Item::Mesh(mesh) => mesh.vertices.iter().for_each(|v| f(v.color)),
+            Item::Shadow { color, .. } | Item::ImageMask { color, .. } => f(*color),
+            Item::Image { tint, .. } => f(*tint),
+            Item::VGradient { top, bottom, .. } => {
+                f(*top);
+                f(*bottom);
+            }
+            Item::Text { color, highlight, .. } => {
+                if let Some(color) = color {
+                    f(*color);
+                }
+                if let Some(highlight) = highlight {
+                    f(highlight.fill);
+                }
+            }
+            Item::Looks(looks) => looks.iter().for_each(|item| item.each_color(f)),
+            Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
+        }
+    }
+}
+
+/// A node's pointer look: the index of an [`Item::Looks`] entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Look {
+    #[default]
+    Rest = 0,
+    Hover = 1,
+    Press = 2,
+}
+
+/// The pointer facts a display list's looks vary by ([`DisplayList::varies`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Varies {
+    pub hover: bool,
+    pub press: bool,
+}
+
+impl Varies {
+    /// Either list varies by the fact.
+    pub fn or(self, other: Varies) -> Varies {
+        Varies { hover: self.hover || other.hover, press: self.press || other.press }
     }
 }
 

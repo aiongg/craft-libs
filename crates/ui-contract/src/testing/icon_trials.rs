@@ -174,7 +174,7 @@ fn an_accent_part_on_a_dark_surface_paints_in_the_icons_ink() {
     let rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(34.0, 34.0));
     let tints = |surface: Ink, spec_ink: Option<Ink>| {
         let on = ink_color(&tokens, Ink::OnDark);
-        let mut spec = IconSpec::svg(IconId::from(std::borrow::Cow::Borrowed(LAYERED_NAME))).color(StyleColor(on));
+        let mut spec = IconSpec::svg(IconId::from(std::borrow::Cow::Borrowed(LAYERED_NAME))).color(StyleColor::new(on));
         if let Some(ink) = spec_ink {
             spec = spec.ink(ink);
         }
@@ -201,7 +201,7 @@ fn an_accent_part_paints_in_the_accent_ink_a_fixed_part_as_drawn_and_both_take_t
     let rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(34.0, 34.0));
     // The icon painted by a `Draw` in `mode`: `Dimmed` is what a component in its Disabled state paints with.
     let paint = |name: &'static str, mode: DataMode, color: Color32| {
-        let spec = IconSpec::svg(IconId::from(std::borrow::Cow::Borrowed(name))).color(StyleColor(color));
+        let spec = IconSpec::svg(IconId::from(std::borrow::Cow::Borrowed(name))).color(StyleColor::new(color));
         let record = RefCell::new(PaintRecord::default());
         let (items, _) = recorded(|canvas| {
             let env = DrawEnv { tokens: &tokens, direction: Direction::Ltr, ink: Ink::OnPanel };
@@ -276,7 +276,7 @@ struct MarkGlyph;
 
 impl MarkGlyph {
     fn run(color: Color32) -> TextRun<'static> {
-        TextRun::new("?").role(TypeRole::Caption).color(StyleColor(color))
+        TextRun::new("?").role(TypeRole::Caption).color(StyleColor::new(color))
     }
 }
 

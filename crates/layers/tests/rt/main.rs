@@ -161,7 +161,11 @@ fn a_hover_repaints_the_rows_it_leaves_and_enters_and_runs_nothing() {
         hover(&mut h, "Layer 2");
         let moved = hover(&mut h, "Layer 3");
         assert_eq!(moved.frame.painted, 2, "N={n}: only the row the pointer left and the hovered row repaint: {moved:?}");
-        assert_eq!((moved.frame.runs, moved.frame.scopes, moved.frame.built), (0, 0, 0), "N={n}: a hover is a kept variant: {moved:?}");
+        assert_eq!(
+            (moved.frame.runs, moved.frame.scopes, moved.frame.built, moved.frame.paints),
+            (0, 0, 0, 0),
+            "N={n}: a hover resolves the rows' state-keyed values in ui-rt's paint phase: {moved:?}"
+        );
     }
 }
 
@@ -181,6 +185,9 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
             selects.frame.runs + 1,
             "N={n}: moving the selection also runs the row it leaves, and no other row: {selects:?} then {moves:?}"
         );
+        // One paint per run: a row records its look once, with its hover and press values as state-keyed values, so
+        // the children its paint shows (its RowThumb) show once.
+        assert_eq!(moves.frame.paints, moves.frame.runs, "N={n}: each run paints once: {moves:?}");
         first.push(selects.frame.runs);
     }
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");

@@ -14,7 +14,7 @@ pub fn color(c: Rgba) -> Color32 {
 }
 
 fn style_color(c: Rgba) -> StyleColor {
-    StyleColor(color(c))
+    StyleColor::new(color(c))
 }
 
 /// The line a rule draws.

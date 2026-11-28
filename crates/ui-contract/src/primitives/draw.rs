@@ -365,7 +365,7 @@ impl<'a> Draw<'a> {
     /// `draw.role(|c| c.state.selected)`, its text in `|c| c.text.on_selected`. It is the colour a style function
     /// gets from `cx.color(cx.tokens.color.…)` for the same role.
     pub fn role(&self, pick: impl FnOnce(&craft_theme::ColorTokens) -> craft_theme::Rgba) -> StyleColor {
-        StyleColor(crate::style::rgba_color(pick(&self.env.tokens.color)))
+        StyleColor::new(crate::style::rgba_color(pick(&self.env.tokens.color)))
     }
 
     #[doc(hidden)]
@@ -497,12 +497,24 @@ impl<'a> Draw<'a> {
         if layout.ink() == Rect::NOTHING {
             return;
         }
-        self.canvas.text_turned(layout.rt(), pos, layout.rotation);
+        // A one-colour run whose colour differs between pointer looks paints in each look's colour.
+        match layout.looks {
+            Some(color) => self.canvas.by_look(true, |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look)))),
+            None => self.canvas.text_turned(layout.rt(), pos, layout.rotation),
+        }
     }
 
     /// Paints `icon` centred in `rect`, in the colour or ink the spec names, mirrored under right-to-left when it is
     /// directional, with its badge at the bottom-trailing corner.
     pub fn icon(&self, rect: Rect, icon: &super::IconSpec<'_>) {
+        match icon.color.filter(|color| color.by_pointer()) {
+            // An icon whose colour differs between pointer looks paints once per look in that look's colour.
+            Some(color) => self.canvas.by_look(true, |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look))))),
+            None => self.icon_in(rect, icon),
+        }
+    }
+
+    fn icon_in(&self, rect: Rect, icon: &super::IconSpec<'_>) {
         let color = icon.color_in(self.env.tokens);
         let side = rect.width().min(rect.height());
         let square = Rect::from_center_size(rect.center(), Vec2::splat(side));
@@ -514,7 +526,7 @@ impl<'a> Draw<'a> {
                 return;
             }
             super::IconSource::Initial(letter) => {
-                self.initial(rect, letter, StyleColor(color));
+                self.initial(rect, letter, StyleColor::new(color));
                 return;
             }
             super::IconSource::Glyph(glyph) => glyph.paint_draw(self, square, color, super::icon::glyph_mirrored(glyph, icon, self.flow_direction())),
@@ -675,7 +687,7 @@ impl<'a> Draw<'a> {
 
     /// Fills `shape`.
     pub fn fill(&self, shape: &PaintShape, color: StyleColor) {
-        self.paint(shape, Some(color.egui()), None);
+        self.canvas.by_look(color.by_pointer(), |look| self.paint(shape, Some(color.in_look(look)), None));
     }
 
     /// Strokes `shape` at a theme width or a width from the document, in a theme colour or a colour from data (a
@@ -688,7 +700,9 @@ impl<'a> Draw<'a> {
     /// Strokes `shape` as [`stroke`](Self::stroke) does, with the stroke `place`d against the shape's edge: an outline
     /// around a selected item that must not cover it strokes `Outside`.
     pub fn stroke_placed(&self, shape: &PaintShape, place: StrokePlace, width: impl Into<DataStrokeWidth>, color: impl Into<StrokeColor>) {
-        self.paint_placed(shape, None, Some(self.line(width.into(), color.into())), place);
+        let (width, color) = (width.into(), color.into());
+        let keyed = matches!(color, StrokeColor::Theme(color) if color.by_pointer());
+        self.canvas.by_look(keyed, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
     }
 
     /// Fills `shape` with a colour from data (a swatch well, a layer label dot, an avatar). A component that paints its
@@ -810,12 +824,17 @@ impl<'a> Draw<'a> {
 
     /// The width in points and colour a stroke of `width` and `color` paints with.
     fn line(&self, width: DataStrokeWidth, color: StrokeColor) -> Line {
+        self.line_in(width, color, None)
+    }
+
+    /// The line of [`line`](Self::line) in pointer look `look` ([`StyleColor::in_look`]).
+    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<craft_ui_rt::Look>) -> Line {
         let points = match width {
             DataStrokeWidth::Named(width) => self.width(width),
             DataStrokeWidth::Data(DataWidth(points)) => points,
         };
         let color = match color {
-            StrokeColor::Theme(color) => color.egui(),
+            StrokeColor::Theme(color) => color.in_look(look),
             StrokeColor::Data(color) => self.data_color(color),
         };
         Line::new(points, color)
@@ -972,29 +991,38 @@ pub(crate) fn surface_look_items(
     ppp: f32,
 ) -> Vec<Item> {
     let fill = state.resolve(&look.fill);
-    let radius = look.corners.apply(look.radius, direction);
-    let mut shapes = match look.kind_in(state) {
-        Some(kind) => {
-            let mut style = surface_style(tokens, kind);
-            // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
-            if look.radius != egui::CornerRadius::ZERO {
-                style.radius = look.radius;
+    let border = look.border.as_ref().map(|border| state.resolve(border));
+    let inner = look.inner.as_ref().map(|inner| state.resolve(inner));
+    let keyed = [Some(fill), border, inner].into_iter().flatten().any(StyleColor::by_pointer);
+    let kind = look.kind_in(state);
+    // Each pointer look's items in that look's colours (contract-rt 8).
+    super::items::by_look(keyed, |at| {
+        let pick = |color: StyleColor| StyleColor::new(color.in_look(at));
+        let fill = pick(fill);
+        let radius = look.corners.apply(look.radius, direction);
+        let mut shapes = match kind {
+            Some(kind) => {
+                let mut style = surface_style(tokens, kind);
+                // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
+                if look.radius != egui::CornerRadius::ZERO {
+                    style.radius = look.radius;
+                }
+                if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
+                    style.edge = crate::style::SurfaceEdge::None;
+                }
+                Surface::items(&style, Some(fill.egui()), rect, look.corners, direction, ppp)
             }
-            if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
-                style.edge = crate::style::SurfaceEdge::None;
-            }
-            Surface::items(&style, Some(fill.egui()), rect, look.corners, direction, ppp)
+            None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
+        };
+        if let Some(border) = border {
+            shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, pick(border), rect, radius, look.border_width));
         }
-        None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
-    };
-    if let Some(border) = &look.border {
-        shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, state.resolve(border), rect, radius, look.border_width));
-    }
-    if let Some(inner) = look.inner.as_ref().map(|inner| state.resolve(inner)).filter(|inner| inner.egui().a() > 0) {
-        let inset = look.border_width;
-        let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
-        let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
-        shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
-    }
-    shapes
+        if let Some(inner) = inner.map(pick).filter(|inner| inner.egui().a() > 0) {
+            let inset = look.border_width;
+            let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
+            let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
+            shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
+        }
+        shapes
+    })
 }

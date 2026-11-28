@@ -66,7 +66,7 @@ impl Component for Item {
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let ink = ui.env.tokens.color.text.faint;
         if cx.state().state != craft_theme::State::Rest {
-            ui.draw().fill(&PaintShape::Rect(cx.rect, UiTokens::corner(0.0)), StyleColor(rgba_color(ink)));
+            ui.draw().fill(&PaintShape::Rect(cx.rect, UiTokens::corner(0.0)), StyleColor::new(rgba_color(ink)));
         }
     }
 

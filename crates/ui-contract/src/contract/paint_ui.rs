@@ -84,13 +84,10 @@ pub struct PaintUi<'a> {
     /// The canvas of the component whose face this paints: what it records goes there, at the position of the
     /// `face` call.
     pub(crate) host_canvas: Option<&'a Canvas<'a>>,
-    /// The pointer state this variant shows; the pointer facts a paint reads answer it.
+    /// The pointer look the run records in; the pointer facts a paint reads answer it.
     pub(crate) pointer: Pointer,
     /// The children this paint showed, in order (15.6 rule 5).
     pub(crate) children: RefCell<Vec<Shown>>,
-    /// In a later look, the children the first look showed from here on: this look keeps them instead of
-    /// reconciling (15.6 rule 5). `None` in the first look.
-    pub(crate) keep: Option<&'a [Shown]>,
 }
 
 /// A child a paint showed (15.6 rule 5): its id, the rect the paint gave it and the rect it took (the control's rect
@@ -116,13 +113,6 @@ impl Kids {
     fn show<C: Show>(self, ui: &mut Ui<'_, '_>, id: Id, rect: Rect, child: C, tip: Option<TipFn<'_>>, inside: Option<Arc<InsideLabel>>) -> C::Output {
         let env = self.env(ui, inside);
         run::show_leaf(&mut Some(super::Props::id(child, id)), ui, (ShowAt::Rect(rect), env), tip)
-    }
-
-    /// The keep path (15.6 rule 5): `child`'s output from the node the first look reconciled, at the rect it took
-    /// there.
-    fn keep<C: Show>(self, ui: &mut Ui<'_, '_>, id: Id, rect: Rect, child: C, inside: Option<Arc<InsideLabel>>) -> C::Output {
-        let env = self.env(ui, inside);
-        run::keep_leaf(super::Props::id(child, id), ui, env, rect)
     }
 
     /// The env a child shows under.
@@ -166,7 +156,7 @@ impl PaintUi<'_> {
         let draw = self.draw();
         draw.clipped(rect, |draw| {
             if selection.focused && !selection.range.is_empty() {
-                let fill = crate::style::StyleColor(crate::style::rgba_color(self.env.tokens.color.accent.soft));
+                let fill = crate::style::StyleColor::new(crate::style::rgba_color(self.env.tokens.color.accent.soft));
                 for row in placed.range_rects(selection.range.clone()) {
                     draw.fill(&PaintShape::Rect(row.translate(at.to_vec2()), Default::default()), fill);
                 }
@@ -226,22 +216,13 @@ impl PaintUi<'_> {
     /// owner's name names the control.
     pub fn inner<C: Show>(&mut self, key: impl Hash + Debug, rect: Rect, child: C) -> C::Output {
         let (id, owner) = (self.id.with(key), self.id);
-        // Only the access report reads the fold, and turning the access tree on runs every node again. A later look
-        // keeps the fold its first look asked for.
-        let first = self.keep.is_none();
+        // Only the access report reads the fold, and turning the access tree on runs every node again.
         host_ui(self.host, |ui| {
-            if first && ui.build_cx().access_enabled() {
+            if ui.build_cx().access_enabled() {
                 access::fold::request(ui.ctx(), id, owner);
             }
         });
         self.child_with(id, rect, child, None)
-    }
-
-    /// A later look's call for the child the first look showed with `key`, whose component its host no longer holds
-    /// (a hosted leaf): records it for the comparison of the looks' children and shows nothing (15.6 rule 5).
-    pub(crate) fn keep_shown(&mut self, key: impl Hash + Debug, rect: Rect) {
-        let kept = self.kept_rect(self.id.with(key), rect);
-        debug_assert!(kept.is_some(), "a host holds the component of every child its first look shows");
     }
 
     /// Makes the child shown with `key` the one a click on the composite's label focuses, in place of the composite's
@@ -266,12 +247,6 @@ impl PaintUi<'_> {
         // Without a node of its own the composite leaves the label to the node its `Ui` sits under.
         let parent = self.node.then_some(self.id);
         let owner = self.id;
-        if let Some(control) = self.kept_rect(id, rect) {
-            return host_ui(self.host, |ui| {
-                let inside = label::leaf_under(&Env::of(ui), &side, &child, (enabled, size)).inside;
-                kids.keep(ui, id, control, child, inside)
-            });
-        }
         let (out, control) = host_ui(self.host, |ui| {
             let env = Env::of(ui);
             let mut child = child;
@@ -298,21 +273,8 @@ impl PaintUi<'_> {
     /// Shows `child` at `rect` under the composite's `enabled` and `size`.
     fn child_with<C: Show>(&mut self, id: Id, rect: Rect, child: C, tip: Option<TipFn<'_>>) -> C::Output {
         let kids = self.kids();
-        if let Some(rect) = self.kept_rect(id, rect) {
-            return host_ui(self.host, |ui| kids.keep(ui, id, rect, child, None));
-        }
         self.children.borrow_mut().push(Shown { id, at: rect, rect });
         host_ui(self.host, |ui| kids.show(ui, id, rect, child, tip, None))
-    }
-
-    /// In a later look (15.6 rule 5): records the child `id` shown at `at` and gives the rect it took in the first
-    /// look, or `at` when the first look showed another child in this place. `None` in the first look.
-    fn kept_rect(&self, id: Id, at: Rect) -> Option<Rect> {
-        let keep = self.keep?;
-        let mut children = self.children.borrow_mut();
-        let rect = keep.get(children.len()).filter(|first| first.id == id && first.at == at).map_or(at, |first| first.rect);
-        children.push(Shown { id, at, rect });
-        Some(rect)
     }
 
     /// Paints `face` as the look of `part`: its style, surface and state fill from the part's state merged with the

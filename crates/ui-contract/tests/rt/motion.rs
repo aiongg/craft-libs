@@ -71,7 +71,7 @@ impl Component for Knob {
         let at = cx.anim_bool("on", self.on, spec::CHECK);
         let fill = ui.env.tokens.color.state.hover;
         let rect = Rect::from_min_size(cx.rect.min + Vec2::new(at * SIZE, 0.0), Vec2::splat(SIZE));
-        ui.draw().fill(&PaintShape::Rect(rect, UiTokens::corner(SIZE / 4.0)), StyleColor(rgba_color(fill)));
+        ui.draw().fill(&PaintShape::Rect(rect, UiTokens::corner(SIZE / 4.0)), StyleColor::new(rgba_color(fill)));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> Response {

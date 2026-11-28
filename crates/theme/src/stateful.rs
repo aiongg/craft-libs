@@ -130,6 +130,12 @@ pub trait Mix: Copy {
     fn mix(self, to: Self, t: f32) -> Self;
     /// Whether `self` and `other` are the same look: a blend between them changes nothing.
     fn same(self, other: Self) -> bool;
+    /// The look's value given its value in each pointer look (rest, hover, press) and the look shown now, an index of
+    /// `looks`. A type a paint records per pointer look keeps all three and answers `true`; any other answers the
+    /// value shown now and `false`.
+    fn by_look(looks: [Self; 3], now: usize) -> (Self, bool) {
+        (looks[now], false)
+    }
 }
 
 impl Mix for f32 {

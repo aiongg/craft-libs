@@ -141,7 +141,7 @@ impl<'a> TextRun<'a> {
     /// guide's colour), whose colour belongs to the document and not to a state. It fills the colour slot of
     /// [`color`](Self::color), as [`IconSpec::data_color`](super::IconSpec::data_color) does for an icon.
     pub fn data_color(mut self, color: DataColor) -> Self {
-        self.color = Some(StyleColor(color.0));
+        self.color = Some(StyleColor::new(color.0));
         self
     }
 
@@ -240,7 +240,22 @@ impl TextRun<'_> {
         let original = full.filter(|_| changed).map(|full| Arc::<str>::from(full.as_ref()));
         let mut layout = TextLayout::from_shaped(shaped, elided, original);
         layout.rotation = self.rotation;
+        layout.looks = self.looks();
         layout
+    }
+
+    /// The run's colour when it differs between pointer looks and the run paints in it alone, so the paint can record
+    /// the text once per look in that look's colour. A run with spans in other colours or decorations reads the look
+    /// shown now ([`StyleColor::egui`]), and its node reruns when the pointer state flips.
+    fn looks(&self) -> Option<StyleColor> {
+        let color = self.color.filter(|color| color.by_pointer())?;
+        let plain =
+            self.spans.iter().all(|s| !s.muted && !s.shortcut && !s.link && !s.highlight && !s.underline && !s.strikethrough && s.flag.is_none());
+        if plain {
+            return Some(color);
+        }
+        color.egui();
+        None
     }
 
     /// The whole layout and the width at its readable least, sharing the cached unbounded layout.
@@ -300,7 +315,8 @@ impl TextRun<'_> {
         };
         let mut job = paragraph_job(env.direction, self.ltr, wrap);
         job.row_align = free_room_before(self.align, self.is_rtl(env));
-        let base = self.color.map_or(env.ink, StyleColor::egui);
+        // A colour kept per pointer look lays out in the look shown now; `layout` hands the looks to the paint.
+        let base = self.color.map_or(env.ink, |color| color.at_now());
         let text = &env.tokens.color.text;
         let to_color = |c: craft_theme::Rgba| Color32::from_rgba_unmultiplied(c.0[0], c.0[1], c.0[2], c.0[3]);
         for (span, text_part) in parts {
@@ -506,13 +522,15 @@ pub struct TextLayout {
     runs: Arc<OnceLock<Vec<LayoutRun>>>,
     /// The run's paint angle, in radians clockwise about the layout's top-left corner.
     pub rotation: f32,
+    /// The run's one colour when it differs between pointer looks: `Draw::galley` paints the text in each look's.
+    pub(crate) looks: Option<StyleColor>,
 }
 
 impl TextLayout {
     /// The layout of `shaped`; `full` is the full text when it differs from the laid-out text.
     pub(crate) fn from_shaped(shaped: Shaped, elided: bool, full: Option<Arc<str>>) -> TextLayout {
         let first_baseline = shaped.layout.baseline;
-        TextLayout { layout: shaped.layout, metrics: shaped.metrics, elided, full, first_baseline, runs: Arc::default(), rotation: 0.0 }
+        TextLayout { layout: shaped.layout, metrics: shaped.metrics, elided, full, first_baseline, runs: Arc::default(), rotation: 0.0, looks: None }
     }
 
     /// The layout `text` shapes into, with `full` its full text.

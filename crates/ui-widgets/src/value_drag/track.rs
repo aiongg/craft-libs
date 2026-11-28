@@ -64,8 +64,8 @@ pub(crate) fn paint_pointer(draw: &Draw<'_>, points: Vec<Pos2>, face: &SurfaceSt
         _ => face.fill,
     };
     let shape = PaintShape::Polygon(points);
-    draw.fill(&shape, StyleColor(face.fill));
-    draw.stroke(&shape, StrokeWidth::Thin, StyleColor(edge));
+    draw.fill(&shape, StyleColor::new(face.fill));
+    draw.stroke(&shape, StrokeWidth::Thin, StyleColor::new(edge));
 }
 
 /// The look of the labels under labelled marks: caption type in the muted text colour.

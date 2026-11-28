@@ -582,7 +582,7 @@ pub(crate) fn run(core: &mut CxCore<'_>, state: &mut TextState, input: AdapterIn
             (true, true) => colors.muted,
             (true, false) => colors.faint,
         };
-        run_of(hint).color(crate::style::StyleColor(crate::style::rgba_color(color))).layout(input.services, &text_env, input.rect.width())
+        run_of(hint).color(crate::style::StyleColor::new(crate::style::rgba_color(color))).layout(input.services, &text_env, input.rect.width())
     });
     let look = EditLook {
         selection: tokens.color.accent.soft,

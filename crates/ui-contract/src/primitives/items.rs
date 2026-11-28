@@ -130,12 +130,17 @@ pub fn translate(item: &mut Item, by: Vec2) {
         Item::Text { origin, .. } => *origin += by,
         Item::PushClip(clip) => clip.rect = clip.rect.translate(by),
         Item::PushOpacity { bounds, .. } => *bounds = bounds.translate(by),
+        Item::Looks(looks) => Arc::make_mut(looks).iter_mut().for_each(|item| translate(item, by)),
         Item::Slot(_) | Item::PopClip | Item::PopOpacity => {}
     }
 }
 
 /// Every colour `item` paints passed through `map`; a text without a colour of its own keeps the layout's.
 pub(crate) fn map_colors(item: &mut Item, map: impl Fn(Rgba) -> Rgba) {
+    map_each(item, &map);
+}
+
+fn map_each(item: &mut Item, map: &dyn Fn(Rgba) -> Rgba) {
     let line = |s: &mut Option<Stroke>| {
         if let Some(s) = s {
             s.color = map(s.color);
@@ -168,6 +173,7 @@ pub(crate) fn map_colors(item: &mut Item, map: impl Fn(Rgba) -> Rgba) {
                 highlight.fill = map(highlight.fill);
             }
         }
+        Item::Looks(looks) => Arc::make_mut(looks).iter_mut().for_each(|item| map_each(item, map)),
         Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
     }
 }
@@ -176,4 +182,28 @@ pub(crate) fn map_colors(item: &mut Item, map: impl Fn(Rgba) -> Rgba) {
 pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
     let [r, g, b, a] = color.0;
     rgba(Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
+}
+
+/// The items `emit` gives in each pointer look, joined item by item into `Item::Looks` (contract-rt 8), when `keyed`
+/// (a colour it draws with differs between looks); once, with `None`, otherwise. When the looks give items of other
+/// kinds or numbers, the items it gives with `None`, which reads the look shown now through `StyleColor::egui`, so
+/// the node reruns when the pointer state flips.
+pub(crate) fn by_look(keyed: bool, mut emit: impl FnMut(Option<craft_ui_rt::Look>) -> Vec<Item>) -> Vec<Item> {
+    use craft_ui_rt::Look;
+    if !keyed {
+        return emit(None);
+    }
+    let [rest, hover, press] = [Look::Rest, Look::Hover, Look::Press].map(|look| emit(Some(look)));
+    let kind = std::mem::discriminant::<Item>;
+    let matched = rest.len() == hover.len()
+        && rest.len() == press.len()
+        && rest.iter().zip(&hover).zip(&press).all(|((r, h), p)| kind(r) == kind(h) && kind(h) == kind(p));
+    if !matched {
+        return emit(None);
+    }
+    rest.into_iter()
+        .zip(hover)
+        .zip(press)
+        .map(|((r, h), p)| if r.same_colors(&h) && h.same_colors(&p) { r } else { Item::Looks(Arc::new([r, h, p])) })
+        .collect()
 }

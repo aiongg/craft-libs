@@ -230,7 +230,7 @@ impl<'a> IconSpec<'a> {
     /// whose colour belongs to the document and not to a state. It fills the colour slot of [`color`](Self::color), so
     /// a style that resolves a colour for an icon without one leaves it.
     pub fn data_color(mut self, color: DataColor) -> Self {
-        self.color = Some(StyleColor(color.0));
+        self.color = Some(StyleColor::new(color.0));
         self
     }
 

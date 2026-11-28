@@ -7,24 +7,90 @@ use egui::{Color32, CornerRadius, Stroke};
 
 /// A colour a style builder picked from tokens. `Draw` accepts only this or `DataColor`. It has no
 /// `From<Color32>`: the one constructor is `StyleCx::color`.
-#[derive(Clone, Copy, Debug, PartialEq, crate::contract::MemoProps)]
-pub struct StyleColor(#[doc(hidden)] pub Color32);
+///
+/// While a paint records, a colour resolved from a look that varies by pointer state keeps its value in each pointer
+/// look (rest, hover, press), and what `Draw` records with it is one item per look (`Item::Looks`), which the node's
+/// paint resolves from its interaction state (contract-rt 8). Arithmetic through [`StyleColor::egui`] sees only the
+/// look shown now, so the node then reruns when the pointer state it varies by flips.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleColor {
+    color: Color32,
+    looks: Option<[Color32; 3]>,
+}
 
 impl StyleColor {
+    /// A theme colour, the same in every pointer look.
+    #[doc(hidden)]
+    pub const fn new(color: Color32) -> Self {
+        StyleColor { color, looks: None }
+    }
+
     /// The colour as egui paints it: a domain painter wraps it in `DataColor::new` for a document run, so it never holds
-    /// a raw channel array.
+    /// a raw channel array. A colour kept per pointer look gives the look shown now, and the paint recording it reruns
+    /// when the pointer state flips.
     pub fn egui(self) -> Color32 {
-        self.0
+        if let Some(looks) = self.looks {
+            super::note_pointer_read(looks[0] != looks[1], looks[1] != looks[2]);
+        }
+        self.color
+    }
+
+    /// The colour in pointer look `look`.
+    pub(crate) fn at(self, look: craft_ui_rt::Look) -> Color32 {
+        self.looks.map_or(self.color, |looks| looks[look as usize])
+    }
+
+    /// The colour in the look shown now, without reading the pointer state: for code that hands the looks on.
+    pub(crate) fn at_now(self) -> Color32 {
+        self.color
+    }
+
+    /// Whether the colour differs between pointer looks.
+    pub(crate) fn by_pointer(self) -> bool {
+        self.looks.is_some()
+    }
+
+    /// The colour in pointer look `look`, or with `None` as [`StyleColor::egui`] gives it: the code recording items per
+    /// look ([`crate::primitives::items::by_look`]) passes each look.
+    pub(crate) fn in_look(self, look: Option<craft_ui_rt::Look>) -> Color32 {
+        look.map_or_else(|| self.egui(), |look| self.at(look))
+    }
+
+    /// The colour with `f` applied in each pointer look.
+    pub(crate) fn map(self, f: impl Fn(Color32) -> Color32) -> Self {
+        StyleColor { color: f(self.color), looks: self.looks.map(|looks| looks.map(&f)) }
     }
 }
 
 impl Mix for StyleColor {
     fn mix(self, to: StyleColor, t: f32) -> StyleColor {
-        StyleColor(self.0.mix(to.0, t))
+        let color = self.color.mix(to.color, t);
+        match (self.looks, to.looks) {
+            (None, None) => StyleColor { color, looks: None },
+            _ => {
+                let at = |c: StyleColor, i: usize| c.looks.map_or(c.color, |looks| looks[i]);
+                StyleColor { color, looks: Some([0, 1, 2].map(|i| at(self, i).mix(at(to, i), t))) }
+            }
+        }
     }
 
     fn same(self, other: StyleColor) -> bool {
-        self.0.same(other.0)
+        self.color.same(other.color) && self.looks == other.looks
+    }
+
+    fn by_look(looks: [StyleColor; 3], now: usize) -> (StyleColor, bool) {
+        let looks = looks.map(|look| look.color);
+        let varies = looks[0] != looks[1] || looks[1] != looks[2];
+        (StyleColor { color: looks[now], looks: varies.then_some(looks) }, true)
+    }
+}
+
+impl crate::contract::MemoProps for StyleColor {
+    fn key(&self, key: &mut crate::contract::MemoKey) {
+        self.color.key(key);
+        if let Some(looks) = self.looks {
+            looks.iter().for_each(|look| look.key(key));
+        }
     }
 }
 
