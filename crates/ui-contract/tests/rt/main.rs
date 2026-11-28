@@ -30,6 +30,7 @@ mod text;
 mod text_field;
 mod tracked;
 mod tracking;
+mod view_memo;
 mod views;
 mod windows;
 

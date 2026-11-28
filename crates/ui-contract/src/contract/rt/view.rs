@@ -146,6 +146,109 @@ impl<'u, 'c> Ui<'u, 'c> {
     }
 }
 
+impl Ui<'_, '_> {
+    /// Shows `view` at `rect`, keyed by `key` among this scope's children instead of by its order: a collection's band
+    /// row. It runs when it is new, its props differ, the env it is shown in moved, or a value its last run read
+    /// changed. Kept, it moves to `rect` without a run, so rows that a change above them shifts run nothing. Its body's
+    /// region is `rect`; a restart starts it at its laid-out place.
+    ///
+    /// # Panics
+    /// At the view's first build, when `A` is neither the lent app's type nor `()`.
+    pub fn view_at<A: 'static, V: View<A>>(&mut self, rect: Rect, key: u64, app: &A, view: V) {
+        let child = craft_ui_rt::hash_key(&("craft-view-at", key));
+        let id = crate::runtime::memory::sub(self.flow.id, ("view", key));
+        let env_key = self.env.scope_key();
+        if self.flow.measuring.is_some() {
+            return;
+        }
+        let env = Env::inherited();
+        let Ui { cx, flow, .. } = self;
+        cx.keyed(child, |cx| {
+            cx.inline(ScopeNode { key: 0, clip: false }, |kept, state, cx| {
+                if state.new {
+                    let (wants, lent) = (TypeId::of::<A>(), cx.lent_type());
+                    assert!(
+                        wants == TypeId::of::<()>() || wants == lent,
+                        "a view over `{}` is shown in a frame that lends another app",
+                        std::any::type_name::<A>()
+                    );
+                    cx.restartable(wants);
+                }
+                let shown = kept.id != Id::NULL;
+                let same = kept.view.as_ref().is_some_and(|e| e.props.same(&view) && e.env_key == env_key && e.room == rect.size());
+                if shown && same && !state.must_run() {
+                    if !state.path {
+                        let entry = kept.view.as_mut().expect("a kept view holds its entry");
+                        entry.start = rect.min;
+                        cx.keep_children();
+                        crate::layout::replay(&crate::contract::Context::of_build(cx), &kept.column_reports);
+                        flow.place_at(Some(cx.node()), rect);
+                        return;
+                    }
+                    cx.reach_only();
+                }
+                let run = ScopeRun { id, start: rect.min, region: rect, gap: 0.0, view: flow.view, sweep: flow.sweep, tokens: None };
+                let (_, inner) = run_scope(cx, kept, state, run, &mut |ui| view.body(app, ui));
+                flow.absorb(&inner);
+                flow.place_at(Some(cx.node()), rect);
+                settle_scope(cx, kept, &inner, shown);
+                kept.id = id;
+                kept.note_id(cx, id);
+                kept.view = Some(Box::new(ViewEntry {
+                    props: Box::new(Props { view, app: PhantomData }),
+                    start: rect.min,
+                    room: rect.size(),
+                    gap: 0.0,
+                    view: flow.view,
+                    sweep: flow.sweep,
+                    env,
+                    env_key,
+                    hidden: false,
+                    limited: inner.limited,
+                    reveal: None,
+                }));
+            })
+        });
+    }
+}
+
+impl Ui<'_, '_> {
+    /// A value derived from the app (Compose's `derivedStateOf` under `remember(deps)`): `f` runs now with `deps`, and
+    /// again at a settle when a value it read changed; the node that runs this call reruns only when the result differs
+    /// (`PartialEq`). The memo belongs to that node (a view's) and goes with it; it is identified by its call site and
+    /// its ordinal there, as `Auto` ids are counted. `f` captures nothing: what it needs from the view's props comes as
+    /// `deps`, and a run of the node with other `deps` evaluates it again with them.
+    #[track_caller]
+    pub fn memo<A: 'static, D: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static>(
+        &mut self,
+        app: &A,
+        deps: D,
+        f: impl Fn(&A, &D) -> T + 'static,
+    ) -> T {
+        let site = std::panic::Location::caller();
+        let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-memo", site.file(), site.line(), site.column())), IdSource::Auto);
+        let cx = &mut *self.cx;
+        let holder = cx.slot(("craft-memo", child), || None::<(D, craft_ui_rt::MemoCell<T>)>);
+        let held = cx.peek_state(holder).as_ref().map(|(held, cell)| (*held == deps, *cell));
+        let cell = match held {
+            Some((true, cell)) => cell,
+            Some((false, cell)) => {
+                let given = deps.clone();
+                cx.rememo(cell, app, move |app, _| f(app, &given));
+                holder.set(&mut *cx, Some((deps, cell)));
+                cell
+            }
+            None => {
+                let given = deps.clone();
+                let cell = cx.memo_cell(app, move |app, _| f(app, &given));
+                holder.set(&mut *cx, Some((deps, cell)));
+                cell
+            }
+        };
+        cell.get(&mut *cx)
+    }
+}
+
 /// Runs the view kept on `kept` alone (its node's [`craft_ui_rt::Element::restart`]): its body on the kept props, at
 /// the node's place from the last layout, in the env and room it was entered with. When its size, its column reports,
 /// what its scroll body builds from (`limited`) or a reveal changed, the node that placed it runs; otherwise nothing

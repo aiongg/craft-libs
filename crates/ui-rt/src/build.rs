@@ -307,6 +307,17 @@ impl BuildCx<'_> {
         memo
     }
 
+    /// Gives `cell` (a memo this node owns and reads) the closure `f` and evaluates it now with `app`; true when the
+    /// value changed ([`Store::rememo`]).
+    pub fn rememo<A: 'static, T: PartialEq + 'static>(
+        &mut self,
+        cell: crate::state::MemoCell<T>,
+        app: &A,
+        f: impl Fn(&A, &mut crate::state::MemoCx<'_>) -> T + 'static,
+    ) -> bool {
+        self.rt.store.rememo(cell, app, f)
+    }
+
     /// Provides `value` to this node and everything it owns: [`BuildCx::provided`] and
     /// [`crate::PaintCx::provided`] on those nodes find it. The nearest provider wins. Providing
     /// again replaces the value.

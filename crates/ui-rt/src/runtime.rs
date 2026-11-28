@@ -279,12 +279,14 @@ impl Runtime {
         self.calls.push_back(call);
     }
 
-    /// Runs the queued calls with `app`, in order, including those they queue.
+    /// Runs the queued calls with `app`, in order, including those they queue, then settles the memos their writes
+    /// reach: the next event's dispatch reads memo values (a list's order) that follow this event's handlers.
     pub fn run_calls(&mut self, app: &mut dyn Any) {
         self.lent = <dyn Any>::type_id(&*app);
         while let Some(call) = self.calls.pop_front() {
             call(&mut *app, self);
         }
+        self.store.settle(&*app);
     }
 
     /// The nearest value of type `T` that `node` or a node above it provides ([`BuildCx::provide`]).
@@ -958,7 +960,6 @@ impl Runtime {
         let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
         for _ in 0..MAX_ROUNDS {
             self.run_calls(&mut *app);
-            self.store.settle(&*app);
             self.apply_marks();
             let placing = self.windows.values().any(|w| w.relayout);
             if self.tree.build_q.is_empty() && self.tree.layout_q.is_empty() && !placing {

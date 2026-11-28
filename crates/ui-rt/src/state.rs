@@ -314,6 +314,17 @@ impl Store {
         self.free_slot(state.index, state.generation);
     }
 
+    /// Gives the memo `cell` the closure `f` and evaluates it now with `app`; true when the value changed. It marks no
+    /// reader: the caller is the memo's one reader and reads it now (a view's `Ui::memo`, whose closure captures the
+    /// view's props; a list's order, whose closure it takes at each of its runs). Later writes the new closure reads
+    /// reach it through settles as before.
+    pub fn rememo<A: 'static, T: PartialEq + 'static>(&mut self, cell: MemoCell<T>, app: &A, f: impl Fn(&A, &mut MemoCx<'_>) -> T + 'static) -> bool {
+        let State { index, generation, .. } = cell.0;
+        let Some(info) = self.slot_mut_opt(index, generation).and_then(|s| s.memo.as_mut()) else { return false };
+        info.evaluate = Rc::new(MemoFn { f, _t: PhantomData });
+        self.evaluate(index, generation, app)
+    }
+
     /// The cell's value without recording a read.
     pub fn peek<T: 'static>(&self, state: State<T>) -> &T {
         self.value(state.index, state.generation)
