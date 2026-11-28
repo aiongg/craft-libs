@@ -241,7 +241,13 @@ fn content_node<R>(
             // On the model the band rows lie where their index places them: the rows a build reached place nothing.
             let places = facts.0.borrow_mut().places.take();
             if let Some(places) = places {
-                cx.arrange_children(places.rows.iter().map(|(node, _)| *node).collect());
+                let mut listed: Vec<NodeId> = places.rows.iter().map(|(node, _)| *node).collect();
+                if let Some((row, editor)) = places.editor
+                    && let Some(at) = listed.iter().position(|node| *node == row)
+                {
+                    listed.insert(at + 1, editor);
+                }
+                cx.arrange_children(listed);
                 flow.placed.retain(|placed| !places.rows.iter().any(|(node, _)| *node == placed.node));
                 if ck.rows.as_ref().is_none_or(|held| !held.same(&places)) {
                     ck.rows = Some(places);
@@ -297,6 +303,8 @@ pub(crate) struct RowPlaces {
     pub(crate) rect: Rc<dyn Fn(usize) -> Rect>,
     /// Names the layout `rect` reads: an equal stamp and equal rows place every row where it was.
     pub(crate) stamp: (usize, Vec2),
+    /// The rename editor shown over a row (the row's node, the editor's): listed right after its row.
+    pub(crate) editor: Option<(NodeId, NodeId)>,
 }
 
 impl RowPlaces {

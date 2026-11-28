@@ -594,7 +594,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     if renaming {
                         let label = model.label(item_id, row);
                         self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
-                        editor = ui.build_cx().last_child();
+                        editor = ui.build_cx().last_child().zip(node);
                     }
                     continue;
                 }
@@ -781,12 +781,13 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 }
             }
             if let (Some(model), Some(facts), true) = (&self.model, facts, common.is_some()) {
-                let ended = (std::mem::take(&mut placed_keys), first_key, editor.take());
+                let shown_editor = editor.take().map(|(editor, row)| (row, editor));
+                let ended = (std::mem::take(&mut placed_keys), first_key, shown_editor.map(|(_, editor)| editor));
                 model.drop_left(ui, ended, |hash| facts.forget(sub(id, ("key", hash))));
                 let rows = Arc::clone(&layout);
                 let stamp = (Arc::as_ptr(&layout) as *const () as usize, extent);
                 let rect = Rc::new(move |at: usize| rows.rect(at, ScrollPos::default()));
-                facts.place_by_index(RowPlaces { rows: std::mem::take(&mut band_nodes), rect, stamp });
+                facts.place_by_index(RowPlaces { rows: std::mem::take(&mut band_nodes), rect, stamp, editor: shown_editor });
             }
         };
         Env::run_in(ui, base_env.clone(), |ui| {
