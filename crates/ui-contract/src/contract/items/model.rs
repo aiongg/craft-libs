@@ -184,11 +184,12 @@ impl<K> Default for ModelFns<K> {
 struct Lent<K> {
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
     order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, KeysFn<K>) -> MemoCell<Order<K>>,
+    follow: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Option<K>>>, LeadFn<K>) -> MemoCell<Option<K>>,
 }
 
 impl<K> Clone for Lent<K> {
     fn clone(&self) -> Self {
-        Lent { place: self.place, order: self.order }
+        Lent { place: self.place, order: self.order, follow: self.follow }
     }
 }
 
@@ -241,7 +242,7 @@ fn lent<A: 'static>(app: &dyn Any) -> &A {
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     fn lend<A: 'static>(&mut self) {
-        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K> });
+        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K>, follow: lead_memo::<A, K> });
     }
 
     /// The rows' keys in display order (an `ItemSource`, compared by value): the collection reconciles its rows when
@@ -263,7 +264,9 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
         self.fns.row = Some(Rc::new(move |app: &dyn Any, ui: &mut RowUi<'_, '_, '_, K>| row(lent::<A>(app), ui)));
     }
 
-    /// The app's active item, which the collection's lead follows (Layers' active layer).
+    /// The app's active item, which is the collection's lead (Layers' active layer): read in a memo of the collection's
+    /// node, as the keys are, so a change flips the old and the new lead row alone. A key that moves the lead reports
+    /// `LeadMoved` and the app moves its active item.
     pub fn lead<A: 'static>(&mut self, lead: impl Fn(&A) -> Option<K> + 'static) {
         self.lend::<A>();
         self.fns.lead = Some(Rc::new(move |app: &dyn Any| lead(lent::<A>(app))));
@@ -286,7 +289,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
 /// node that the band rows' memos read (a lead move flips the old and the new lead row alone), and the anchor of
 /// range picks, which no row reads.
 pub(crate) struct ListState<K> {
+    /// The list's own lead, when the app gives no `ListModel::lead`.
     pub(crate) lead: State<Option<K>>,
+    /// The memo of the app's lead (`ListModel::lead`), which is the lead when it is set.
+    pub(crate) follow: Cell<Option<MemoCell<Option<K>>>>,
     pub(crate) shows_lead: State<bool>,
     pub(crate) anchor: RefCell<Option<K>>,
     /// The collection node's focus, which the lead shows only with, for a collection that takes focus on press.
@@ -303,6 +309,16 @@ pub(crate) struct ListState<K> {
     pub(crate) sweep: RefCell<Option<SweepStart<K>>>,
     /// Where the label of the row being renamed lies, row-relative (`RowUi::label`).
     pub(crate) label: Cell<Option<(Id, Rect)>>,
+}
+
+impl<K: Clone + 'static> ListState<K> {
+    /// The lead now: the app's (`ListModel::lead`) when it gives one, else the list's own.
+    pub(crate) fn lead_now(&self, store: &craft_ui_rt::Store) -> Option<K> {
+        match self.follow.get() {
+            Some(follow) => store.peek(follow.state()).clone(),
+            None => store.peek(self.lead).clone(),
+        }
+    }
 }
 
 /// What a collection on the model keeps on its node: its closures (replaced in place at each run) and its state.
@@ -344,6 +360,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 let slot = cx.slot("craft-list-model", || {
                     let state = ListState {
                         lead,
+                        follow: Cell::new(None),
                         shows_lead,
                         anchor: RefCell::new(None),
                         focused: Cell::new(None),
@@ -359,12 +376,13 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 });
                 let shared = Rc::clone(cx.peek_state(slot));
                 *shared.fns.borrow_mut() = model.fns.clone();
-                if let Some(follow) = &model.fns.lead {
-                    lead.set_if_changed(&mut *cx, follow(app));
-                }
+                // The app's lead is a memo the rows read, as the order is: the run reads neither, so a lead or a
+                // document change runs no list content.
+                let follow = model.fns.lead.clone().map(|lead| (lent.follow)(cx, app, shared.state.follow.get(), lead));
+                shared.state.follow.set(follow);
                 let node = cx.node();
                 shared.state.focused.set(if reads_focus { cx.interaction_fact_cell(node, InteractFact::Focused) } else { None });
-                lead_now = cx.peek_state(lead).clone();
+                lead_now = shared.state.lead_now(cx.runtime().store());
                 let count = reveal_count.get(&mut *cx);
                 if shared.state.reveal_seen.replace(count) != count {
                     reveal = shared.state.reveal_key.borrow_mut().take();
@@ -433,6 +451,22 @@ fn place_row<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static>(
     row: BandRow<K>,
 ) {
     ui.view_at(rect, hash, lent::<A>(app), Typed::<A, K> { row, app: PhantomData });
+}
+
+fn lead_memo<A: 'static, K: Clone + PartialEq + 'static>(
+    cx: &mut BuildCx<'_>,
+    app: &dyn Any,
+    held: Option<MemoCell<Option<K>>>,
+    lead: LeadFn<K>,
+) -> MemoCell<Option<K>> {
+    let evaluate = move |app: &A, _: &mut craft_ui_rt::MemoCx<'_>| lead(app);
+    match held {
+        Some(cell) => {
+            cx.rememo(cell, lent::<A>(app), evaluate);
+            cell
+        }
+        None => cx.memo_cell(lent::<A>(app), evaluate),
+    }
 }
 
 fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held: Option<MemoCell<Order<K>>>, keys: KeysFn<K>) -> MemoCell<Order<K>> {
@@ -511,7 +545,13 @@ impl<K: PartialEq + 'static> SelDeps<K> {
         // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
         // popup list: the host forwards its keys) shows it always.
         let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| focused.get(cx));
-        let lead = focused && state.shows_lead.get(cx) && state.lead.with(cx, |lead| lead.as_ref() == Some(&self.key));
+        let is_lead = |lead: &Option<K>| lead.as_ref() == Some(&self.key);
+        let lead = focused
+            && state.shows_lead.get(cx)
+            && match state.follow.get() {
+                Some(follow) => follow.with(cx, is_lead),
+                None => state.lead.with(cx, is_lead),
+            };
         RowSel { selected, lead }
     }
 }

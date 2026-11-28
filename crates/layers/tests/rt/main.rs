@@ -175,11 +175,9 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
     let mut first = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
-        let target = row(&h, "Layer 3");
-        let selects = click(&mut h, target);
+        let selects = press_report(&mut h, "Layer 3");
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
-        let target = row(&h, "Layer 5");
-        let moves = click(&mut h, target);
+        let moves = press_report(&mut h, "Layer 5");
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
         assert_eq!(
             moves.frame.runs,
@@ -192,6 +190,16 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
         first.push(selects.frame.runs);
     }
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");
+}
+
+/// The press of a click on the row `label`, after the pointer came to rest over it: the press picks the row.
+fn press_report(h: &mut Harness<App>, label: &str) -> StepReport {
+    let target = row(h, label);
+    h.hover(&target);
+    h.press(&target);
+    let pressed = h.last_report();
+    h.release(&target);
+    pressed
 }
 
 /// The rows that ran in a click on the row `label` (press and release), after the pointer came to rest over it.
@@ -272,7 +280,6 @@ fn an_edit_visits_each_band_row_once_and_runs_only_the_row_whose_facts_moved() {
 }
 
 #[test]
-#[ignore = "needs R4d: F2 resolves in the list's run against the bridge selection, not the model's lead"]
 fn a_rename_committed_by_enter_leaves_no_editor_behind() {
     // Enter commits in a round that reaches the list through the panel's view; the round after it ends the rename.
     // The row whose rename ended is built again, and its editor goes with the rename.
@@ -290,7 +297,6 @@ fn a_rename_committed_by_enter_leaves_no_editor_behind() {
 }
 
 #[test]
-#[ignore = "needs R4d: F2 resolves in the list's run against the bridge selection, not the model's lead"]
 fn a_character_typed_in_the_rename_field_runs_nothing_and_enter_takes_at_most_two_rounds() {
     // The editor's instance takes a typed character as it arrives and repaints its text node alone. Enter delivers the
     // commit to the field's `show()` in the list's run; the panel's rename of the layer is the second round.
@@ -334,7 +340,8 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         // The rows that stay keep their facts and selection, so only the new row runs; the reconcile visits the band.
         let new = layer(u32::try_from(n + 1).expect("few layers"));
         assert_eq!(built, vec![new], "N={n}: the click runs the new layer's row once and no other");
-        assert!(added.frame.band_rows <= rows + 1, "N={n}: the reconcile visits at most the band and the new row: {added:?}");
+        // The band: the rows in view, the overscan beyond them (half as many) and the row the new one pushes out.
+        assert!(added.frame.band_rows <= rows + rows / 2 + 1, "N={n}: the reconcile visits at most the band: {added:?}");
         assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
         assert!(added.frame.rounds <= 2, "N={n}: the click and the panel's edit, no round for the moved rows: {added:?}");
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
@@ -616,7 +623,6 @@ fn scrolling_builds_at_most_one_row_per_row_scrolled_and_runs_no_kept_row() {
 }
 
 #[test]
-#[ignore = "needs R4d: F2 resolves in the list's run against the bridge selection, not the model's lead"]
 fn a_rename_keystroke_restarts_nothing_and_repaints_and_shapes_one_text() {
     for n in [20, 600] {
         let mut h = panel(n);
@@ -633,7 +639,6 @@ fn a_rename_keystroke_restarts_nothing_and_repaints_and_shapes_one_text() {
 }
 
 #[test]
-#[ignore = "needs R4d"]
 fn a_rename_commit_runs_the_renamed_row_alone() {
     for n in [20, 600] {
         let mut h = panel(n);
@@ -652,7 +657,6 @@ fn a_rename_commit_runs_the_renamed_row_alone() {
 }
 
 #[test]
-#[ignore = "needs R4d"]
 fn a_reorder_drop_runs_no_row() {
     for n in [20, 600] {
         let mut h = panel(n);
@@ -669,7 +673,6 @@ fn a_reorder_drop_runs_no_row() {
 }
 
 #[test]
-#[ignore = "needs R4d"]
 fn a_toggle_press_calls_the_handler_once_and_runs_only_the_toggled_row() {
     for n in [20, 600] {
         let mut h = panel(n);

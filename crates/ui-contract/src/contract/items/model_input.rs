@@ -109,7 +109,7 @@ struct Now<K> {
 impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
     fn now(shared: &ModelShared<K>, fallback: &Arc<dyn RowOrder<K>>, rt: &Runtime) -> Now<K> {
         let order = shared.order.get().map_or_else(|| Arc::clone(fallback), |cell| Arc::clone(&rt.store().peek(cell.state()).0));
-        let lead = rt.store().peek(shared.state.lead).as_ref().and_then(|key| order.index_of(key));
+        let lead = shared.state.lead_now(rt.store()).and_then(|key| order.index_of(&key));
         let anchor = shared.state.anchor.borrow().as_ref().and_then(|key| order.index_of(key));
         Now { order, lead, anchor }
     }
@@ -135,12 +135,15 @@ fn emit<K: 'static, E: 'static>(events: Vec<CollectionEvent<K, E>>, handlers: &H
     }
 }
 
-/// Moves the list's lead cell to `key`; whether it moved.
+/// Moves the lead to `key`; whether it moved. The list's own lead cell moves; an app that gives the lead
+/// (`ListModel::lead`) moves it from the `LeadMoved` the call reports.
 fn moves_lead<K: Clone + PartialEq + 'static>(state: &super::model::ListState<K>, rt: &mut Runtime, key: &K) -> bool {
-    if rt.store().peek(state.lead).as_ref() == Some(key) {
+    if state.lead_now(rt.store()).as_ref() == Some(key) {
         return false;
     }
-    state.lead.set(rt.store_mut(), Some(key.clone()));
+    if state.follow.get().is_none() {
+        state.lead.set(rt.store_mut(), Some(key.clone()));
+    }
     true
 }
 

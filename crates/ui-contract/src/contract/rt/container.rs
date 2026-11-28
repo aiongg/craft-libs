@@ -1312,7 +1312,7 @@ fn show_plain<C: Container, R>(
             // The band, grip and pane drags run on the node's own run; a run that moved the layer or the pane asks for
             // another build round, so it stands where the step put it in this frame. The run's flow holds no region of
             // the container: the regions `lay_out` placed stay, with whatever the run's paint showed after them.
-            let mut hooks = ContainerShape::new(&props, frame.geometry, &tokens);
+            let mut hooks = ContainerShape::new(&props, frame.geometry, &tokens).opened(frame.open);
             let placed = std::mem::take(&mut kept.placed);
             let output = run_shaped(component, kept, cx, ran, &mut hooks);
             let shown = std::mem::replace(&mut kept.placed, placed);

@@ -372,9 +372,11 @@ impl MenuLevel {
 /// The level a menu container puts into its body's env: the rows of the body register with it.
 pub(crate) fn level_env<C: Component>(cx: &Cx<'_, C>, values: &mut AppValues, submenu: bool, valued: bool, pad: f32) {
     let level = MenuLevel::of(&cx.recall::<LevelMemory>());
-    // The aim follows every move of the pointer while the menu shows: a tracked read.
-    let pointer = cx.core.hover_point();
-    let keyboard = cx.core.keyboard_in_menu();
+    // The aim follows every move of the pointer while the menu shows: a tracked read. A closed menu reads neither the
+    // pointer nor the focus: its node runs in its opener's flow (`Cx::is_open`).
+    let open = cx.is_open();
+    let pointer = if open { cx.core.hover_point() } else { None };
+    let keyboard = open && cx.core.keyboard_in_menu();
     level.begin(submenu, valued, keyboard, (!cx.env.shell().os.is_mac()).then(|| cx.env.folder()), pointer, pad);
     values.set(level);
 }

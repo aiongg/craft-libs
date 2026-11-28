@@ -98,6 +98,14 @@ impl<C: Component> Cx<'_, C> {
         self.core.keep_open = true;
     }
 
+    /// Whether the container's body is open in this run, as the body sees it (`BodyCx::is_open`). A layer container
+    /// whose layer is closed runs as a zero-size node in its owner's flow that holds the open decision; what it reads
+    /// there makes its owner a reader, so input that only an open layer takes is read only while this is true. A
+    /// component that is not a container is always open.
+    pub fn is_open(&self) -> bool {
+        self.core.open
+    }
+
     /// Injects an activation for this component, from `source`: the pipeline runs its bound command with that
     /// source, reports it to `Component::activated` readers and closes the layer chain as for a click.
     pub fn activate(&mut self, source: FireSource) {

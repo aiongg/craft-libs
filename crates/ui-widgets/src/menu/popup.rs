@@ -441,16 +441,21 @@ impl Component for Menu<'_> {
             level.run(row);
             cx.core.context().request_repaint();
         }
+        // The pointer and the focus are read only while the menu is open: a closed menu's node runs in its opener's
+        // flow, and a read there would run the opener's owner at every pointer move and focus move.
+        let open = cx.is_open();
         // The rows run after this, so the pass that moved the pointer onto a row paints it, and the row it left, as the
         // level now has them.
-        let pointer = cx.core.pointer().pos;
-        if cx.memory::<super::item::SeenPointer>().moved(pointer) {
-            level.follow_pointer(|row| cx.core.hovers(row));
-        }
-        let keyboard = cx.core.keyboard_in_menu();
-        self.props.roving = self.props.roving.map(|roving| roving.no_lead(!keyboard && !level.has_active()));
-        if let Some(row) = level.active() {
-            cx.roving_lead(row);
+        if open {
+            let pointer = cx.core.pointer().pos;
+            if cx.memory::<super::item::SeenPointer>().moved(pointer) {
+                level.follow_pointer(|row| cx.core.hovers(row));
+            }
+            let keyboard = cx.core.keyboard_in_menu();
+            self.props.roving = self.props.roving.map(|roving| roving.no_lead(!keyboard && !level.has_active()));
+            if let Some(row) = level.active() {
+                cx.roving_lead(row);
+            }
         }
         if level.take_close() {
             match self.opener {
@@ -463,7 +468,8 @@ impl Component for Menu<'_> {
         }
         // The letters the rows' mnemonics name are the level's claims while focus is in it; any other key reaches the
         // app.
-        for (letter, row) in level.lettered_rows() {
+        let lettered = if open { level.lettered_rows() } else { Vec::new() };
+        for (letter, row) in lettered {
             let Some(key) = Key::from_char(letter) else { continue };
             let chord = Chord::plain(key);
             cx.claim(chord);

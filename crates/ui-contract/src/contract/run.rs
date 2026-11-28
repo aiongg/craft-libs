@@ -33,6 +33,12 @@ pub(crate) trait ShapeHooks<C: Component> {
         true
     }
 
+    /// Whether the node's body is open in this run, as a container's body sees it (`BodyCx::is_open`): a closed
+    /// layer container's node in its owner's flow is not. A leaf has no body and is always open.
+    fn open(&self) -> bool {
+        true
+    }
+
     /// Step 8: the sense of the node's own shape, from the component's.
     fn sense(&self, _comp: &C, own: Sense) -> Sense {
         own
@@ -279,6 +285,7 @@ pub(crate) fn core_for<'a>(
         activation_rule: Default::default(),
         injected: None,
         keep_open: false,
+        open: true,
         part_clicked: false,
         collection_selection: None,
         activated_member: None,

@@ -333,12 +333,19 @@ pub(crate) struct ContainerShape<'p> {
     /// The run moved or resized the layer, or gave the pane a new extent: the build that placed it read the old one.
     pub(crate) moved: bool,
     reports: Vec<PlacementChange>,
+    open: bool,
 }
 
 impl<'p> ContainerShape<'p> {
     pub(crate) fn new(props: &'p ContainerProps, geometry: HeaderGeometry, tokens: &craft_theme::Tokens) -> Self {
         let (handle, least) = (tokens.size.handle.sm, tokens.size.pane.least);
-        ContainerShape { props, geometry, handle, least, moved: false, reports: Vec::new() }
+        ContainerShape { props, geometry, handle, least, moved: false, reports: Vec::new(), open: true }
+    }
+
+    /// The body's open state in this run (`Frame::open`), for `Cx::is_open`.
+    pub(crate) fn opened(mut self, open: bool) -> Self {
+        self.open = open;
+        self
     }
 
     /// The overlay of a layer mount the user can move or size.
@@ -564,6 +571,10 @@ impl<C: Container> ShapeHooks<C> for ContainerShape<'_> {
     /// Only a container with a band or a grip adds steps; its body runs in its own layout either way.
     fn shaped(&self) -> bool {
         self.has_parts()
+    }
+
+    fn open(&self) -> bool {
+        self.open
     }
 
     fn parts(&mut self, _comp: &mut C, rect: Rect, pcx: &mut PartsCx<'_, C>) {

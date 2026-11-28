@@ -1065,6 +1065,7 @@ pub(crate) fn run_shaped<C: Component>(
     steps::edit_intents(&mut component, &mut cxx);
     steps::scrub_by_label(&component, &mut cxx);
     update_text.lend(&mut build.borrow_mut());
+    cxx.core.open = hooks.open();
     component.update(&mut cxx);
     update_text.give_back(&mut build.borrow_mut());
     hooks.updated(&mut component, &mut cxx);
@@ -1575,6 +1576,7 @@ fn settle_shaped<C: Component>(
     // A collection's drop zones and mark, as its last run found them: the rows view keeps checking them and the
     // content draws the mark again.
     *core.run.drop_map.borrow_mut() = kept.drop_map.clone();
+    core.open = hooks.open();
     let mut cxx =
         Cx { core: &mut core, style: &*begun.style, shown: value.value, mixed: value.mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
     // A delivery: the outputs become edits and events before the content shows, so it shows what they changed.
