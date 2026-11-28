@@ -100,9 +100,7 @@ mod lead;
 mod measure;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use measure::counts::{
-    take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_visits, take_widest_runs,
-};
+pub use measure::counts::{take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_widest_runs};
 pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;

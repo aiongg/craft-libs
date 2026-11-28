@@ -846,6 +846,10 @@ impl Component for CommentRow<'_> {
         let age = |then: i64| age_text(&cx.env, then, now);
         let mut sink = Measure { cx, fields: self.heights, buttons: self.buttons, more: Vec::new(), badges: Vec::new(), replies: Vec::new() };
         self.lay(cx.style, rect.width(), &age, &mut sink);
+        // Paint lays the row out by these sizes: a band row's run has no measure step of its own (contract-rt 15.5).
+        self.heights = sink.fields;
+        self.buttons = sink.buttons;
+        self.badges = std::mem::take(&mut sink.badges);
         self.mores = sink.more.iter().map(|(index, _)| *index).collect();
         self.replies = sink.replies.iter().map(|&(index, local)| (index, placed(rect.min, rect.width(), rtl, local))).collect();
         for (index, local) in sink.more {

@@ -395,6 +395,18 @@ impl<'r> CommandRow<'r> {
         }
         cell
     }
+
+    /// The width of the shortcut cell's saved texts that do not parse, each noted for paint, with a gap after each.
+    fn measure_unparsed(&mut self, cx: &MeasureCx<'_, Self>, line: &Row) -> f32 {
+        let gap = cx.style.gap;
+        let mut cell = 0.0;
+        for text in &line.unparsed {
+            let width = cx.child(("unparsed", text), &mut unparsed_note(text, String::new()), Proposal::Ideal).x;
+            self.widths.insert((Shown::Unparsed, text.clone()), width);
+            cell += width + gap;
+        }
+        cell
+    }
 }
 
 /// A saved text that is not a shortcut, shown in the shortcut cell under `name`.
@@ -435,11 +447,7 @@ impl Component for CommandRow<'_> {
                 if line.chips.is_empty() {
                     cell += cx.child(("chip", "none"), &mut ChordChip::new(self.env.words.none.as_str().to_owned()), Proposal::Ideal).x + gap;
                 }
-                for text in &line.unparsed {
-                    let width = cx.child(("unparsed", text), &mut unparsed_note(text, String::new()), Proposal::Ideal).x;
-                    self.widths.insert((Shown::Unparsed, text.clone()), width);
-                    cell += width + gap;
-                }
+                cell += self.measure_unparsed(cx, line);
                 let add = if self.env.editable && !line.full() { height + gap } else { 0.0 };
                 if self.env.editable {
                     cell += add + height;
@@ -457,6 +465,19 @@ impl Component for CommandRow<'_> {
             Line::Header { .. } => {}
         }
         Vec2::new(0.0, height)
+    }
+
+    /// The widths paint places the chips, recording cells and saved texts by: a band row's run has no measure step
+    /// of its own (contract-rt 15.5).
+    fn parts(&mut self, _: Rect, cx: &mut PartsCx<'_, Self>) {
+        self.widths.clear();
+        if let Line::Row(line) = self.line {
+            self.measure_chips(cx, line, false);
+            self.measure_unparsed(cx, line);
+            if self.env.holds {
+                self.measure_chips(cx, line, true);
+            }
+        }
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {

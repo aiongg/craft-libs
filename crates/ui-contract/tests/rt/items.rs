@@ -627,7 +627,7 @@ fn beside(props: &mut Beside, ui: &mut Ui) -> Rect {
 
 #[test]
 fn a_round_that_reaches_a_kept_list_for_a_node_beside_it_visits_no_band_row_and_measures_nothing() {
-    use craft_ui::contract::{MemoView, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_visits};
+    use craft_ui::contract::{MemoView, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
     for rows in [20, 600] {
         let mut rig = Rig::inline(VIEW, 1.0, RecordingRenderer::default());
         let mut row = Rect::NOTHING;
@@ -646,13 +646,13 @@ fn a_round_that_reaches_a_kept_list_for_a_node_beside_it_visits_no_band_row_and_
         let main = rig.main;
         rig.inject(main, craft_ui_platform_headless::Input::mouse_move(row.center()));
         step(&mut rig, &mut row);
-        let _ = (take_row_visits(), take_collection_measures(), take_row_measures(), take_row_items(), take_row_builds());
+        let _ = (take_collection_measures(), take_row_measures(), take_row_items(), take_row_builds());
         rig.inject(main, craft_ui_platform_headless::Input::mouse_down(row.center()));
         let down = step(&mut rig, &mut row);
         rig.inject(main, craft_ui_platform_headless::Input::mouse_up(row.center()));
         let up = step(&mut rig, &mut row);
         assert!(down.frame.scopes + up.frame.scopes > 0, "{rows} rows: the click reaches the row through the view: {down:?} {up:?}");
-        assert_eq!(take_row_visits(), Vec::new(), "{rows} rows: the kept list visits no band row");
+        assert_eq!(down.frame.band_rows + up.frame.band_rows, 0, "{rows} rows: the kept list visits no band row");
         assert_eq!(take_collection_measures(), Vec::new(), "{rows} rows: the kept list runs no step 5");
         assert_eq!((take_row_measures(), take_row_items(), take_row_builds()), (Vec::new(), Vec::new(), Vec::new()), "{rows} rows: no row is built");
     }

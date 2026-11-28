@@ -311,7 +311,9 @@ pub(crate) fn show_shaped<C: Component>(
         cx.inline(node, |kept, state, cx| {
             // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
             // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
-            if let Some(row) = super::items::row_facts(cx, id) {
+            let row = super::items::row_facts(cx, id);
+            let banded = row.is_some();
+            if let Some(row) = row {
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
             let kept_outputs = holds(kept, key, state);
@@ -339,7 +341,13 @@ pub(crate) fn show_shaped<C: Component>(
                 // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
                 // collection's rows) lays out from what step 5 found (15.4).
                 let cached = kept.cached(shown_proposal(&begun.env), room).filter(|_| kept_outputs && !shaped);
-                let size = match cached {
+                // A band row that is not a shape takes the rect its collection gives as its size: the collection's
+                // measure sized it and made its column reports, so it runs no step 5 of its own (15.5).
+                let given = match at {
+                    ShowAt::Rect(rect) if banded && !shaped => Some(rect.size()),
+                    _ => None,
+                };
+                let size = match given.or(cached) {
                     Some(size) => size,
                     None => {
                         let node = Some(cx.node());

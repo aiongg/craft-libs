@@ -414,8 +414,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let key = self.source.key(at);
                 let hash = key_hash(&key);
                 let item_id = sub(id, ("key", hash));
-                #[cfg(feature = "testing")]
-                super::measure::counts::count(&super::measure::counts::ROW_VISITS, item_id);
                 let row = view.row_rect(&*layout, at);
                 let odd = striped && {
                     let run = self.stripe_run(stripe, at);

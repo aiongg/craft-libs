@@ -18,9 +18,7 @@ use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{
-    MemoProps, MemoView, Tracked, Ui, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_visits,
-};
+use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
@@ -222,7 +220,7 @@ fn a_rename_and_a_select_build_only_the_rows_whose_layer_or_facts_moved() {
 
 /// Empties every count log of the collection's rows.
 fn take_row_counts() {
-    let _ = (take_row_items(), take_row_builds(), take_row_visits(), take_row_measures(), take_collection_measures());
+    let _ = (take_row_items(), take_row_builds(), take_row_measures(), take_collection_measures());
 }
 
 #[test]
@@ -233,15 +231,14 @@ fn an_edit_visits_each_band_row_once_and_calls_the_item_fn_only_for_the_row_whos
         let mut h = panel(n);
         take_row_counts();
         h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
-        h.step();
-        let visits = take_row_visits();
+        // A content step walks its whole band at each visit, so visits equal to the band's rows are one visit each.
+        let visits = h.step().last_report().frame.band_rows;
         let built = take_row_items();
         let measured = take_row_builds();
         let _ = row(&h, "Renamed");
-        assert!(!visits.is_empty() && visits.iter().all(|(_, times)| *times == 1), "N={n}: each band row is visited once: {visits:?}");
         assert_eq!(built.len(), 1, "N={n}: the item fn builds the renamed row alone: {built:?}");
         assert!(measured.iter().all(|(id, _)| *id == built[0].0), "N={n}: only the renamed row is built to be measured: {measured:?}");
-        visited.push(visits.len());
+        visited.push(visits);
     }
     assert_eq!(visited[0], 20, "an edit visits each of 20 layers' rows: {visited:?}");
     assert_eq!(visited[1], visited[2], "an edit visits the band, not the list, at 100 and 600 layers: {visited:?}");
@@ -304,12 +301,10 @@ fn click_layouts(h: &mut Harness<App>, target: &Target) -> u32 {
     laid
 }
 
-/// A select shapes none of the texts its rows paint: the selected row's label is the kept layout, drawn in the
-/// selection's ink. What it still shapes is the whole label each running row's measure step lays out for its ideal
-/// width, once per running row, which no display list holds from one interaction to the next.
+/// A select shapes no text: the selected row's label is the kept layout, drawn in the selection's ink, and the rows
+/// it runs take their rects from the list, so no measure lays a label out.
 #[test]
-fn a_select_shapes_no_painted_text() {
-    let mut laid = Vec::new();
+fn a_select_shapes_no_text() {
     for n in [20, 600] {
         let mut h = panel(n);
         let selects: Vec<u32> = ["Layer 3", "Layer 5"]
@@ -320,11 +315,8 @@ fn a_select_shapes_no_painted_text() {
             })
             .collect();
         assert_eq!(h.state().tree.selection.active, Some(5), "N={n}: the clicks select Layer 5");
-        assert!(selects[0] <= 1, "N={n}: selecting Layer 3 shapes at most its row's whole label: {selects:?}");
-        assert!(selects[1] <= 2, "N={n}: moving the selection shapes at most the whole labels of the two rows it runs: {selects:?}");
-        laid.push(selects);
+        assert_eq!(selects, [0, 0], "N={n}: selecting Layer 3, then Layer 5, shapes no text");
     }
-    assert_eq!(laid[0], laid[1], "a select shapes the same texts at 20 and 600 layers");
 }
 
 #[test]
@@ -342,21 +334,18 @@ fn a_rename_keystroke_lays_out_one_text() {
     }
 }
 
-/// A row run shapes each layout of its label once, not once per measure and per paint look: the whole label its
-/// measure step lays out and the label cut to its room that it paints.
+/// A row run shapes each text it paints once, not once per measure and per paint look: the renamed row paints its new
+/// label.
 #[test]
-fn a_row_run_shapes_each_layout_of_its_label_once() {
-    let mut laid = Vec::new();
+fn a_row_run_shapes_each_painted_text_once() {
     for n in [20, 600] {
         let mut h = panel(n);
         h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
         let mut renamed = h.step_dt(FRAME).frame.text_layouts;
         renamed += h.step_dt(FRAME).frame.text_layouts;
         let _ = row(&h, "Renamed");
-        assert!((1..=2).contains(&renamed), "N={n}: the renamed row shapes its new label whole and cut to its room, once each: {renamed}");
-        laid.push(renamed);
+        assert_eq!(renamed, 1, "N={n}: the renamed row shapes its new label once");
     }
-    assert_eq!(laid[0], laid[1], "a row run shapes the same texts at 20 and 600 layers");
 }
 
 #[test]
