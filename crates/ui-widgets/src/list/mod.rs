@@ -39,7 +39,7 @@ pub use toggle::{ToggleCell, ToggleFace, ToggleState};
 pub use tree::OpenSet;
 #[cfg(spike_full)]
 pub use undo::{UndoList, UndoListStyle, UndoMark, UndoRows, footer_text, undo_count};
-pub use view::{DocumentRows, List, ListStyle};
+pub use view::{DocumentRows, List, ListDress, ListRowUi, ListStyle};
 #[cfg(spike_full)]
 pub use view_words::{EventWords, FindingsWords, UndoWords};
 pub use words::ListWords;

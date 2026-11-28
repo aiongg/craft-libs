@@ -1,5 +1,6 @@
 //! The lead and the selection: picks, ranges, and where the lead starts and follows.
 
+use super::pick::Picker;
 use super::{ItemsHooks, Placement, members};
 use crate::contract::collection::{CollectionEvent, HoverLead, LeadOnOpen, LeadSource, ListDrag, SelectMode};
 use crate::contract::{Collection, Cx, Ui};
@@ -53,10 +54,14 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     }
 
     pub(super) fn range(&self, from: usize, to: usize) -> Vec<C::Key> {
-        let keys = (from.min(to)..=from.max(to))
-            .filter(|&at| self.source.enabled(at) && (!self.source.is_section(at) || self.source.selectable_section(at)))
-            .map(|at| self.source.key(at));
-        if from <= to { keys.collect() } else { keys.rev().collect() }
+        super::pick::range(&*self.source, from, to)
+    }
+
+    /// Runs `f` with the pick rules over this run's order and selection, in `mode`, with the current item `seed`.
+    fn with_picker<R>(&self, mode: SelectMode, beside_current: bool, seed: Option<usize>, f: impl FnOnce(&Picker<'_, C::Key>) -> R) -> R {
+        let selected = |at: usize| self.holds(at);
+        let anchor = self.selection.anchor().and_then(|key| self.index_of(key));
+        f(&Picker { order: &*self.source, selected: &selected, lead: Some(self.lead.at), anchor, seed, mode, beside_current })
     }
 
     /// Moves the lead to row `to`. A lead a key moved has rested at once: no timer runs for it.
@@ -101,7 +106,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     /// click left it: it does when the selection holds the row. What the multi-click activates then acts on that
     /// selection, and no selection change follows the activation.
     pub(super) fn keeps_pick(&self, at: usize, clicks: u32) -> bool {
-        clicks > 1 && self.holds(at)
+        self.with_picker(SelectMode::Multi, false, None, |picker| picker.keeps(at, clicks))
     }
 
     /// The position of the collection's current item (`CollectionProps::current`) when nothing is picked.
@@ -126,58 +131,22 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
         }
     }
 
-    /// A press or key `by` that selects row `at` the way the modifiers say.
+    /// A press or key `by` that selects row `at` the way the modifiers say (the pick rules, `Picker`). A cell
+    /// selection takes a plain or Shift pick as a range of whole rows.
     pub(super) fn pick_by(&mut self, comp: &C, at: usize, extend: bool, toggle: bool, by: PickBy) {
-        if self.source.section_stop(at) && !self.source.selectable_section(at) {
+        let mode = Self::select_mode(comp);
+        if !self.with_picker(mode, false, None, |picker| picker.takes(at)) {
             return;
         }
-        let key = self.source.key(at);
-        match Self::select_mode(comp) {
-            SelectMode::None => {}
-            SelectMode::Single => self.change_by(SelectionChange::Set(vec![key]), by),
-            SelectMode::Multi | SelectMode::Cells if (extend || !toggle) && self.selection.cells().is_some() => {
-                let anchor = if extend { self.anchor_at(self.lead.at) } else { at };
-                self.select_rows(comp, anchor, at);
-            }
-            SelectMode::Multi | SelectMode::Cells => {
-                // With nothing picked, the current item counts as picked: a modified click adds to it, as a file
-                // manager's or a page grid's does.
-                let seed = if extend || toggle { self.current_when_unpicked(comp) } else { None };
-                if extend && toggle {
-                    self.add_range(at);
-                } else if extend {
-                    let anchor = self.selection.anchor().and_then(|key| self.index_of(key)).or(seed).unwrap_or(self.lead.at);
-                    self.change_by(SelectionChange::Set(self.range(anchor, at)), by);
-                } else if toggle {
-                    match seed.filter(|&current| current != at) {
-                        Some(current) => self.change_by(SelectionChange::Set(vec![self.source.key(current), key]), by),
-                        None => self.change_by(SelectionChange::Toggle(key), by),
-                    }
-                } else if comp.items().picks_beside_current {
-                    self.change_by(SelectionChange::Clear, by);
-                } else {
-                    self.change_by(SelectionChange::Set(vec![key]), by);
-                }
-            }
+        if matches!(mode, SelectMode::Multi | SelectMode::Cells) && (extend || !toggle) && self.selection.cells().is_some() {
+            let anchor = if extend { self.anchor_at(self.lead.at) } else { at };
+            self.select_rows(comp, anchor, at);
+            return;
         }
-    }
-
-    /// Shift+Cmd: the rows from the anchor to `at` join the selection. `Set` takes its first key as the anchor and its
-    /// last as the lead, so the anchor's key goes first and the key of `at` last.
-    fn add_range(&mut self, at: usize) {
-        let anchor = self.anchor_at(self.lead.at);
-        let anchor_key = self.source.key(anchor);
-        let mut keys = self.selected_keys(&self.selection);
-        if let Some(held) = keys.iter().position(|key| *key == anchor_key) {
-            keys[..=held].rotate_right(1);
+        let seed = if extend || toggle { self.current_when_unpicked(comp) } else { None };
+        if let Some(change) = self.with_picker(mode, comp.items().picks_beside_current, seed, |picker| picker.change(at, extend, toggle)) {
+            self.change_by(change, by);
         }
-        let added: Vec<C::Key> = self.range(anchor, at).into_iter().filter(|key| !keys.contains(key)).collect();
-        keys.extend(added);
-        let end = self.source.key(at);
-        if let Some(held) = keys.iter().position(|key| *key == end) {
-            keys[held..].rotate_left(1);
-        }
-        self.change(SelectionChange::Set(keys));
     }
 }
 

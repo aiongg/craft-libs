@@ -9,11 +9,11 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use craft_behavior::{ColumnKey, DisplayOrder, ItemLayout, ItemSource, ScrollPos, SelectionChange};
+use craft_behavior::{ColumnKey, DisplayOrder, ItemLayout, ItemSource, ScrollPos};
 use craft_keymap::Mods;
-use craft_tracked::Tracked;
-use craft_ui_rt::{BuildCx, MemoCell, Pos2, Rect, Vec2};
+use craft_ui_rt::{BuildCx, MemoCell, MemoCx, Pos2, Rect, State, Vec2};
 
+use super::pick::Picker;
 use crate::contract::collection::{CollectionEvent, LeadSource, RowState, SelectMode};
 use crate::contract::{Handlers, Props, Show, Ui, View};
 use crate::primitives::Id;
@@ -76,7 +76,8 @@ pub struct RowUi<'u, 'a, 'c, K> {
     cells: Vec<(ColumnKey, Rect)>,
     depth: usize,
     item: Id,
-    input: Option<&'u dyn Any>,
+    list_input: Option<&'u dyn Any>,
+    row_input: Option<&'u dyn Any>,
     ui: &'u mut Ui<'a, 'c>,
 }
 
@@ -106,9 +107,15 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         self.depth
     }
 
-    /// The collection's row input (`ListModel::row_input`) as `T`; `None` without one or of another type.
-    pub fn input<T: 'static>(&self) -> Option<&T> {
-        self.input.and_then(|input| input.downcast_ref::<T>())
+    /// The input the collection component gives its rows (`ListModel::list_input`: ui-widgets' `ListDress`) as `T`;
+    /// `None` without one or of another type.
+    pub fn list_input<T: 'static>(&self) -> Option<&T> {
+        self.list_input.and_then(|input| input.downcast_ref::<T>())
+    }
+
+    /// The app's row input (`ListModel::row_input`) as `T`; `None` without one or of another type.
+    pub fn row_input<T: 'static>(&self) -> Option<&T> {
+        self.row_input.and_then(|input| input.downcast_ref::<T>())
     }
 
     /// The `Ui` of the row's view.
@@ -122,7 +129,7 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
     }
 }
 
-/// A row input compared by value (`ListModel::row_input`).
+/// A row input compared by value (`ListModel::list_input`, `ListModel::row_input`).
 trait RowInput {
     fn same(&self, other: &dyn RowInput) -> bool;
     fn as_any(&self) -> &dyn Any;
@@ -179,13 +186,34 @@ impl<K> Clone for Lent<K> {
 /// The `on_event` handler is the component's (`Handlers`, for `CollectionEvent`).
 pub struct ListModel<K> {
     fns: ModelFns<K>,
-    input: Option<Rc<dyn RowInput>>,
+    inputs: RowInputs,
     lent: Option<Lent<K>>,
+}
+
+/// The two inputs of a collection's band rows besides the app's data, each compared by value in the rows' props: the
+/// collection component's (`ListModel::list_input`) and the app's (`ListModel::row_input`).
+#[derive(Clone, Default)]
+struct RowInputs {
+    list: Option<Rc<dyn RowInput>>,
+    row: Option<Rc<dyn RowInput>>,
+}
+
+impl PartialEq for RowInputs {
+    fn eq(&self, other: &Self) -> bool {
+        fn same(a: &Option<Rc<dyn RowInput>>, b: &Option<Rc<dyn RowInput>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a.same(&**b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        same(&self.list, &other.list) && same(&self.row, &other.row)
+    }
 }
 
 impl<K> Default for ListModel<K> {
     fn default() -> Self {
-        ListModel { fns: ModelFns::default(), input: None, lent: None }
+        ListModel { fns: ModelFns::default(), inputs: RowInputs::default(), lent: None }
     }
 }
 
@@ -231,96 +259,74 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
         self.fns.lead = Some(Rc::new(move |app: &dyn Any| lead(lent::<A>(app))));
     }
 
-    /// What the rows show besides the app's data (a panel's look settings): handed to `row`, and compared in each band
-    /// row's props, so a change runs every band row and an equal one none.
+    /// What the rows show besides the app's data (a panel's look settings): handed to `row` (`RowUi::row_input`), and
+    /// compared in each band row's props, so a change runs every band row and an equal one none.
     pub fn row_input<T: PartialEq + 'static>(&mut self, input: T) {
-        self.input = Some(Rc::new(input));
+        self.inputs.row = Some(Rc::new(input));
+    }
+
+    /// What the collection component gives its rows (ui-widgets' `ListDress`: the row height and the list's other row
+    /// settings): handed to `row` (`RowUi::list_input`) and compared in each band row's props as `row_input` is.
+    pub fn list_input<T: PartialEq + 'static>(&mut self, input: T) {
+        self.inputs.list = Some(Rc::new(input));
     }
 }
 
-/// The interaction state of a collection on the model, which the band rows read through their memo: the lead (shown
-/// only while the collection shows its lead) and the anchor of range picks.
+/// The interaction state of a collection on the model: the lead and whether the collection shows it, in cells of its
+/// node that the band rows' memos read (a lead move flips the old and the new lead row alone), and the anchor of
+/// range picks, which no row reads.
 pub(crate) struct ListState<K> {
-    /// The lead's key hash: what a band row's memo compares its own key's hash with.
-    lead: Tracked<Option<u64>>,
-    /// The lead as last written, read untracked.
-    lead_now: Option<K>,
-    shows_lead: Tracked<bool>,
-    shows_now: bool,
-    pub(crate) anchor: Option<K>,
-}
-
-impl<K: Clone + PartialEq + std::hash::Hash> ListState<K> {
-    pub(crate) fn lead_now(&self) -> Option<&K> {
-        self.lead_now.as_ref()
-    }
-
-    pub(crate) fn set_lead(&mut self, lead: Option<K>) {
-        if self.lead_now != lead {
-            *self.lead = lead.as_ref().map(super::key_hash);
-            self.lead_now = lead;
-        }
-    }
-
-    pub(crate) fn set_shows_lead(&mut self, shows: bool) {
-        if self.shows_now != shows {
-            self.shows_now = shows;
-            *self.shows_lead = shows;
-        }
-    }
+    pub(crate) lead: State<Option<K>>,
+    pub(crate) shows_lead: State<bool>,
+    pub(crate) anchor: RefCell<Option<K>>,
 }
 
 /// What a collection on the model keeps on its node: its closures (replaced in place at each run) and its state.
 pub(crate) struct ModelShared<K> {
     pub(crate) fns: RefCell<ModelFns<K>>,
-    pub(crate) state: RefCell<ListState<K>>,
-}
-
-impl<K> ModelShared<K> {
-    fn new() -> Self {
-        let state = ListState { lead: Tracked::new(None), lead_now: None, shows_lead: Tracked::new(false), shows_now: false, anchor: None };
-        ModelShared { fns: RefCell::new(ModelFns::default()), state: RefCell::new(state) }
-    }
+    pub(crate) state: ListState<K>,
 }
 
 /// A collection run's model: what the content step builds the band rows from and the instance picks with.
 pub(crate) struct ModelRun<K> {
-    pub(crate) shared: Rc<ModelShared<K>>,
+    /// The node's model; `None` in a measuring run, which has no node and places no row.
+    pub(crate) shared: Option<Rc<ModelShared<K>>>,
     pub(crate) order: Arc<dyn RowOrder<K>>,
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
-    input: Option<Rc<dyn RowInput>>,
+    inputs: RowInputs,
 }
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
     /// The model of a run of the collection: on its node (`cx`) the order is a memo the node reads, so an order that
-    /// changes runs the collection and an equal one nothing; a measuring run (no node) takes the order now.
+    /// changes runs the collection and an equal one nothing, and the lead follows the app's active item
+    /// (`ListModel::lead`); a measuring run (no node) takes the order now.
     pub(crate) fn begin(model: &ListModel<K>, app: &dyn Any, cx: Option<&mut BuildCx<'_>>) -> ModelRun<K> {
         let lent = model.lent.clone().expect("a collection on the model has typed setters");
         let keys = model.fns.keys.clone().expect("a collection on the model has its keys");
         let (shared, order) = match cx {
             Some(cx) => {
-                let slot = cx.slot("craft-list-model", || Rc::new(ModelShared::<K>::new()));
+                let lead = cx.slot("craft-list-lead", || None::<K>);
+                let shows_lead = cx.slot("craft-list-shows-lead", || false);
+                let slot = cx.slot("craft-list-model", || {
+                    let state = ListState { lead, shows_lead, anchor: RefCell::new(None) };
+                    Rc::new(ModelShared { fns: RefCell::new(ModelFns::default()), state })
+                });
                 let shared = Rc::clone(cx.peek_state(slot));
                 *shared.fns.borrow_mut() = model.fns.clone();
+                if let Some(follow) = &model.fns.lead {
+                    lead.set_if_changed(&mut *cx, follow(app));
+                }
                 let holder = cx.slot("craft-list-order", || None::<MemoCell<Order<K>>>);
                 let held = *cx.peek_state(holder);
                 let cell = (lent.order)(cx, app, held, keys);
                 if held.is_none() {
                     holder.set(&mut *cx, Some(cell));
                 }
-                (shared, cell.get(&mut *cx).0)
+                (Some(shared), cell.get(&mut *cx).0)
             }
-            None => (Rc::new(ModelShared::new()), keys(app)),
+            None => (None, keys(app)),
         };
-        ModelRun { shared, order, place: lent.place, input: model.input.clone() }
-    }
-
-    /// The lead the app's active item gives (`ListModel::lead`), else the collection's own.
-    pub(crate) fn follow_lead(&self, app: &dyn Any) {
-        let lead = self.shared.fns.borrow().lead.clone();
-        if let Some(lead) = lead {
-            self.shared.state.borrow_mut().set_lead(lead(app));
-        }
+        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone() }
     }
 
     /// Shows the band row `key` at `rect` as a view keyed by `key`: kept, it moves without a run.
@@ -345,8 +351,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
             state: RowState { selected: false, lead: false, ..state },
             cells: Arc::new(cells),
             depth,
-            shared: Rc::clone(&self.shared),
-            input: self.input.clone(),
+            shared: Rc::clone(self.shared.as_ref().expect("band rows are placed on the collection's node")),
+            inputs: self.inputs.clone(),
         };
         (self.place)(ui, app, rect, hash, row);
     }
@@ -386,16 +392,11 @@ pub(crate) struct BandRow<K> {
     cells: Arc<Vec<(ColumnKey, Rect)>>,
     depth: usize,
     shared: Rc<ModelShared<K>>,
-    input: Option<Rc<dyn RowInput>>,
+    inputs: RowInputs,
 }
 
 impl<K: PartialEq> PartialEq for BandRow<K> {
     fn eq(&self, other: &Self) -> bool {
-        let input = match (&self.input, &other.input) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a.same(&**b),
-            (None, None) => true,
-            _ => false,
-        };
         self.key == other.key
             && self.item == other.item
             && self.base == other.base
@@ -403,7 +404,7 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
             && self.cells == other.cells
             && self.depth == other.depth
             && Rc::ptr_eq(&self.shared, &other.shared)
-            && input
+            && self.inputs == other.inputs
     }
 }
 
@@ -432,12 +433,12 @@ impl<K: PartialEq> PartialEq for SelDeps<K> {
     }
 }
 
-impl<K: PartialEq + std::hash::Hash> SelDeps<K> {
-    fn read(&self, app: &dyn Any) -> RowSel {
+impl<K: PartialEq + 'static> SelDeps<K> {
+    fn read(&self, app: &dyn Any, cx: &mut MemoCx<'_>) -> RowSel {
         let selected = self.shared.fns.borrow().selected.clone();
         let selected = selected.is_some_and(|selected| selected(app, &self.key));
-        let state = self.shared.state.borrow();
-        let lead = *state.shows_lead && *state.lead == Some(super::key_hash(&self.key));
+        let state = &self.shared.state;
+        let lead = state.shows_lead.get(cx) && state.lead.with(cx, |lead| lead.as_ref() == Some(&self.key));
         RowSel { selected, lead }
     }
 }
@@ -458,77 +459,20 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
     fn body(&self, app: &A, ui: &mut Ui) {
         let row = &self.row;
         let deps = SelDeps { key: row.key.clone(), shared: Rc::clone(&row.shared) };
-        let sel = ui.memo(app, deps, |app: &A, deps: &SelDeps<K>| deps.read(app));
+        let sel = ui.memo_in(app, deps, |app: &A, deps: &SelDeps<K>, cx: &mut MemoCx<'_>| deps.read(app, cx));
         let mut facts = (*row.base).clone();
         facts.flags.set(Flags::SELECTED, sel.selected);
         facts.flags.set(Flags::LEAD, sel.lead);
         if let Some(rows) = ui.build_cx().provided::<crate::contract::rt::items::RowFacts>() {
-            rows.put(ui.build_cx(), row.item, facts);
+            rows.give(row.item, Arc::new(facts));
         }
         let rect = ui.flow.region;
         let cells = row.cells.iter().map(|(column, cell)| (column.clone(), cell.translate(rect.min.to_vec2()))).collect();
         let state = RowState { selected: sel.selected, lead: sel.lead, ..row.state.clone() };
         let show = row.shared.fns.borrow().row.clone().expect("a collection on the model has its row closure");
-        let input = row.input.as_deref().map(RowInput::as_any);
-        let mut row_ui = RowUi { key: &row.key, state, rect, cells, depth: row.depth, item: row.item, input, ui };
+        let (list_input, row_input) = (row.inputs.list.as_deref().map(RowInput::as_any), row.inputs.row.as_deref().map(RowInput::as_any));
+        let mut row_ui = RowUi { key: &row.key, state, rect, cells, depth: row.depth, item: row.item, list_input, row_input, ui };
         show(app, &mut row_ui);
-    }
-}
-
-/// The pick rules of a collection on the model, over its order and its `selected` test: what a press on a row
-/// changes in the selection.
-pub(crate) struct Picker<'p, K> {
-    pub(crate) order: &'p dyn ItemSource<K>,
-    pub(crate) selected: &'p dyn Fn(&K) -> bool,
-    pub(crate) lead: Option<usize>,
-    pub(crate) anchor: Option<usize>,
-    pub(crate) mode: SelectMode,
-    pub(crate) beside_current: bool,
-}
-
-impl<K: Clone + PartialEq> Picker<'_, K> {
-    /// The rows from `from` to `to` that a range takes, in the direction of the range.
-    fn range(&self, from: usize, to: usize) -> Vec<K> {
-        let keys = (from.min(to)..=from.max(to))
-            .filter(|&at| self.order.enabled(at) && (!self.order.is_section(at) || self.order.selectable_section(at)))
-            .map(|at| self.order.key(at));
-        if from <= to { keys.collect() } else { keys.rev().collect() }
-    }
-
-    /// What a primary click on row `at` with Shift (`extend`) or Cmd/Ctrl (`toggle`) changes; `None` when it leaves
-    /// the selection as it was (a plain click on the sole selected row).
-    pub(crate) fn click(&self, at: usize, extend: bool, toggle: bool) -> Option<SelectionChange<K>> {
-        if self.order.section_stop(at) && !self.order.selectable_section(at) {
-            return None;
-        }
-        let key = self.order.key(at);
-        let anchor = self.anchor.or(self.lead).unwrap_or(at);
-        let change = match self.mode {
-            SelectMode::None => return None,
-            SelectMode::Single => SelectionChange::Set(vec![key.clone()]),
-            SelectMode::Multi | SelectMode::Cells if extend && toggle => {
-                // Shift+Cmd: the range joins the selection; the anchor's key goes first and the key of `at` last.
-                let mut keys: Vec<K> = (0..self.order.len()).map(|at| self.order.key(at)).filter(|key| (self.selected)(key)).collect();
-                let anchor_key = self.order.key(anchor);
-                if let Some(held) = keys.iter().position(|key| *key == anchor_key) {
-                    keys[..=held].rotate_right(1);
-                }
-                let added: Vec<K> = self.range(anchor, at).into_iter().filter(|key| !keys.contains(key)).collect();
-                keys.extend(added);
-                if let Some(held) = keys.iter().position(|held| *held == key) {
-                    keys[held..].rotate_left(1);
-                }
-                SelectionChange::Set(keys)
-            }
-            SelectMode::Multi | SelectMode::Cells if extend => SelectionChange::Set(self.range(anchor, at)),
-            SelectMode::Multi | SelectMode::Cells if toggle => SelectionChange::Toggle(key.clone()),
-            SelectMode::Multi | SelectMode::Cells if self.beside_current => SelectionChange::Clear,
-            SelectMode::Multi | SelectMode::Cells => SelectionChange::Set(vec![key.clone()]),
-        };
-        let unchanged = matches!(&change, SelectionChange::Set(keys) if keys.len() == 1 && keys[0] == key)
-            && (self.selected)(&key)
-            && !(0..self.order.len()).any(|other| other != at && (self.selected)(&self.order.key(other)));
-        (!unchanged).then_some(change)
     }
 }
 
@@ -567,36 +511,35 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
         Some(Box::new(move |app: &mut dyn Any, rt: &mut craft_ui_rt::Runtime| {
             let key = order.key(at);
             let selected = shared.fns.borrow().selected.clone();
-            let test = |key: &K| selected.as_ref().is_some_and(|selected| selected(&*app, key));
+            let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &order.key(at)));
             let (extend, toggle) = (mods.shift, mods.cmd);
+            let state = &shared.state;
             let event = {
-                let state = shared.state.borrow();
                 let index = |key: Option<&K>| key.and_then(|key| order.index_of(key));
                 let picker = Picker {
                     order: &*order,
                     selected: &test,
-                    lead: index(state.lead_now()),
-                    anchor: index(state.anchor.as_ref()),
+                    lead: index(rt.store_mut().peek(state.lead).as_ref()),
+                    anchor: index(state.anchor.borrow().as_ref()),
+                    seed: None,
                     mode,
                     beside_current,
                 };
-                if clicks > 1 && test(&key) {
-                    CollectionEvent::Activate(key.clone())
+                if picker.keeps(at, clicks) {
+                    Some(CollectionEvent::Activate(key.clone()))
                 } else {
-                    match picker.click(at, extend, toggle) {
-                        Some(change) => CollectionEvent::Selection { change, by: LeadSource::Pointer, mods },
-                        None => CollectionEvent::Picked { key: key.clone(), mods },
-                    }
+                    picker.change(at, extend, toggle).map(|change| match picker.leaves_as_is(at, &change) && !(extend || toggle) {
+                        true => CollectionEvent::Picked { key: key.clone(), mods },
+                        false => CollectionEvent::Selection { change, by: LeadSource::Pointer, mods },
+                    })
                 }
             };
-            {
-                let mut state = shared.state.borrow_mut();
-                if !extend {
-                    state.anchor = Some(key.clone());
-                }
-                state.set_lead(Some(key));
-                state.set_shows_lead(true);
+            if !extend {
+                *state.anchor.borrow_mut() = Some(key.clone());
             }
+            state.lead.set_if_changed(rt.store_mut(), Some(key));
+            state.shows_lead.set_if_changed(rt.store_mut(), true);
+            let Some(event) = event else { return };
             if let Some(call) = handlers.call::<CollectionEvent<K, E>>(event, node) {
                 call(app, rt);
             }

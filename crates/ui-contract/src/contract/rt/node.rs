@@ -556,6 +556,8 @@ pub(crate) struct Kept {
     pub(crate) press_to: Option<NodeId>,
     /// A band row showed the lead at its last build.
     pub(crate) on_lead: bool,
+    /// The facts a band row view gave this row at its last build (`RowFacts::give`): other facts run the row.
+    pub(crate) given_facts: Option<std::sync::Arc<crate::runtime::env::ItemFacts>>,
     /// A band row showed the lead when its current press began (`CxCore::pressed_on_lead`).
     pub(crate) press_on_lead: bool,
     pub(crate) placed: Vec<Placed>,
@@ -767,6 +769,7 @@ impl Kept {
             handlers: Default::default(),
             press_to: None,
             on_lead: false,
+            given_facts: None,
             press_on_lead: false,
         }
     }

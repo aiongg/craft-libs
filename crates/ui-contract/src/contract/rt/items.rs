@@ -264,6 +264,8 @@ struct RowFactsMap {
     cells: HashMap<Id, State<Arc<ItemFacts>>>,
     /// A sheet's rows: the flags of each cell by column position.
     cell_flags: HashMap<Id, State<Arc<[(u64, Flags)]>>>,
+    /// The facts the band row views of a collection on the model gave their rows (`RowFacts::give`).
+    given: HashMap<Id, Arc<ItemFacts>>,
     /// The rows given facts in the build that runs now.
     shown: Vec<Id>,
 }
@@ -301,7 +303,18 @@ impl RowFacts {
         }
     }
 
-    /// Keeps row `id`'s facts through this build without setting them: a band row kept as a view, whose own body set
+    /// Gives row `id` its facts from its band row view's run, which shows the row next (a collection on the model). The
+    /// view restarts whenever the facts change, so they need no cell: the row runs when they differ from the facts it
+    /// last ran with, in this build, and no write queues a second build of it.
+    pub(crate) fn give(&self, id: Id, facts: Arc<ItemFacts>) {
+        let mut map = self.0.borrow_mut();
+        if !map.shown.contains(&id) {
+            map.shown.push(id);
+        }
+        map.given.insert(id, facts);
+    }
+
+    /// Keeps row `id`'s facts through this build without setting them: a band row kept as a view, whose own body gave
     /// them at its last run.
     pub(crate) fn hold(&self, id: Id) {
         let mut map = self.0.borrow_mut();
@@ -331,19 +344,25 @@ impl RowFacts {
     /// cells are the content node's slots and go with it; a row that comes back finds its slot again.
     fn drop_unshown(&self) {
         let mut map = self.0.borrow_mut();
-        let RowFactsMap { cells, cell_flags, shown } = &mut *map;
+        let RowFactsMap { cells, cell_flags, given, shown } = &mut *map;
         cells.retain(|id, _| shown.contains(id));
         cell_flags.retain(|id, _| shown.contains(id));
+        given.retain(|id, _| shown.contains(id));
     }
 }
 
-/// The facts the collection gave the row `id` in the build that runs now, read so that the row's
-/// node builds again when they change (the row steps' `EnvView::facts_of` on rt). `None` outside
-/// a collection's rows.
-pub(crate) fn row_facts(cx: &mut BuildCx<'_>, id: Id) -> Option<Arc<ItemFacts>> {
+/// The facts the collection gave the row `id` in the build that runs now (the row steps' `EnvView::facts_of` on rt),
+/// and whether its band row view gave them (`RowFacts::give`). Facts in a cell are read so that the row's node builds
+/// again when they change. `None` outside a collection's rows.
+pub(crate) fn row_facts(cx: &mut BuildCx<'_>, id: Id) -> Option<(Arc<ItemFacts>, bool)> {
     let facts = cx.provided::<RowFacts>()?;
-    let cell = facts.0.borrow().cells.get(&id).copied()?;
-    Some(cell.get(cx))
+    let map = facts.0.borrow();
+    if let Some(given) = map.given.get(&id) {
+        return Some((Arc::clone(given), true));
+    }
+    let cell = map.cells.get(&id).copied()?;
+    drop(map);
+    Some((cell.get(cx), false))
 }
 
 /// The flags the collection gave column position `column` of the row `id`'s cells, read so that the row's node

@@ -107,6 +107,7 @@ mod model;
 pub(crate) use model::NoRows;
 pub use model::{ListModel, RowOrder, RowUi};
 mod output;
+mod pick;
 mod press;
 mod rename;
 mod reveal;

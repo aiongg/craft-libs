@@ -563,17 +563,17 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             offset: Vec2::new(offset.x as f32, offset.y as f32),
         };
         let waits = self.drags.waits_for_release() || props.menu_on_click;
-        let model = self.model.as_ref().map(|model| -> std::rc::Rc<dyn super::model::ModelPress> {
-            std::rc::Rc::new(super::model::Press::<C::Key, C::ItemEvent> {
+        let model = self.model.as_ref().and_then(|model| -> Option<std::rc::Rc<dyn super::model::ModelPress>> {
+            Some(std::rc::Rc::new(super::model::Press::<C::Key, C::ItemEvent> {
                 order: std::sync::Arc::clone(&model.order),
                 layout: std::sync::Arc::new(layout.clone()),
-                shared: std::rc::Rc::clone(&model.shared),
+                shared: std::rc::Rc::clone(model.shared.as_ref()?),
                 rows: rows.rect,
                 mirrored: rows.mirrored,
                 mode: props.select,
                 beside_current: props.picks_beside_current,
                 event: std::marker::PhantomData,
-            })
+            }))
         });
         let mut instance = cx.core.instance(ItemsInstance::default);
         instance.model = model;

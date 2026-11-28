@@ -357,13 +357,18 @@ pub(crate) fn show_shaped<C: Component>(
             // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
             // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
             let row = super::items::row_facts(cx, id);
+            // Facts a band row view gave in this build run the row when they moved: no cell write marks it.
+            let given = row.as_ref().filter(|(_, given)| *given).map(|(facts, _)| Arc::clone(facts));
+            let given_moved = given.is_some() && kept.given_facts != given;
+            kept.given_facts = given;
+            let row = row.map(|(facts, _)| facts);
             let banded = row.is_some();
             kept.press_to = row.as_ref().and_then(|_| super::node::DescendantWatch::press_owner(cx));
             kept.on_lead = row.as_ref().is_some_and(|row| row.flags.contains(crate::style::Flags::LEAD));
             if let Some(row) = row {
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
-            let kept_outputs = holds(kept, key, state);
+            let kept_outputs = holds(kept, key, state) && !given_moved;
             if kept_outputs {
                 cx.count_kept();
             }

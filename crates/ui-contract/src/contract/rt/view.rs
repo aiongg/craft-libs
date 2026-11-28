@@ -225,6 +225,18 @@ impl Ui<'_, '_> {
         deps: D,
         f: impl Fn(&A, &D) -> T + 'static,
     ) -> T {
+        self.memo_in(app, deps, move |app, deps, _| f(app, deps))
+    }
+
+    /// [`Ui::memo`] whose `f` also reads runtime cells through the memo's context: a collection's band row reads its
+    /// collection's lead cell beside the app.
+    #[track_caller]
+    pub(crate) fn memo_in<A: 'static, D: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static>(
+        &mut self,
+        app: &A,
+        deps: D,
+        f: impl Fn(&A, &D, &mut craft_ui_rt::MemoCx<'_>) -> T + 'static,
+    ) -> T {
         let site = std::panic::Location::caller();
         let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-memo", site.file(), site.line(), site.column())), IdSource::Auto);
         let cx = &mut *self.cx;
@@ -234,13 +246,13 @@ impl Ui<'_, '_> {
             Some((true, cell)) => cell,
             Some((false, cell)) => {
                 let given = deps.clone();
-                cx.rememo(cell, app, move |app, _| f(app, &given));
+                cx.rememo(cell, app, move |app, mcx| f(app, &given, mcx));
                 holder.set(&mut *cx, Some((deps, cell)));
                 cell
             }
             None => {
                 let given = deps.clone();
-                let cell = cx.memo_cell(app, move |app, _| f(app, &given));
+                let cell = cx.memo_cell(app, move |app, mcx| f(app, &given, mcx));
                 holder.set(&mut *cx, Some((deps, cell)));
                 cell
             }

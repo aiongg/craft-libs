@@ -78,16 +78,16 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Some(crate::contract::rt::focus::ListKeys { tree, lead: self.lead.key.is_some() })
     }
 
-    /// Step 4. `stage` is the collection node's memory: in a measuring run the driver lends the kept node's memory
-    /// when the node exists, so its kept row measures serve.
+    /// On the model, the order this run shows: the node's order memo, or the order now in a measuring run.
     fn begin(&mut self, comp: &mut C, cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {
         let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
         let run = super::model::ModelRun::begin(model, app, cx);
-        run.follow_lead(app);
         self.source = Source::Model(Arc::clone(&run.order));
         self.model = Some(run);
     }
 
+    /// Step 4. `stage` is the collection node's memory: in a measuring run the driver lends the kept node's memory
+    /// when the node exists, so its kept row measures serve.
     fn read(&mut self, comp: &mut C, stage: &mut MemoryStage, id: Id, env: &Env) {
         let ctx = stage.ctx().clone();
         self.sizes = RowSizes::read(stage, id);

@@ -6,8 +6,9 @@
 use super::predicate::{DropTest, RowTest, RowText};
 use super::{ListRow, RowEvent, TreeLeaves};
 use crate::contract::{
-    Access, ActivateOn, Bind, BindMut, Collection, CollectionProps, CollectionResponse, ColumnLayout, Common, Component, ContainerProps, Cx,
-    DragPayload, DropKind, EdgePress, EditResponse, HoverLead, LeadOnOpen, ListDrag, Props as _, Role, RowState, SelectMode, Show as _, Sizing,
+    Access, Act, ActivateOn, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnLayout, Common, Component,
+    ContainerProps, Cx, DragPayload, DropKind, EdgePress, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Role, RowExtent,
+    RowHeight, RowState, RowUi, SelectMode, Show as _, ShowCollection as _, Sizing,
 };
 use crate::fonts::FontRef;
 use crate::primitives::HAlign;
@@ -120,6 +121,9 @@ pub struct List<'a, K: Clone + Eq + Hash + Send + Sync + 'static> {
     /// The rows' labels are document text at the document's font, size and alignment; UI text keeps its tokens.
     #[prop(name = "document_rows")]
     document: Option<DocumentRows>,
+    /// The list on the model (`keys`, `selected`, `row`), shown with `show(app, ui)`.
+    #[key(skip)]
+    model: Option<ListModel<K>>,
 }
 
 impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> List<'a, K> {
@@ -146,6 +150,7 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
             ranked: false,
             group_heads: crate::tile_grid::GroupHeads::Titled,
             document: None,
+            model: None,
         }
         .label(label)
     }
@@ -234,6 +239,114 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self.edge_press = Some(EdgePress::new(mods, test));
         self
     }
+
+    /// The rows' keys in display order, read from the app the host lends: an `ItemSource` compared by value, so the
+    /// list reconciles its rows when the order changes and runs nothing when it holds. A list with keys is shown with
+    /// [`List::show`].
+    #[must_use]
+    pub fn keys<A: 'static, O: ItemSource<K> + PartialEq + 'static>(mut self, keys: impl Fn(&A) -> std::sync::Arc<O> + 'static) -> Self {
+        self.model.get_or_insert_default().keys(keys);
+        self
+    }
+
+    /// Whether the row of a key is selected: each band row reads it, so a pick reruns only the rows that flip, and a
+    /// press reads it to resolve the pick.
+    #[must_use]
+    pub fn selected<A: 'static>(mut self, selected: impl Fn(&A, &K) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().selected(selected);
+        self
+    }
+
+    /// Shows a band row, usually with [`ListRowUi::show_list_row`]: called when the row enters the band, its selected
+    /// or lead fact flips, or a value it read changed.
+    #[must_use]
+    pub fn row<A: 'static>(mut self, row: impl for<'u, 'r, 'c> Fn(&A, &mut RowUi<'u, 'r, 'c, K>) + 'static) -> Self {
+        self.model.get_or_insert_default().row(row);
+        self
+    }
+
+    /// The app's active item, which the list's lead follows (Layers' active layer).
+    #[must_use]
+    pub fn lead<A: 'static>(mut self, lead: impl Fn(&A) -> Option<K> + 'static) -> Self {
+        self.model.get_or_insert_default().lead(lead);
+        self
+    }
+
+    /// What the rows show besides the app's data (a panel's look settings), handed to `row` and compared in each band
+    /// row's props: a change reruns every band row, an equal value none.
+    #[must_use]
+    pub fn row_input<T: PartialEq + 'static>(mut self, input: T) -> Self {
+        self.model.get_or_insert_default().row_input(input);
+        self
+    }
+
+    /// Handles what the list reports (`CollectionEvent`) with the app the host lends: a pick, at the press.
+    #[must_use]
+    pub fn on_event<A: 'static>(mut self, handler: impl FnMut(&mut Act<'_, A>, CollectionEvent<K, RowEvent>) + 'static) -> Self {
+        self.common.handlers().set(handler);
+        self
+    }
+
+    /// Shows the list on the model (`keys`, `selected`, `row`) with the app the host lends: each band row is a view
+    /// keyed by its key, dressed by the list's row settings (`ListDress`).
+    pub fn show<A: 'static>(mut self, app: &A, ui: &mut Ui) -> CollectionResponse<K, RowEvent> {
+        let dress = self.list_dress();
+        self.model.as_mut().expect("`List::show` shows a list on the model: set its `keys`, `selected` and `row`").list_input(dress);
+        self.show_model(ui, app)
+    }
+
+    fn list_dress(&self) -> ListDress {
+        ListDress {
+            row_height: self.items.row_height,
+            row_extent: self.items.row_extent,
+            tree_leaves: self.tree_leaves,
+            group_heads: self.group_heads,
+            document: self.document.clone(),
+            row_menu: self.row_menu,
+        }
+    }
+}
+
+/// The row settings a `List` dresses each of its rows with: what `Collection::dress` applies to a row the item fn
+/// built, and what [`ListRowUi::show_list_row`] applies to a band row on the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListDress {
+    row_height: RowHeight,
+    row_extent: RowExtent,
+    tree_leaves: TreeLeaves,
+    group_heads: GroupHeads,
+    document: Option<DocumentRows>,
+    row_menu: bool,
+}
+
+impl ListDress {
+    fn dress<'r>(&self, row: ListRow<'r>, state: &RowState) -> ListRow<'r> {
+        // Under `Rule` every top-level group after the first is a divider row, not a titled one.
+        let rule = self.group_heads == GroupHeads::Rule && row.group.is_some() && row.depth == Some(0) && !state.first;
+        let row = row.rows(self.row_height).row_extent(self.row_extent).sub_row(state).leaves(self.tree_leaves);
+        let row = if rule { row.rule_head() } else { row };
+        let row = match self.document.clone() {
+            Some(document) => row.document(document),
+            None => row,
+        };
+        if self.row_menu { row.row_menu() } else { row }
+    }
+}
+
+/// A band row of a `List` on the model shows its `ListRow` dressed as the list dresses its rows.
+pub trait ListRowUi {
+    /// Shows `row` as the band row, with the list's row settings (`ListDress`).
+    fn show_list_row(&mut self, row: ListRow<'_>) -> super::RowOutput;
+}
+
+impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
+    fn show_list_row(&mut self, row: ListRow<'_>) -> super::RowOutput {
+        let row = match self.list_input::<ListDress>() {
+            Some(dress) => dress.dress(row, self.state()),
+            None => row,
+        };
+        self.show(row)
+    }
 }
 
 impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> Component for List<'_, K> {
@@ -315,15 +428,11 @@ impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> 
     }
 
     fn dress<'r>(&self, row: Self::Item<'r>, state: &RowState) -> Self::Item<'r> {
-        // Under `Rule` every top-level group after the first is a divider row, not a titled one.
-        let rule = self.group_heads == GroupHeads::Rule && row.group.is_some() && row.depth == Some(0) && !state.first;
-        let row = row.rows(self.items.row_height).row_extent(self.items.row_extent).sub_row(state).leaves(self.tree_leaves);
-        let row = if rule { row.rule_head() } else { row };
-        let row = match self.document.clone() {
-            Some(document) => row.document(document),
-            None => row,
-        };
-        if self.row_menu { row.row_menu() } else { row }
+        self.list_dress().dress(row, state)
+    }
+
+    fn model(&self) -> Option<&ListModel<K>> {
+        self.model.as_ref()
     }
 
     /// The row menu and the document text, which `dress` gives every row.
