@@ -705,6 +705,8 @@ pub enum CollectionKind {
     Column,
     /// An item reported an event.
     Item,
+    /// The collection gained or lost key focus.
+    Focus,
 }
 
 impl CollectionKind {
@@ -734,6 +736,7 @@ impl CollectionKind {
             CollectionEvent::Toggle(edit) => CollectionKind::Toggle(EditKind::of(edit)?),
             CollectionEvent::Column(_) => CollectionKind::Column,
             CollectionEvent::Item(..) => CollectionKind::Item,
+            CollectionEvent::Focus(_) => CollectionKind::Focus,
         })
     }
 }

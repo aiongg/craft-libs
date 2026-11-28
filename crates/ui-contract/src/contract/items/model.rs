@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, DisplayOrder, ItemSource, TypeAhead};
 use craft_keymap::Mods;
-use craft_ui_rt::{BuildCx, InteractFact, MemoCell, MemoCx, NodeId, Rect, State};
+use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, MemoCx, NodeId, Rect, Runtime, State};
 
 use super::model_input::SweepStart;
+use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ContextMenuRequest, OpenChange, RowState};
 use crate::contract::{Handlers, ItemOutput, Outcome as _, Props, Response, Show, Ui, View};
 use crate::primitives::Id;
@@ -260,8 +261,9 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         let report =
             ItemReport { open: out.open_request(), menu: out.menu_request(), event: out.into_event().map(|event| Box::new(event) as Box<dyn Any>) };
         if (report.open.is_some() || report.menu.is_some() || report.event.is_some())
-            && let Some(report_item) = self.shared.report.get()
+            && let Some(typed) = self.shared.typed.get()
         {
+            let report_item = typed.report;
             report_item(self.shared, self.ui.build_cx(), self.key, report);
         }
         response
@@ -497,6 +499,13 @@ pub(crate) struct ListState<K> {
     pub(crate) sweep: RefCell<Option<SweepStart<K>>>,
     /// Where the label of the row being renamed lies, row-relative (`RowUi::label`).
     pub(crate) label: Cell<Option<(Id, Rect)>>,
+    /// The rename open on a band row, as the collection's last run showed its editor: the editor's end takes it at
+    /// event time (`RenameWatch`).
+    pub(crate) renaming: RefCell<Option<OpenRename<K>>>,
+    /// The renames that ended at event time, counted: the collection's run reads the count, so an end runs it once to
+    /// take the editor away. `rename_seen` is the count its last run took.
+    pub(crate) rename_ended: State<u64>,
+    pub(crate) rename_seen: Cell<u64>,
 }
 
 impl<K: Clone + 'static> ListState<K> {
@@ -519,7 +528,67 @@ pub(crate) struct ModelShared<K> {
     /// the reporter typed over the collection's item event.
     pub(crate) node: Cell<Option<NodeId>>,
     pub(crate) handlers: RefCell<Handlers>,
-    pub(crate) report: Cell<Option<ReportFn<K>>>,
+    pub(crate) typed: Cell<Option<TypedFns<K>>>,
+}
+
+/// The collection's calls typed over its key and item event, which its band rows and its rename editor reach it with.
+pub(crate) struct TypedFns<K> {
+    /// Reports a band row's item output (`RowUi::show`).
+    pub(crate) report: ReportFn<K>,
+    /// The call that reports a rename's end at event time and ends the rename.
+    pub(crate) end_rename: EndRenameFn<K>,
+}
+
+impl<K> Clone for TypedFns<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for TypedFns<K> {}
+
+impl<K: Clone + PartialEq + std::hash::Hash + 'static> TypedFns<K> {
+    /// The calls of a collection whose items report events of type `E`.
+    pub(crate) fn of<E: 'static>() -> Self {
+        TypedFns { report: report_item::<K, E>, end_rename: end_rename::<K, E> }
+    }
+}
+
+/// The call that ends the open rename `open` of the collection `node` as `end` says, with its state and handlers.
+pub(crate) type EndRenameFn<K> = fn(&ListState<K>, Handlers, NodeId, OpenRename<K>, &RenameEnd) -> Call;
+
+/// Counts the end in the collection's rename cell, which runs it once to take the editor away, and reports the rename
+/// event the end makes to the collection's `on_event` handler with the app.
+fn end_rename<K: Clone + 'static, E: 'static>(state: &ListState<K>, handlers: Handlers, node: NodeId, open: OpenRename<K>, end: &RenameEnd) -> Call {
+    let (ended, event) = (state.rename_ended, super::rename::end_event::<K, E>(&open, end));
+    Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
+        let count = *rt.store().peek(ended);
+        ended.set(rt.store_mut(), count + 1);
+        if let Some(call) = event.and_then(|event| handlers.call(event, node)) {
+            call(app, rt);
+        }
+    })
+}
+
+impl<K: Clone + 'static> RenameTarget for ModelShared<K> {
+    fn end(&self, editor: NodeId, end: &RenameEnd, cx: &mut EventCx<'_>) -> bool {
+        let (Some(node), Some(typed)) = (self.node.get(), self.typed.get()) else { return false };
+        let open = {
+            let mut held = self.state.renaming.borrow_mut();
+            if held.as_ref().is_none_or(|open| open.editor != editor) {
+                return false;
+            }
+            held.take().expect("the open rename was just checked")
+        };
+        let call = (typed.end_rename)(&self.state, self.handlers.borrow().clone(), node, open, end);
+        cx.queue_call(call);
+        // Enter and Escape give the focus back to the collection, as the run's end does; a focus loss leaves it where
+        // it went.
+        if end.by != RenameEndBy::Blur {
+            cx.focus_node(node);
+        }
+        true
+    }
 }
 
 /// A collection run's model: what the content step builds the band rows from and the instance picks with.
@@ -533,6 +602,9 @@ pub(crate) struct ModelRun<K> {
     pub(crate) lead: Option<K>,
     /// The key a key's lead moved out of view since the last run: the run scrolls its rows to it.
     pub(crate) reveal: Option<K>,
+    /// The open rename ended at event time since the last run: the run drops its rename state, so the renamed row
+    /// shows without its editor.
+    pub(crate) rename_ended: bool,
     /// The lead shows only while the collection has focus (`CollectionProps::focus_on_press`).
     reads_focus: bool,
 }
@@ -546,16 +618,17 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         app: &dyn Any,
         reads_focus: bool,
         cx: Option<(&mut BuildCx<'_>, &Handlers)>,
-        report: ReportFn<K>,
+        typed: TypedFns<K>,
     ) -> ModelRun<K> {
         let lent = model.lent.clone().expect("a collection on the model has typed setters");
         let keys = model.fns.keys.clone().expect("a collection on the model has its keys");
-        let (mut lead_now, mut reveal) = (None, None);
+        let (mut lead_now, mut reveal, mut rename_ended) = (None, None, false);
         let (shared, order) = match cx {
             Some((cx, handlers)) => {
                 let lead = cx.slot("craft-list-lead", || None::<K>);
                 let shows_lead = cx.slot("craft-list-shows-lead", || false);
                 let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
+                let renames_ended = cx.slot("craft-list-renames-ended", || 0_u64);
                 let slot = cx.slot("craft-list-model", || {
                     let state = ListState {
                         lead,
@@ -570,6 +643,9 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                         held: RefCell::new(None),
                         sweep: RefCell::new(None),
                         label: Cell::new(None),
+                        renaming: RefCell::new(None),
+                        rename_ended: renames_ended,
+                        rename_seen: Cell::new(0),
                     };
                     Rc::new(ModelShared {
                         fns: RefCell::new(ModelFns::default()),
@@ -577,14 +653,16 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                         order: Cell::new(None),
                         node: Cell::new(None),
                         handlers: RefCell::new(Handlers::default()),
-                        report: Cell::new(None),
+                        typed: Cell::new(None),
                     })
                 });
                 let shared = Rc::clone(cx.peek_state(slot));
                 *shared.fns.borrow_mut() = model.fns.clone();
                 *shared.handlers.borrow_mut() = handlers.clone();
                 shared.node.set(Some(cx.node()));
-                shared.report.set(Some(report));
+                shared.typed.set(Some(typed));
+                // The rename editor this collection shows hands it the end of its edit at event time.
+                cx.provide(RenameWatch(Rc::clone(&shared) as Rc<dyn RenameTarget>));
                 // The app's lead is a memo the rows read, as the order is: the run reads neither, so a lead or a
                 // document change runs no list content.
                 let follow = model.fns.lead.clone().map(|lead| (lent.follow)(cx, app, shared.state.follow.get(), lead));
@@ -596,6 +674,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 if shared.state.reveal_seen.replace(count) != count {
                     reveal = shared.state.reveal_key.borrow_mut().take();
                 }
+                let ended = renames_ended.get(&mut *cx);
+                rename_ended = shared.state.rename_seen.replace(ended) != ended;
                 let holder = cx.slot("craft-list-order", || None::<MemoCell<Order<K>>>);
                 let held = *cx.peek_state(holder);
                 let cell = (lent.order)(cx, app, held, keys);
@@ -607,7 +687,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
             }
             None => (None, keys(app)),
         };
-        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, reads_focus }
+        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, reads_focus }
     }
 
     /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.

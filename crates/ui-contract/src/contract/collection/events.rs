@@ -315,4 +315,7 @@ pub enum CollectionEvent<K, E> {
     Column(ColumnEvent),
     /// An item reported an event.
     Item(K, E),
+    /// The collection gained (`true`) or lost key focus. A collection on the model reports it from its instance at
+    /// event time, so a host that shows the focus reads it without reading the collection's focus in a run.
+    Focus(bool),
 }

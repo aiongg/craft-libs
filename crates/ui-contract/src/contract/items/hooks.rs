@@ -83,7 +83,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// state reads the model's `toggled` and `toggle_enabled` with the lent app.
     fn begin(&mut self, comp: &mut C, cx: Option<(&mut craft_ui_rt::BuildCx<'_>, &crate::contract::Handlers)>) {
         let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
-        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx, super::model::report_item::<C::Key, C::ItemEvent>);
+        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx, super::model::TypedFns::of::<C::ItemEvent>());
         self.source = Source::Model(super::model::ModelSource::new(Arc::clone(&run.order), app, model));
         self.model = Some(run);
     }
@@ -112,6 +112,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         };
         self.selection_at_read = self.selection.clone();
         self.renaming = stage.session::<Renaming<C::Key>>(sub(id, "rename")).clone();
+        // A rename whose editor ended it at event time (`RenameWatch`) is over: the end reached `on_event` with its call,
+        // and the rows of this run show without the editor.
+        if self.model.as_ref().is_some_and(|run| run.rename_ended) {
+            self.renaming = Renaming::default();
+        }
         // The pass walks the collection's view of the source. The view keeps the row whose rename runs, or is asked
         // for, whether or not it matches, so the row is named in place.
         let kept = self.renaming.key.clone().or_else(|| request::peek_rename::<C::Key>(&ctx, id));
@@ -738,6 +743,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 ui.build_cx().rebuild();
             }
             self.renaming = Renaming::default();
+            if let Some(shared) = self.model.as_ref().and_then(|run| run.shared.as_ref()) {
+                shared.state.renaming.borrow_mut().take();
+            }
             if self.refocus {
                 ui.request_focus(focus::FocusTarget::Id(id));
             }
@@ -1012,6 +1020,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 if let Some(next) = next {
                     request::request_rename(ctx, id, &self.source.key(next));
                 }
+            }
+            // On the model the editor's Enter, Escape and focus loss end the rename at event time (`RenameWatch`): the
+            // collection keeps the open rename that end reports.
+            if let Some(shared) = self.model.as_ref().and_then(|run| run.shared.as_ref()) {
+                let open = editor.response.node().filter(|_| !self.ended_rename).map(|editor| super::rename::OpenRename {
+                    key: key.clone(),
+                    gesture: self.renaming.gesture,
+                    name,
+                    proposed: self.renaming.proposed,
+                    editor,
+                });
+                *shared.state.renaming.borrow_mut() = open;
             }
         }
     }

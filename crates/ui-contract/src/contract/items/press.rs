@@ -460,8 +460,8 @@ pub fn item_part_open(ctx: &Context, item: Id, part: impl Into<craft_behavior::P
 /// delivery as the input itself, which runs the collection's step 9 (`ItemsHooks::updated`) against its source; a
 /// release that resolves nothing runs nothing. Presses on the collection's parts, drags and the release that ends a
 /// drag go to the run. On the model (`model_input`) the instance delivers nothing: row presses, toggle presses, their
-/// releases, the presses that parts of its rows claim and the keys at the lead each queue one call that reaches the
-/// collection's `on_event` with the app.
+/// releases, the presses that parts of its rows claim, the keys at the lead and the focus moves each queue one call that
+/// reaches the collection's `on_event` with the app.
 #[derive(Default)]
 pub(crate) struct ItemsInstance {
     /// The last run or delivery left something the release resolves ([`super::drag::Drags::waits_for_release`], a
@@ -524,6 +524,15 @@ impl crate::contract::Instance for ItemsInstance {
             let model = std::rc::Rc::clone(model);
             cx.queue_with(|handlers, node| model.key(key, offset, handlers, node));
             return Took::Yes;
+        }
+        // A focus move into or out of a collection on the model reaches its `on_event` now, so no run reads the focus
+        // to report it. The run still takes the move when it next runs, without being marked.
+        if let crate::contract::NodeInput::Focus { gained, .. } = input
+            && let Some(model) = &self.model
+        {
+            let (model, gained) = (std::rc::Rc::clone(model), *gained);
+            cx.queue_with(|handlers, node| model.focus(gained, handlers, node));
+            return Took::No;
         }
         // A press a part of a row claimed, handed on at once (`DescendantWatch::hand_on`): the lead moves to the row at
         // the press, and nothing is picked or left for the run.

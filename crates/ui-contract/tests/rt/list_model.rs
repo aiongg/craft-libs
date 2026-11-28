@@ -5,17 +5,19 @@
 //! app: an arrow restarts the two rows that flip, a toggle press calls the handler once, a plain press on a selected
 //! row narrows the selection on its release. A toggle write restarts only that row (the rows read their cells through
 //! `ListModel::toggled`); a row's item output reaches `on_event` from the row alone (a disclosure click is one `Open`);
-//! a press a row's part claims picks nothing, and only a plain press on a part that picks its item does. Each trial runs
-//! at N = 20 and 600 rows; relations only, no times.
+//! a press a row's part claims picks nothing, and only a plain press on a part that picks its item does. A focus move
+//! reaches `on_event` as `Focus` from the list's instance, so the first press on an unfocused list runs no list content;
+//! a press a part claims focuses the list. Enter in the rename editor ends the rename at event time: one `Rename`
+//! commit, and the renamed row runs once. Each trial runs at N = 20 and 600 rows; relations only, no times.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, PressPhase, Selection, SelectionChange, SpanLayout};
 use craft_ui::contract::{
-    Act, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx, ItemOutput,
-    ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Response, Role, RowUi, SelectMode, ShowCollection as _, Sizing, ToggleColumn,
-    Tracked, Ui,
+    Act, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx,
+    EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Response, Role, RowUi, SelectMode, Show,
+    ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui,
 };
 use craft_ui::style::StyleCx;
 use craft_ui::testing::Harness;
@@ -143,6 +145,10 @@ impl Collection for ModelList {
     fn item_layout(&self, source: &dyn ItemSource<usize>, width: f32, _: &StyleCx<'_>) -> SpanLayout {
         SpanLayout::new(source, width, ROW_H)
     }
+
+    fn rename_editor(&mut self, ui: &mut Ui, draft: Bind<'_, String>, label: Rect, _: &str) -> Option<EditResponse<String>> {
+        Some(Show::show_at(crate::text_field::TextField::new(draft).renames(), ui, label))
+    }
 }
 
 /// The app: the key order and the selection the list reads, and what its rows did.
@@ -159,6 +165,8 @@ struct App {
     eyes: Tracked<Vec<bool>>,
     /// The rows declare their parts.
     parts: bool,
+    /// Each row's name (by key), which the row closure reads and a rename commit writes.
+    names: Vec<Tracked<String>>,
 }
 
 fn kind(event: &CollectionEvent<usize, RowEv>) -> &'static str {
@@ -172,6 +180,11 @@ fn kind(event: &CollectionEvent<usize, RowEv>) -> &'static str {
         CollectionEvent::Activate(_) => "activate",
         CollectionEvent::Open(_) => "open",
         CollectionEvent::Item(..) => "item",
+        CollectionEvent::Focus(true) => "focus",
+        CollectionEvent::Focus(false) => "blur",
+        CollectionEvent::Rename(EditEvent::Begin { .. }) => "rename-begin",
+        CollectionEvent::Rename(EditEvent::Commit { .. }) => "rename-commit",
+        CollectionEvent::Rename(EditEvent::Cancel { .. }) => "rename-cancel",
         _ => "other",
     }
 }
@@ -199,6 +212,7 @@ fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
     list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
+        let _ = app.names.get(*row.key()).map(|name| name.len());
         let _ = row.show(Row { common: Common::new(), parts: app.parts });
     });
     list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, RowEv>| {
@@ -206,6 +220,7 @@ fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
         match event {
             CollectionEvent::Selection { change, .. } => apply(&mut act.app.selected, change),
             CollectionEvent::Toggle(EditEvent::Set { after, .. }) if act.app.parts => act.app.eyes[after.key] = after.on,
+            CollectionEvent::Rename(EditEvent::Commit { after, .. }) => *act.app.names[after.key] = after.name,
             _ => {}
         }
     });
@@ -232,6 +247,7 @@ fn harness_of(n: usize, view: Vec2, props: CollectionProps, parts: bool) -> Harn
         calls: RefCell::new(Vec::new()),
         eyes: Tracked::new(vec![false; n]),
         parts,
+        names: (0..n).map(|_| Tracked::new(String::new())).collect(),
     };
     let mut h = Harness::builder().with_size(view).build_ui_state(app_ui, app);
     h.run();
@@ -495,5 +511,60 @@ fn a_press_a_part_claims_picks_nothing_and_runs_its_handler_once() {
         };
         assert_eq!(*h.state().selected, vec![4], "the thumbnail claims a modified press: no pick (n = {n})");
         assert_eq!(count(&h, "item"), 1, "and reports its click once (n = {n}): {:?}", h.state().calls);
+    }
+}
+
+#[test]
+fn the_first_press_on_an_unfocused_list_reports_focus_once_and_runs_no_list_content() {
+    for n in SIZES {
+        let mut h = harness(n, Vec2::new(300.0, 160.0));
+        let (reports, built) = {
+            let at = row_center(&h, 3);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert_eq!(*h.state().selected, vec![3], "the press picks row 3 (n = {n})");
+        assert_eq!(count(&h, "focus"), 1, "the list reports its focus once (n = {n}): {:?}", h.state().calls);
+        assert!(reports.iter().all(|report| report.band_rows == 0), "the list's content does not run (n = {n}): {reports:?}");
+        assert!(built.iter().all(|key| *key == 3), "only the picked row runs (n = {n}): {built:?}");
+    }
+}
+
+#[test]
+fn a_press_a_part_claims_focuses_the_list() {
+    for n in SIZES {
+        let mut h = harness_of(n, Vec2::new(300.0, 160.0), CollectionProps::new().select(SelectMode::Multi), true);
+        let (reports, _) = {
+            let at = part_center(&h, 3, 2.0);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert!(h.state().selected.is_empty(), "the badge claims its press: no pick (n = {n})");
+        assert_eq!(count(&h, "item"), 1, "the badge's click reaches on_event once (n = {n}): {:?}", h.state().calls);
+        assert_eq!(count(&h, "focus"), 1, "the claimed press focuses the list (n = {n}): {:?}", h.state().calls);
+        assert!(reports.iter().all(|report| report.band_rows == 0), "the list's content does not run (n = {n}): {reports:?}");
+    }
+}
+
+#[test]
+fn a_rename_commit_reaches_on_event_once_and_runs_the_renamed_row_once() {
+    for n in SIZES {
+        let props = CollectionProps::new().select(SelectMode::Multi).rename(true);
+        let mut h = harness_with(n, Vec2::new(300.0, 160.0), props);
+        press(&mut h, 2);
+        for input in Input::key_press(Key::F2, Mods::NONE) {
+            h.send(input);
+        }
+        h.run();
+        assert_eq!(count(&h, "rename-begin"), 1, "F2 opens the rename of the lead (n = {n}): {:?}", h.state().calls);
+        h.send(Input::Text("x".to_owned()));
+        h.state().built.borrow_mut().clear();
+        h.state().calls.borrow_mut().clear();
+        let [down, up] = Input::key_press(Key::Enter, Mods::NONE);
+        h.send(down);
+        let report = h.last_report().frame;
+        h.send(up);
+        let built = std::mem::take(&mut *h.state().built.borrow_mut());
+        assert_eq!(count(&h, "rename-commit"), 1, "Enter commits the rename once (n = {n}): {:?}", h.state().calls);
+        assert_eq!(*h.state().names[2], "x", "the handler applies the typed name (n = {n})");
+        assert_eq!(built, vec![2], "the renamed row runs once (n = {n}): {report:?}");
     }
 }
