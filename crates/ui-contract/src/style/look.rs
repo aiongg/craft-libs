@@ -9,37 +9,15 @@ use egui::{Color32, CornerRadius, Stroke};
 /// A colour a style builder picked from tokens. `Draw` accepts only this or `DataColor`. It has no
 /// `From<Color32>`: the one constructor is `StyleCx::color`.
 ///
-/// While a paint records, a colour resolved from a look that varies by pointer state or by the node's flag facts keeps
-/// its value in each look (rest, hover, press, under each combination of the facts) of the component or of the part
-/// whose state it was resolved in, and what `Draw` records with it is one item per look (`Item::Looks`), which the
-/// node's paint resolves from its interaction cells and facts (contract-rt 8). Arithmetic through
-/// [`StyleColor::egui`] sees only the look shown now, so the node then reruns when what it varies by flips.
+/// While a paint records, a colour resolved from a look that varies by pointer state keeps its value in each pointer
+/// look (rest, hover, press) of the component or of the part whose state it was resolved in, and what `Draw` records
+/// with it is one item per look (`Item::Looks`), which the node's paint resolves from its interaction cells
+/// (contract-rt 8). Arithmetic through [`StyleColor::egui`] sees only the look shown now, so the node then reruns
+/// when the pointer state it varies by flips. The node's paint facts pick a whole recorded paint, not a colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StyleColor {
     color: Color32,
-    looks: Option<Looks>,
-}
-
-/// The most looks a colour keeps: three pointer looks per combination of the flag facts.
-const MAX_LOOKS: usize = 3 << super::state::MAX_FLAG_FACTS;
-
-/// A colour's value in each look, and whose looks they are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Looks {
-    colors: [Color32; MAX_LOOKS],
-    count: u8,
-    of: LookOf,
-}
-
-impl Looks {
-    /// The colour in look `at`: looks recorded under fewer facts repeat for the facts they did not see.
-    fn at(&self, at: usize) -> Color32 {
-        self.colors[at % usize::from(self.count)]
-    }
-
-    fn slice(&self) -> &[Color32] {
-        &self.colors[..usize::from(self.count)]
-    }
+    looks: Option<([Color32; 3], LookOf)>,
 }
 
 impl StyleColor {
@@ -50,13 +28,11 @@ impl StyleColor {
     }
 
     /// The colour as egui paints it: a domain painter wraps it in `DataColor::new` for a document run, so it never holds
-    /// a raw channel array. A colour kept per look gives the look shown now, and the paint recording it reruns when the
-    /// pointer state or a fact it varies by flips.
+    /// a raw channel array. A colour kept per pointer look gives the look shown now, and the paint recording it reruns
+    /// when the pointer state flips.
     pub fn egui(self) -> Color32 {
-        if let Some(looks) = self.looks {
-            let (hover, press, facts) = super::state::look_varies(looks.slice());
-            super::state::note_look_read(looks.of, hover, press);
-            super::state::note_fact_read(facts);
+        if let Some((looks, of)) = self.looks {
+            super::state::note_look_read(of, looks[0] != looks[1], looks[1] != looks[2]);
         }
         self.color
     }
@@ -66,36 +42,36 @@ impl StyleColor {
         self.color
     }
 
-    /// Whose looks the colour differs between, and how many looks it keeps, if it does.
-    pub(crate) fn looks_of(self) -> Option<(LookOf, usize)> {
-        self.looks.map(|looks| (looks.of, usize::from(looks.count)))
+    /// Whose pointer looks the colour differs between, if it does.
+    pub(crate) fn looks_of(self) -> Option<LookOf> {
+        self.looks.map(|(_, of)| of)
     }
 
-    /// The colour in look `look` (an index of [`Self::looks_of`]'s looks), or with `None` as [`StyleColor::egui`]
+    /// The colour in pointer look `look` (an index of rest, hover, press), or with `None` as [`StyleColor::egui`]
     /// gives it: the code recording items per look ([`crate::primitives::items::by_look`]) passes each look.
     pub(crate) fn in_look(self, look: Option<usize>) -> Color32 {
         look.map_or_else(|| self.egui(), |look| self.at_index(look))
     }
 
-    /// The colour with `f` applied in each look.
+    /// The colour with `f` applied in each pointer look.
     pub(crate) fn map(self, f: impl Fn(Color32) -> Color32) -> Self {
-        StyleColor { color: f(self.color), looks: self.looks.map(|looks| Looks { colors: looks.colors.map(&f), ..looks }) }
+        StyleColor { color: f(self.color), looks: self.looks.map(|(looks, of)| (looks.map(&f), of)) }
     }
 
     fn at_index(self, i: usize) -> Color32 {
-        self.looks.map_or(self.color, |looks| looks.at(i))
+        self.looks.map_or(self.color, |(looks, _)| looks[i])
     }
 }
 
 /// What the looks of several colours drawn together follow: `None` when none differs between looks, the one owner
-/// they share with the most looks any of them keeps, and otherwise `None` after noting the reads, so the items record
-/// in the look shown now and the node reruns when a fact they vary by flips.
-pub(crate) fn shared_looks(colors: impl IntoIterator<Item = StyleColor>) -> Option<(LookOf, usize)> {
+/// they share, and otherwise `None` after noting the reads, so the items record in the look shown now and the node
+/// reruns when a pointer fact they vary by flips.
+pub(crate) fn shared_looks(colors: impl IntoIterator<Item = StyleColor>) -> Option<LookOf> {
     let mut colors = colors.into_iter().filter(|color| color.looks.is_some()).peekable();
-    let (of, _) = colors.peek()?.looks_of()?;
+    let of = colors.peek()?.looks_of()?;
     let rest: Vec<StyleColor> = colors.collect();
-    if rest.iter().all(|color| color.looks_of().is_some_and(|(o, _)| o == of)) {
-        return Some((of, rest.iter().filter_map(|color| color.looks_of()).map(|(_, count)| count).max().unwrap_or(3)));
+    if rest.iter().all(|color| color.looks_of() == Some(of)) {
+        return Some(of);
     }
     rest.iter().for_each(|color| {
         color.egui();
@@ -106,46 +82,37 @@ pub(crate) fn shared_looks(colors: impl IntoIterator<Item = StyleColor>) -> Opti
 impl Mix for StyleColor {
     fn mix(self, to: StyleColor, t: f32) -> StyleColor {
         let color = self.color.mix(to.color, t);
-        let (of, count) = match (self.looks_of(), to.looks_of()) {
+        let of = match (self.looks_of(), to.looks_of()) {
             (None, None) => return StyleColor { color, looks: None },
-            (Some((a, _)), Some((b, _))) if a != b => {
+            (Some(a), Some(b)) if a != b => {
                 // Looks of two owners cannot be one value per look: the blend is the look shown now.
                 self.egui();
                 to.egui();
                 return StyleColor { color, looks: None };
             }
-            (Some((of, a)), Some((_, b))) => (of, a.max(b)),
-            (Some(looks), None) | (None, Some(looks)) => looks,
+            (Some(of), _) | (_, Some(of)) => of,
         };
-        let mut colors = [Color32::TRANSPARENT; MAX_LOOKS];
-        for (i, slot) in colors.iter_mut().enumerate().take(count) {
-            *slot = self.at_index(i).mix(to.at_index(i), t);
-        }
-        StyleColor { color, looks: Some(Looks { colors, count: count as u8, of }) }
+        StyleColor { color, looks: Some(([0, 1, 2].map(|i| self.at_index(i).mix(to.at_index(i), t)), of)) }
     }
 
     fn same(self, other: StyleColor) -> bool {
         self.color.same(other.color) && self.looks == other.looks
     }
 
-    fn by_look(looks: &[StyleColor], now: usize, part: Option<u64>) -> (StyleColor, bool) {
-        let count = looks.len().min(MAX_LOOKS);
-        let mut colors = [Color32::TRANSPARENT; MAX_LOOKS];
-        for (slot, look) in colors.iter_mut().zip(&looks[..count]) {
-            *slot = look.color;
-        }
-        let varies = colors[..count].iter().any(|color| *color != colors[0]);
+    fn by_look(looks: [StyleColor; 3], now: usize, part: Option<u64>) -> (StyleColor, bool) {
+        let looks = looks.map(|look| look.color);
+        let varies = looks[0] != looks[1] || looks[1] != looks[2];
         let of = part.map_or(LookOf::Node, LookOf::Part);
-        (StyleColor { color: looks[now].color, looks: varies.then_some(Looks { colors, count: count as u8, of }) }, true)
+        (StyleColor { color: looks[now], looks: varies.then_some((looks, of)) }, true)
     }
 }
 
 impl crate::contract::MemoProps for StyleColor {
     fn key(&self, key: &mut crate::contract::MemoKey) {
         self.color.key(key);
-        if let Some(looks) = self.looks {
-            looks.slice().iter().for_each(|look| look.key(key));
-            if let LookOf::Part(part) = looks.of {
+        if let Some((looks, of)) = self.looks {
+            looks.iter().for_each(|look| look.key(key));
+            if let LookOf::Part(part) = of {
                 part.key(key);
             }
         }

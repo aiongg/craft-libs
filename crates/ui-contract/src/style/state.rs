@@ -2,7 +2,6 @@
 
 use craft_theme::{Flags, Mix, Resolve, State, StateMix, Stateful};
 use craft_ui_rt::Look;
-use smallvec::SmallVec;
 
 use crate::contract::PaintFact;
 
@@ -112,39 +111,32 @@ impl StateSet {
     /// node that takes presses, only for a look that changes with them.
     ///
     /// While a look is recorded for a node with flag facts (a band row's `SELECTED` and `LEAD`), a state set that
-    /// follows them resolves a look that depends on them under each combination of them as well, and the node's paint
-    /// resolves the value from the facts it reads; a value its type cannot hold reads the facts it varies by, and the
-    /// node reruns when one flips.
+    /// follows them notes the facts a look depends on: the value is the one their combination now gives, and the node
+    /// keeps the recorded paint for that combination; a flip to a combination it has not kept records that one
+    /// (contract-rt 8).
     pub fn resolve<T: Mix>(&self, look: &Stateful<T>) -> T {
         if look.flag_dependence(self.state, Flags::FOCUSED | Flags::FOCUS_VISIBLE) {
             note_focus_read();
         }
         let recording = recording_look();
-        let facts = if recording && self.follows { FlagFacts::now() } else { FlagFacts::default() };
-        let by_fact = facts.count > 0
-            && self.state != State::Disabled
-            && (look.flag_dependence(self.state, facts.mask) || (look.on.is_some() && facts.mask.intersects(Flags::ON)));
+        if recording && self.follows && self.state != State::Disabled {
+            let facts = FlagFacts::now();
+            let on = look.on.is_some();
+            note_fact_read(facts.bits_where(|flag| look.flag_dependence(self.state, flag) || (on && flag.intersects(Flags::ON))));
+        }
         let reads = look.pointer_dependence(self.state, self.flags);
-        if recording && (reads.hover || reads.press || by_fact) {
-            // One value per look (pointer look under each combination of the flag facts): a type the paint keeps per
-            // look (a theme colour) is resolved by the node's paint from its interaction state and facts; any other
-            // value is the one shown now, and the node reruns when a pointer fact or a fact it varies by flips.
-            let cases = if by_fact { 1usize << facts.count } else { 1 };
-            let mut looks: SmallVec<[T; 12]> = SmallVec::new();
-            for case in 0..cases {
-                let flags = if by_fact { facts.flags_in(self.flags, case) } else { self.flags };
-                let on = f32::from(u8::from(flags.intersects(Flags::ON)));
-                looks.extend(self.looks.map(|(state, t)| look.resolve(state, flags, StateMix::new(t.hover, t.press, on))));
-            }
-            let now = self.now as usize + if by_fact { 3 * usize::from(facts.now) } else { 0 };
-            let (value, kept) = T::by_look(&looks, now, self.part);
+        if recording && (reads.hover || reads.press) {
+            // One value per pointer look: a type the paint keeps per look (a theme colour) is resolved by the node's
+            // paint from its interaction state; any other value is the one shown now, and the node reruns when a
+            // pointer fact it varies by flips.
+            let looks = self.looks.map(|(state, t)| look.resolve(state, self.flags, t));
+            let (value, kept) = T::by_look(looks, self.now as usize, self.part);
             if !kept {
                 match self.part {
                     None => note_pointer_read(reads.hover, reads.press),
                     Some(_) if reads.hover || reads.press => note_part_read(),
                     Some(_) => {}
                 }
-                note_fact_read(look_varies(&looks).2);
             }
             return value;
         }
@@ -152,29 +144,10 @@ impl StateSet {
     }
 }
 
-/// Which of `looks` (three pointer looks per combination of the flag facts) differ by hover, by press and by each fact.
-pub(crate) fn look_varies<T: Mix>(looks: &[T]) -> (bool, bool, u8) {
-    let (mut hover, mut press, mut facts) = (false, false, 0u8);
-    let cases = looks.len() / 3;
-    for case in 0..cases {
-        let at = case * 3;
-        hover |= !looks[at].same(looks[at + 1]);
-        press |= !looks[at + 1].same(looks[at + 2]) || !looks[at].same(looks[at + 2]);
-        for bit in 0..cases.trailing_zeros() {
-            let with = case | 1 << bit;
-            if with != case && (0..3).any(|p| !looks[at + p].same(looks[with * 3 + p])) {
-                facts |= 1 << bit;
-            }
-        }
-    }
-    (hover, press, facts)
-}
-
-/// The most paint facts one node reads: its looks number up to `3 << MAX_FACTS`.
+/// The most paint facts one node reads: it keeps at most one recorded paint per combination of them.
 pub(crate) const MAX_FACTS: usize = 3;
 
-/// The most of them that stand for value flags, which a state set resolves its looks under (`StyleColor` keeps up to
-/// `3 << MAX_FLAG_FACTS` values).
+/// The most of them that stand for value flags (a band row's `SELECTED` and `LEAD`).
 pub(crate) const MAX_FLAG_FACTS: usize = 2;
 
 /// One paint fact of the node whose look is recorded: the fact, the value flag it stands for (the first ones only), and
@@ -210,11 +183,11 @@ impl FlagFacts {
         })
     }
 
-    /// `flags` with the flag facts set as in combination `case`.
-    fn flags_in(&self, flags: Flags, case: usize) -> Flags {
+    /// `flags` with the flag facts set as they are now.
+    fn flags_now(&self, flags: Flags) -> Flags {
         let mut flags = flags - self.mask;
         for (at, flag) in self.flags.iter().take(usize::from(self.count)).enumerate() {
-            if case >> at & 1 == 1 {
+            if self.now >> at & 1 == 1 {
                 flags |= *flag;
             }
         }
@@ -223,9 +196,14 @@ impl FlagFacts {
 
     /// The fact bits of the flags in `of`.
     fn bits_of(&self, of: Flags) -> u8 {
+        self.bits_where(|flag| of.intersects(flag))
+    }
+
+    /// The fact bits of the flag facts whose flag `f` holds for.
+    fn bits_where(&self, f: impl Fn(Flags) -> bool) -> u8 {
         let mut bits = 0;
         for (at, flag) in self.flags.iter().take(usize::from(self.count)).enumerate() {
-            if of.intersects(*flag) {
+            if f(*flag) {
                 bits |= 1 << at;
             }
         }
@@ -268,12 +246,17 @@ pub(crate) fn add_fact(fact: &PaintFact, now: impl FnOnce() -> bool) -> Option<u
 
 /// `flags` with the flag facts of the node whose look is recorded set as they are now.
 pub(crate) fn with_fact_flags(flags: Flags) -> Flags {
-    let facts = FlagFacts::now();
-    facts.flags_in(flags, usize::from(facts.now))
+    FlagFacts::now().flags_now(flags)
 }
 
-/// Notes a read of the paint facts `bits` by the look being recorded that a value could not hold. Outside a recording
-/// it does nothing.
+/// Whether paint fact `bit` of the node whose look is recorded holds now (the look records that combination).
+pub(crate) fn fact_now(bit: u8) -> bool {
+    LOOK_FACTS.with(|facts| facts.borrow().get(usize::from(bit)).is_some_and(|fact| fact.now))
+}
+
+/// Notes that the look being recorded depends on the paint facts `bits`: the node keeps it for their combination now,
+/// and a flip of one of them shows the look kept for the new combination, recorded then if it has none. Outside a
+/// recording it does nothing.
 pub(crate) fn note_fact_read(bits: u8) {
     if bits == 0 {
         return;
@@ -310,7 +293,7 @@ pub(crate) struct PointerReads {
     pub focus: bool,
     /// The hovered and pressed parts of the node, read by a part's look that a value could not hold.
     pub part: bool,
-    /// The node's paint facts (a bit per fact) read where a value could not hold them.
+    /// The node's paint facts (a bit per fact) the look depends on.
     pub facts: u8,
 }
 

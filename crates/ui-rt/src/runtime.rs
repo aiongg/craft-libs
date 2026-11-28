@@ -64,6 +64,9 @@ pub struct FrameReport {
     pub measures: u32,
     /// Runs of contract component `paint` hooks ([`crate::BuildCx::count_paint`]).
     pub paints: u32,
+    /// Looks nodes recorded alone, without a run, because a paint fact flipped to one they had not kept
+    /// ([`crate::BuildCx::count_look`]).
+    pub looks: u32,
     /// Access nodes contract runs built ([`crate::BuildCx::count_access_build`]).
     pub access_builds: u32,
     pub access_ms: f64,
@@ -105,6 +108,7 @@ pub(crate) struct Counters {
     pub(crate) scopes: u32,
     pub(crate) measures: u32,
     pub(crate) paints: u32,
+    pub(crate) looks: u32,
     pub(crate) access_builds: u32,
     pub(crate) kept: u32,
     pub(crate) band_rows: u32,
@@ -958,9 +962,11 @@ impl Runtime {
         let mut cache = std::mem::take(&mut self.text_cache);
         cache.begin(text);
         let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
+        let mut looks_checked = 0;
         for _ in 0..MAX_ROUNDS {
             self.run_calls(&mut *app);
             self.apply_marks();
+            self.mark_unheld_looks(&mut looks_checked);
             let placing = self.windows.values().any(|w| w.relayout);
             if self.tree.build_q.is_empty() && self.tree.layout_q.is_empty() && !placing {
                 break;
@@ -1019,6 +1025,7 @@ impl Runtime {
         report.scopes = self.counters.scopes;
         report.measures = self.counters.measures;
         report.paints = self.counters.paints;
+        report.looks = self.counters.looks;
         report.access_builds = self.counters.access_builds;
         report.kept = self.counters.kept;
         report.band_rows = self.counters.band_rows;
@@ -1121,6 +1128,25 @@ impl Runtime {
             }
         }
         self.store.end_pass();
+    }
+
+    /// The nodes queued for paint since `checked` (an index into the paint queue) whose kept paint lacks the look their
+    /// paint facts show now take `LOOK`, so the build round records it before the frame paints.
+    fn mark_unheld_looks(&mut self, checked: &mut usize) {
+        let queued = &self.tree.paint_q;
+        let store = &self.store;
+        let nodes = &self.tree.nodes;
+        let unheld: SmallVec<[NodeId; 4]> = queued
+            .get(*checked..)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(|id| nodes.get(id).and_then(|n| n.element.as_ref()).is_some_and(|el| !el.paint_holds(store)))
+            .collect();
+        *checked = queued.len();
+        for id in unheld {
+            self.tree.mark_look(id);
+        }
     }
 
     fn damage_touched_images(&mut self) {
