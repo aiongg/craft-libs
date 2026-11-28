@@ -426,6 +426,43 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     assert_eq!(access[0], access[1], "a footer click builds and patches the same access nodes at 20 and 600 layers");
 }
 
+/// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
+/// layer) and is selected, so each click runs the new row and the row it deselects, and the edge node once; the frame
+/// after a click runs the new thumbnail alone. The same nodes at 20 and 600 layers.
+#[test]
+fn repeated_footer_clicks_run_the_new_row_and_the_row_they_deselect_at_any_length() {
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let target = h.get_by_label(NEW_LAYER);
+        let mut clicks = Vec::new();
+        for k in 0..3 {
+            let _ = (take_row_runs(), edge_runs());
+            let added = click(&mut h, target.clone());
+            let mut built = take_row_runs();
+            let edges = edge_runs();
+            let next = h.step_dt(FRAME);
+            assert_eq!(h.state().doc.layers.len() as u32, n + 1 + k, "N={n}: click {k} adds one layer");
+            let mut expect = vec![layer(n + 1 + k)];
+            if k > 0 {
+                expect.push(layer(n + k));
+            }
+            built.sort_unstable();
+            expect.sort_unstable();
+            assert_eq!(built, expect, "N={n}: click {k} runs the new row and the row it deselects: {added:?}");
+            assert_eq!(edges, 1, "N={n}: click {k} runs the edge node once for the moved lines");
+            // The new layer's thumbnail lands in the next frame: the thumbnail is the one component that runs, reached
+            // through the new row's view (its nearest restart root); no other row's view runs.
+            assert_eq!((next.frame.restarts, next.frame.runs), (1, 1), "N={n}: the frame after click {k} runs the new thumbnail alone: {next:?}");
+            let reached = take_row_runs();
+            assert!(reached.iter().all(|&row| row == layer(n + 1 + k)), "N={n}: the frame after click {k} reaches only the new row: {reached:?}");
+            clicks.push((added.frame.runs, added.frame.restarts, added.frame.rounds, added.frame.access_rebuilds));
+        }
+        counts.push(clicks);
+    }
+    assert_eq!(counts[0], counts[1], "repeated footer clicks run the same nodes at 20 and 600 layers");
+}
+
 /// The texts the text engine shaped in a click on `target` (hover, press and release, one step each) and the two
 /// steps after it.
 fn click_layouts(h: &mut Harness<App>, target: &Target) -> u32 {
