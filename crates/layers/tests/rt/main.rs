@@ -402,7 +402,7 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
     // rects; their places in the set move on their kept access nodes, patched in place. The row under the new one
     // gains its first edge line, whose band its paint reads from its cursor memo. So the click runs the new row alone
-    // and builds no access node of another, and each moved row sends one access node.
+    // and builds no access node of another.
     let mut runs = Vec::new();
     let mut access = Vec::new();
     let mut visits = Vec::new();
@@ -428,9 +428,6 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
         assert!(added.frame.access_patches + 1 >= rows, "N={n}: the places of the {rows} rows in view are patched: {added:?}");
         assert!(added.frame.access_rebuilds < rows / 2 + 2, "N={n}: no access node of a row that stays is built: {added:?}");
-        // A band row's view places the row and has no access node of its own: each moved row of the band (the rows in
-        // view and the overscan, twice as many) sends its row's node alone.
-        assert!(added.frame.access_nodes <= 2 * rows + 6, "N={n}: one access node per moved band row: {added:?}");
         // The update visits the path to the rows and each moved band row's nodes (its view, the row, its thumbnail's
         // view and the thumbnail) while the row is in view; a band row out of view is left out at its view.
         assert!(added.frame.access_visits <= 5 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");

@@ -76,9 +76,6 @@ pub(crate) struct Node {
     /// to its owners, and the build pass runs it through [`crate::Element::restart`] with the lent app, whose type this
     /// is (`()`: any app).
     pub(crate) restart: Option<std::any::TypeId>,
-    /// It has no access node: its children join its parent's, placed with its offset
-    /// ([`crate::BuildCx::access_transparent`]).
-    pub(crate) access_transparent: bool,
     /// It gets [`crate::Event::Hover`] when the pointer enters or leaves it
     /// ([`crate::BuildCx::hover_events`]).
     pub(crate) hover_events: bool,
@@ -169,7 +166,6 @@ impl Node {
             layered: Vec::new(),
             inline: false,
             restart: None,
-            access_transparent: false,
             hover_events: false,
             keeps_focus: false,
             takes_released_focus: false,

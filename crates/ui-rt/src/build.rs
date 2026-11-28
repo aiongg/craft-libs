@@ -912,15 +912,6 @@ impl BuildCx<'_> {
         }
     }
 
-    /// This node has no access node of its own: its children join its parent's access node, placed with its offset, and
-    /// a move of it moves their access nodes. Out of view it is left out with them. For a node that only places what
-    /// it shows (a collection's band row view), so a move sends no container node per row.
-    pub fn access_transparent(&mut self) {
-        if let Some(node) = self.rt.tree.nodes.get_mut(&self.node) {
-            node.access_transparent = true;
-        }
-    }
-
     /// The type of the app the host lends for this frame (`()` when it lends none).
     pub fn lent_type(&self) -> std::any::TypeId {
         self.rt.lent

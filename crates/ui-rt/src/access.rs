@@ -333,7 +333,7 @@ impl Runtime {
                 count: AccessCount::default(),
             };
             let mut kids = AccessIds::new();
-            self.walk_access(root, Vec2::ZERO, Rect::from_min_size(Pos2::ZERO, viewport), true, (full, Lift::NONE), &mut walk, &mut kids);
+            self.walk_access(root, Vec2::ZERO, Rect::from_min_size(Pos2::ZERO, viewport), true, full, &mut walk, &mut kids);
             let count = walk.count;
             self.counters.access_visits += count.visits;
             self.counters.access_rebuilds += count.rebuilds;
@@ -374,12 +374,10 @@ impl Runtime {
     }
 
     /// Visits `id`'s subtree and appends the access ids it contributes to its parent's children
-    /// to `kids`: its own when it is in the tree, or, for a layer node or a node transparent in the
-    /// access tree ([`crate::BuildCx::access_transparent`]), which have no access node, those of its
-    /// children. With `deep` (a full update, or a node above whose place, size, clip or inclusion
-    /// changed) every node under `id` is visited; otherwise only the nodes on a path to work
-    /// (`below`), and each other child adds what it sent. `lift` is the offset of the transparent
-    /// nodes between `id` and its access parent, which its access node is placed with.
+    /// to `kids`: its own when it is in the tree, or, for a layer node (which has no access node),
+    /// those of its children. With `deep` (a full update, or a node above whose place, size, clip or
+    /// inclusion changed) every node under `id` is visited; otherwise only the nodes on a path to
+    /// work (`below`), and each other child adds what it sent.
     #[allow(clippy::too_many_arguments)]
     fn walk_access(
         &mut self,
@@ -387,7 +385,7 @@ impl Runtime {
         parent_origin: Vec2,
         parent_clip: Rect,
         parent_included: bool,
-        (deep, lift): (bool, Lift),
+        deep: bool,
         walk: &mut Walk<'_>,
         kids: &mut AccessIds,
     ) {
@@ -404,7 +402,7 @@ impl Runtime {
             let deep = deep || walk.deep.contains(&id);
             let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
             for child in children {
-                self.walk_access(child, origin, parent_clip, parent_included, (deep, Lift::NONE), walk, kids);
+                self.walk_access(child, origin, parent_clip, parent_included, deep, walk, kids);
             }
             if let Some(n) = self.tree.nodes.get_mut(&id) {
                 n.access.below = false;
@@ -422,45 +420,25 @@ impl Runtime {
             }
             return;
         }
-        if n.access_transparent {
-            // Its children join its access parent's, placed with its offset: a move of it moves their access nodes.
-            // Out of view it is left out with them, as a node with its own access node is.
-            let placed = lift.moved || walk.deep.contains(&id);
-            let lift = Lift { by: lift.by + n.frame.offset, moved: placed };
-            let clip = match n.frame.clip {
-                Some(c) => parent_clip.intersect(c.rect.translate(origin)),
-                None => parent_clip,
-            };
-            let deep = deep || placed || included != was;
-            let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
-            for child in children {
-                self.walk_access(child, origin, clip, included, (deep, lift), walk, kids);
-            }
-            if let Some(n) = self.tree.nodes.get_mut(&id) {
-                n.access.below = false;
-                n.access.included = included;
-            }
-            return;
-        }
         let clip = match n.frame.clip {
             Some(c) => parent_clip.intersect(c.rect.translate(origin)),
             None => parent_clip,
         };
-        let placed = lift.moved || walk.deep.contains(&id);
+        let placed = walk.deep.contains(&id);
         // A patch changes the node's own bounds or state, never its sub-nodes, which lie in its space.
         let (mut changed, mut subs_changed) = (false, false);
         if included {
             if walk.full || !was || walk.dirty.contains(&id) || n.access.node.is_none() {
-                (changed, subs_changed) = self.rebuild_access(walk.window, id, lift.by);
+                (changed, subs_changed) = self.rebuild_access(walk.window, id);
                 walk.count.rebuilds += 1;
             } else if placed || walk.patch.contains(&id) {
-                match self.patch_access(id, walk.patch.contains(&id), lift.by) {
+                match self.patch_access(id, walk.patch.contains(&id)) {
                     Some(patched) => {
                         changed = patched;
                         walk.count.patches += u32::from(patched);
                     }
                     None => {
-                        (changed, subs_changed) = self.rebuild_access(walk.window, id, lift.by);
+                        (changed, subs_changed) = self.rebuild_access(walk.window, id);
                         walk.count.rebuilds += 1;
                     }
                 }
@@ -471,7 +449,7 @@ impl Runtime {
         let children: SmallVec<[NodeId; 16]> = self.tree.nodes.get(&id).map(|n| n.children.iter().copied().collect()).unwrap_or_default();
         let mut own_kids = AccessIds::new();
         for child in children {
-            self.walk_access(child, origin, clip, included, (deep, Lift::NONE), walk, &mut own_kids);
+            self.walk_access(child, origin, clip, included, deep, walk, &mut own_kids);
         }
 
         let Some(n) = self.tree.nodes.get_mut(&id) else {
@@ -513,7 +491,7 @@ impl Runtime {
     /// update does not visit.
     fn sent_ids(&self, id: NodeId, kids: &mut AccessIds) {
         let Some(n) = self.tree.nodes.get(&id) else { return };
-        if matches!(n.role, NodeRole::Layer(_)) || n.access_transparent {
+        if let NodeRole::Layer(_) = n.role {
             for &child in &n.children {
                 self.sent_ids(child, kids);
             }
@@ -525,10 +503,10 @@ impl Runtime {
     /// Patches `id`'s kept access node in place: its bounds and transform, and, with `element`
     /// (its owner asked, [`crate::BuildCx::patch_access_of`]), what the element patches. Returns
     /// whether the node changed, or `None` when nothing is kept or the element cannot patch it.
-    fn patch_access(&mut self, id: NodeId, element: bool, lift: Vec2) -> Option<bool> {
+    fn patch_access(&mut self, id: NodeId, element: bool) -> Option<bool> {
         let n = self.tree.nodes.get_mut(&id)?;
         let mut node = n.access.node.take()?;
-        let mut changed = place_access(&mut node, n.frame.size, n.frame.offset + lift);
+        let mut changed = place_access(&mut node, n.frame.size, n.frame.offset);
         if element {
             match n.element.as_ref().and_then(|e| e.patch_access(&mut node)) {
                 Some(patched) => changed |= patched,
@@ -544,7 +522,7 @@ impl Runtime {
 
     /// Asks the element for its access node; returns whether it or its sub-nodes differ from the last ones, and
     /// whether the sub-nodes do.
-    fn rebuild_access(&mut self, window: WindowId, id: NodeId, lift: Vec2) -> (bool, bool) {
+    fn rebuild_access(&mut self, window: WindowId, id: NodeId) -> (bool, bool) {
         let Runtime { tree, store, windows, .. } = self;
         let Some(access) = windows.get_mut(&window).map(|w| &mut w.access) else { return (false, false) };
         let Some(n) = tree.nodes.get(&id) else {
@@ -568,7 +546,7 @@ impl Runtime {
         }
         let role = if n.role == NodeRole::WindowRoot { Role::Window } else { Role::GenericContainer };
         let mut node = own.unwrap_or_else(|| Node::new(role));
-        place_access(&mut node, n.frame.size, n.frame.offset + lift);
+        place_access(&mut node, n.frame.size, n.frame.offset);
         for s in &subs {
             access.subs.insert(sub_id(id, s.key).0, (id, s.key));
         }
@@ -608,7 +586,7 @@ impl Runtime {
             return;
         };
         let origin = parent_origin + n.frame.offset;
-        if matches!(n.role, NodeRole::Layer(_)) || n.access_transparent {
+        if let NodeRole::Layer(_) = n.role {
             for &child in &n.children {
                 self.snapshot(child, origin, out);
             }
@@ -655,18 +633,6 @@ struct AccessCount {
     visits: u32,
     rebuilds: u32,
     patches: u32,
-}
-
-/// The transparent nodes between a node and its access parent: their summed offset, and whether one of them moved, so
-/// the node's access node moves although its own place held.
-#[derive(Clone, Copy)]
-struct Lift {
-    by: Vec2,
-    moved: bool,
-}
-
-impl Lift {
-    const NONE: Lift = Lift { by: Vec2::ZERO, moved: false };
 }
 
 /// Writes a node's bounds (its own rect) and transform (its offset) into `node`; returns whether
