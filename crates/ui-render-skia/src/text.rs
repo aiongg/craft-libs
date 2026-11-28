@@ -86,6 +86,8 @@ pub struct SkiaText {
     /// family's faces, each registered under its own name.
     stack: Option<FontStack>,
     stack_generation: u64,
+    /// Moves at each face installed or taken out.
+    face_generation: u64,
     /// The typefaces registered by name: the stack's faces and those its sources found.
     typefaces: HashMap<String, Typeface>,
     /// The faces the stack's sources found, per family, after the family's own.
@@ -123,6 +125,7 @@ impl SkiaText {
             installed: Vec::new(),
             stack: None,
             stack_generation: 0,
+            face_generation: 0,
             typefaces: HashMap::new(),
             found: HashMap::new(),
             asked: HashSet::new(),
@@ -368,6 +371,7 @@ impl TextEngine for SkiaText {
         self.sync();
         self.installed.retain(|kept| kept.family != face.family);
         self.installed.push(face);
+        self.face_generation += 1;
         true
     }
 
@@ -382,6 +386,7 @@ impl TextEngine for SkiaText {
         let removed = self.installed.len() != before;
         if removed {
             self.register_all();
+            self.face_generation += 1;
         }
         removed
     }
@@ -399,6 +404,10 @@ impl TextEngine for SkiaText {
 
     fn stack_generation(&self) -> u64 {
         self.stack_generation
+    }
+
+    fn face_generation(&self) -> u64 {
+        self.face_generation
     }
 
     fn stack(&self) -> Option<&FontStack> {
@@ -432,6 +441,7 @@ impl TextEngine for SkiaText {
             size,
             baseline,
             lines,
+            ink: None,
         }
     }
 

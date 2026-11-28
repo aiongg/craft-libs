@@ -24,6 +24,7 @@ use crate::paint::paint_pass;
 use crate::platform::{Cursor, ImeRequest, PlatformEvent, WindowCommand, WindowEvent, WindowSpec};
 use crate::state::{Access, Reads, SourceReads, State, Store, Writes};
 use crate::text::TextEngine;
+use crate::text_cache::{CachedText, TextCache};
 use crate::tree::{Node, Role, Tree};
 use crate::window::{Env, Window, WindowGeometry, Windows};
 
@@ -59,6 +60,8 @@ pub struct FrameReport {
     pub access_ms: f64,
     /// Nodes in the frame's `TreeUpdate`s.
     pub access_nodes: u32,
+    /// Texts the engine shaped: layouts asked for that the runtime's text cache did not hold.
+    pub text_layouts: u32,
 }
 
 #[derive(Default)]
@@ -122,6 +125,8 @@ pub struct Runtime {
     shared: Shared,
     pub(crate) windows: Windows,
     pub(crate) images: ImageStore,
+    /// Layouts kept across frames for every text the frame's engine shapes.
+    text_cache: TextCache,
     pub(crate) counters: Counters,
     pub(crate) version_clock: u64,
     /// The step's input time in seconds; every event of a step shares it.
@@ -196,6 +201,7 @@ impl Runtime {
             shared,
             windows: Windows::new(),
             images: ImageStore::default(),
+            text_cache: TextCache::default(),
             counters: Counters::default(),
             version_clock: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed) << 32,
             time: 0.0,
@@ -864,6 +870,9 @@ impl Runtime {
             self.dismiss_away(None);
         }
         let mut held = Vec::new();
+        let mut cache = std::mem::take(&mut self.text_cache);
+        cache.begin(text);
+        let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
         for _ in 0..MAX_ROUNDS {
             self.apply_marks();
             let placing = self.windows.values().any(|w| w.relayout);
@@ -880,6 +889,8 @@ impl Runtime {
             place_layers(self, text);
             report.layout_ms += ms(t);
         }
+        report.text_layouts = cache.end();
+        self.text_cache = cache;
         for run in self.store.take_unread(|node| self.tree.nodes.contains_key(&node)) {
             run();
         }

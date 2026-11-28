@@ -86,7 +86,7 @@ impl<'f> FrameServices<'f> {
 }
 
 fn empty_layout() -> RtLayout {
-    RtLayout { handle: craft_ui_rt::TextHandle::new(Arc::new(())), size: Vec2::ZERO, baseline: 0.0, lines: 0 }
+    RtLayout { handle: craft_ui_rt::TextHandle::new(Arc::new(())), size: Vec2::ZERO, baseline: 0.0, lines: 0, ink: None }
 }
 
 impl Services for FrameServices<'_> {
@@ -392,7 +392,7 @@ impl<'a> Canvas<'a> {
 
     /// Records a laid-out text turned by `angle` radians (clockwise on screen) about its top-left corner `pos`.
     pub fn text_turned(&self, layout: &RtLayout, pos: Pos2, angle: f32) {
-        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color: None, highlight: None, angle });
+        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color: layout.ink, highlight: None, angle });
     }
 
     /// Records `image` in `rect`, its part `uv`, multiplied by `tint`.
@@ -414,8 +414,8 @@ impl<'a> Canvas<'a> {
             return;
         }
         match item {
-            // A text keeps its layout's colours: the fade composites it.
-            Item::Text { color: None, .. } => {
+            // A text keeps its layout's colours (its underline, its background): the fade composites it.
+            Item::Text { .. } => {
                 self.push(Item::PushOpacity { opacity, bounds: item.ink().unwrap_or(Rect::NOTHING) });
                 self.push(item);
                 self.push(Item::PopOpacity);

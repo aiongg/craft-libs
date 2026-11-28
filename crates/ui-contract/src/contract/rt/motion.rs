@@ -374,10 +374,10 @@ fn blend_item(a: &Item, b: &Item, t: f32) -> Option<Item> {
             Item::Text { origin: oa, size: sa, color: ca, highlight: ha, angle: aa, .. },
             Item::Text { layout, origin: ob, size: sb, color: cb, highlight: hb, angle: ab },
         ) if oa == ob && sa == sb && ha == hb && aa == ab => {
+            // Else the later layout stands for both, in its colour.
             let color = match (ca, cb) {
                 (Some(a), Some(b)) => Some(mix_rgba(*a, *b, t)),
-                (a, b) if a == b => *a,
-                _ => return None,
+                _ => *cb,
             };
             Item::Text { layout: layout.clone(), origin: *ob, size: *sb, color, highlight: hb.clone(), angle: *ab }
         }

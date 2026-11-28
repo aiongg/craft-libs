@@ -292,6 +292,73 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
 }
 
+/// The texts the text engine shaped in a click on `target` (hover, press and release, one step each) and the two
+/// steps after it.
+fn click_layouts(h: &mut Harness<App>, target: &Target) -> u32 {
+    let mut laid = h.hover(target).last_report().frame.text_layouts;
+    laid += h.press(target).last_report().frame.text_layouts;
+    laid += h.release(target).last_report().frame.text_layouts;
+    for _ in 0..2 {
+        laid += h.step_dt(FRAME).frame.text_layouts;
+    }
+    laid
+}
+
+/// A select shapes none of the texts its rows paint: the selected row's label is the kept layout, drawn in the
+/// selection's ink. What it still shapes is the whole label each running row's measure step lays out for its ideal
+/// width, once per running row, which no display list holds from one interaction to the next.
+#[test]
+fn a_select_shapes_no_painted_text() {
+    let mut laid = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let selects: Vec<u32> = ["Layer 3", "Layer 5"]
+            .iter()
+            .map(|label| {
+                let target = row(&h, label);
+                click_layouts(&mut h, &target)
+            })
+            .collect();
+        assert_eq!(h.state().tree.selection.active, Some(5), "N={n}: the clicks select Layer 5");
+        assert!(selects[0] <= 1, "N={n}: selecting Layer 3 shapes at most its row's whole label: {selects:?}");
+        assert!(selects[1] <= 2, "N={n}: moving the selection shapes at most the whole labels of the two rows it runs: {selects:?}");
+        laid.push(selects);
+    }
+    assert_eq!(laid[0], laid[1], "a select shapes the same texts at 20 and 600 layers");
+}
+
+#[test]
+fn a_rename_keystroke_lays_out_one_text() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = row(&h, "Layer 4");
+        h.click(&target);
+        h.key_press(Key::F2);
+        h.settle();
+        h.type_text("S");
+        let mut laid = h.type_text("k").last_report().frame.text_layouts;
+        laid += h.step_dt(FRAME).frame.text_layouts;
+        assert_eq!(laid, 1, "N={n}: a typed character shapes the field's new text and nothing else");
+    }
+}
+
+/// A row run shapes each layout of its label once, not once per measure and per paint look: the whole label its
+/// measure step lays out and the label cut to its room that it paints.
+#[test]
+fn a_row_run_shapes_each_layout_of_its_label_once() {
+    let mut laid = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
+        let mut renamed = h.step_dt(FRAME).frame.text_layouts;
+        renamed += h.step_dt(FRAME).frame.text_layouts;
+        let _ = row(&h, "Renamed");
+        assert!((1..=2).contains(&renamed), "N={n}: the renamed row shapes its new label whole and cut to its room, once each: {renamed}");
+        laid.push(renamed);
+    }
+    assert_eq!(laid[0], laid[1], "a row run shapes the same texts at 20 and 600 layers");
+}
+
 #[test]
 fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
     // The press runs the list once (it takes the press), which builds the band; the rounds after it mark only the

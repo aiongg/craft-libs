@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use craft_theme::Tokens;
 use emath::Vec2;
-use smallvec::SmallVec;
 
 use crate::geom::Constraints;
 use crate::id::{NodeId, WindowId};
@@ -22,9 +21,6 @@ pub struct LayoutCx<'a> {
     rt: &'a mut Runtime,
     text: &'a mut dyn TextEngine,
     node: NodeId,
-    /// The texts the node's previous layout shaped, and those this one has asked for so far.
-    last: SmallVec<[ShapedText; 2]>,
-    shaped: SmallVec<[ShapedText; 2]>,
 }
 
 impl Reads for LayoutCx<'_> {
@@ -91,19 +87,13 @@ impl LayoutCx<'_> {
         set_offset(self.rt, child, offset);
     }
 
-    /// Shapes text at the current scale. Reading the scale and the font stack's generation
-    /// records the reads, so a scale or stack change lays this node out again. The node's
-    /// previous layout shaped the same text at the same scale and stack in the same place of its
-    /// call order: that shaping is reused.
+    /// Shapes text at the current scale, through the runtime's text cache. Reading the scale and
+    /// the font stack's generation records the reads, so a scale or stack change lays this node
+    /// out again.
     pub fn text_layout(&mut self, spec: &TextSpec) -> TextLayout {
         let scale = self.scale();
-        let stack = self.env().text_stack.get(self);
-        let layout = match self.last.get(self.shaped.len()) {
-            Some((last, at, of, layout)) if *at == scale && *of == stack && last == spec => layout.clone(),
-            _ => self.text.layout(spec, scale),
-        };
-        self.shaped.push((spec.clone(), scale, stack, layout.clone()));
-        layout
+        let _ = self.env().text_stack.get(self);
+        self.text.layout(spec, scale)
     }
 
     pub fn text_engine(&mut self) -> &mut dyn TextEngine {
@@ -121,9 +111,6 @@ fn set_offset(rt: &mut Runtime, id: NodeId, offset: Vec2) {
     }
 }
 
-/// A text a layout shaped: its spec, the scale and stack generation it was shaped at, and the layout.
-pub(crate) type ShapedText = (TextSpec, f32, u64, TextLayout);
-
 pub(crate) fn layout_node(rt: &mut Runtime, text: &mut dyn TextEngine, id: NodeId, c: Constraints) -> Vec2 {
     let Some(node) = rt.tree.nodes.get_mut(&id) else {
         return Vec2::ZERO;
@@ -137,10 +124,8 @@ pub(crate) fn layout_node(rt: &mut Runtime, text: &mut dyn TextEngine, id: NodeI
     node.constraints = Some(c);
     let window = node.window;
     rt.layout_wakes.retain(|&(n, _)| n != id);
-    let last = rt.tree.nodes.get_mut(&id).map(|n| std::mem::take(&mut n.texts)).unwrap_or_default();
-    let mut cx = LayoutCx { rt: &mut *rt, text, node: id, last, shaped: SmallVec::new() };
+    let mut cx = LayoutCx { rt: &mut *rt, text, node: id };
     let size = c.constrain(el.layout(&mut cx, c));
-    let shaped = cx.shaped;
     let boundary = c.is_tight() || el.relayout_boundary();
     rt.counters.laid_out += 1;
     if let Some(w) = rt.windows.get_mut(&window) {
@@ -151,7 +136,6 @@ pub(crate) fn layout_node(rt: &mut Runtime, text: &mut dyn TextEngine, id: NodeI
         return size;
     };
     node.element = Some(el);
-    node.texts = shaped;
     node.dirty.remove(Dirty::LAYOUT);
     node.boundary = boundary || fixed_parent;
     if node.frame.size != size {
