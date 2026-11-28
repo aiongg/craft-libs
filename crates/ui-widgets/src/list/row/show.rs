@@ -467,22 +467,23 @@ impl Component for ListRow<'_> {
         // A drag handle is no button: its name is part of the row's description, as a mark's is.
         let handle = |part: &TrailingPart| self.drag_at(RowDragSpot::Trailing(*part)).is_some();
         let icons = self.trailing.iter().filter_map(|trailing| match &trailing.item {
-            TrailingItem::Icon { name, .. } | TrailingItem::Text { name: Some(name), .. } => Some(name.as_str().to_owned()),
-            TrailingItem::Part { part, name, .. } if handle(part) => Some(name.as_str().to_owned()),
+            TrailingItem::Icon { name, .. } | TrailingItem::Text { name: Some(name), .. } => Some(name.as_str()),
+            TrailingItem::Part { part, name, .. } if handle(part) => Some(name.as_str()),
             _ => None,
         });
         let percent = self.progress.map(|fraction| cx.format().percent(f64::from(Progress::clamped(fraction)), 0));
-        let described: Vec<String> = self
-            .clipped
-            .then(|| words.clipped.as_str().to_owned())
-            .into_iter()
-            .chain(self.common.description.clone())
-            .chain(self.lines.as_ref().filter(|_| self.line_limit.is_some()).map(|text| text.text().into_owned()))
-            .chain(percent)
-            .chain(icons)
-            .collect();
+        let lines = self.lines.as_ref().filter(|_| self.line_limit.is_some()).map(|text| text.text());
+        // The pieces joined in one string, without a copy of each.
+        let mut described = String::new();
+        let pieces = self.clipped.then(|| words.clipped.as_str()).into_iter().chain(self.common.description.as_deref()).chain(lines.as_deref());
+        for piece in pieces.chain(percent.as_deref()).chain(icons) {
+            if !described.is_empty() {
+                described.push_str(", ");
+            }
+            described.push_str(piece);
+        }
         if !described.is_empty() {
-            access.description(described.join(", "));
+            access.description(described);
         }
         if let (Some(active), Some(text)) = (&self.active, &self.active_description) {
             access.describe_while(active.clone(), text.as_str());

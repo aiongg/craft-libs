@@ -32,6 +32,10 @@ use craft_ui_platform_headless::{Contact, Input};
 use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, StepReport, Vec2};
 use std::collections::HashMap;
 
+/// Counts allocations, so a trial can count those of its own frames (`alloc::thread_allocations`).
+#[global_allocator]
+static ALLOC: craft_ui_test_kit::rt::alloc::CountingAlloc = craft_ui_test_kit::rt::alloc::CountingAlloc;
+
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
 /// The default footer's New Layer button.
@@ -461,7 +465,9 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 /// new thumbnail's view alone. The same nodes at 20 and 600 layers.
 #[test]
 fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
+    use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
     let mut counts = Vec::new();
+    let mut allocated = Vec::new();
     for n in [20u32, 600] {
         let mut h = panel(n as usize);
         let target = h.get_by_label(NEW_LAYER);
@@ -470,7 +476,9 @@ fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
             let _ = take_row_runs();
             h.press(&target);
             let pressed = h.last_report();
+            let before = thread_allocations();
             h.release(&target);
+            let allocations = thread_allocations() - before;
             let added = h.last_report();
             let mut built = take_row_runs();
             let next = h.step_dt(FRAME);
@@ -491,10 +499,19 @@ fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
             // holds besides those is the same at any length.
             let sent = added.frame.access_nodes - added.frame.access_patches;
             clicks.push((added.frame.runs, added.frame.restarts, added.frame.rounds, added.frame.access_rebuilds, sent));
+            allocated.push(allocations);
         }
         counts.push(clicks);
     }
     assert_eq!(counts[0], counts[1], "repeated footer clicks run the same nodes at 20 and 600 layers");
+    // What an add allocates is the new row's and the edit's, nothing per layer: the display order the edit walks again
+    // fills vectors that grow a few more times at 600 layers.
+    assert!(installed(), "the rt binary installs the counting allocator");
+    let more_layers = 600 - 20;
+    for k in 0..3 {
+        let more = allocated[3 + k].saturating_sub(allocated[k]);
+        assert!(more * 16 < more_layers, "click {k} allocates nothing per layer: {allocated:?}");
+    }
 }
 
 #[test]

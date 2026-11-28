@@ -457,6 +457,12 @@ impl LayerTree for FakeLayers {
         self.layer(id).map(|layer| layer.info.clone()).unwrap_or_else(|| LayerInfo::new(String::new(), LayerKind::Pixel))
     }
 
+    /// Read from the layer in place, as an app's tree answers it: the display order asks it of every layer at each
+    /// tree edit.
+    fn shows_thumbnail(&self, id: &u32) -> bool {
+        self.layer(id).is_none_or(|layer| !(layer.info.kind == LayerKind::Artboard && layer.info.masks.is_empty()))
+    }
+
     /// The app's own answers for Empty, Not Empty and Missing ([`empty`](Self::empty),
     /// [`missing`](Self::missing)); the generic rule for the rest.
     fn listed(&self, id: &u32, filter: &LayerFilter) -> bool {

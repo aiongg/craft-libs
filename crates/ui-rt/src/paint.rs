@@ -473,8 +473,8 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
             node.element = Some(el);
             node.frame.content_ink = content.ink();
             node.frame.overlay_ink = overlay.ink();
-            node.frame.content = Arc::new(content);
-            node.frame.overlay = Arc::new(overlay);
+            node.frame.content = content.into_shared();
+            node.frame.overlay = overlay.into_shared();
             node.frame.clip = clip;
             node.frame.opacity = opacity;
             node.frame.version = version;

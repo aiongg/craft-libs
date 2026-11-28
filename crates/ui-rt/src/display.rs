@@ -374,6 +374,15 @@ impl DisplayList {
         self.items.is_empty()
     }
 
+    /// `self` as a kept list: every empty list is one shared allocation, so a node that paints nothing in a part (most
+    /// overlays, a view's content) allocates nothing for it.
+    pub fn into_shared(self) -> Arc<DisplayList> {
+        thread_local! {
+            static EMPTY: Arc<DisplayList> = Arc::new(DisplayList::default());
+        }
+        if self.items.is_empty() { EMPTY.with(Arc::clone) } else { Arc::new(self) }
+    }
+
     /// The union of the items' [`Item::ink`]; `None` when nothing paints.
     pub fn ink(&self) -> Option<Rect> {
         self.items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b))

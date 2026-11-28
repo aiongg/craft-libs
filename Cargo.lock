@@ -3472,6 +3472,7 @@ dependencies = [
  "craft-ui-patterns",
  "craft-ui-platform-headless",
  "craft-ui-rt",
+ "craft-ui-test-kit",
  "egui",
  "serde",
  "serde_json",
