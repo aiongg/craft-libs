@@ -52,6 +52,9 @@ pub struct InlineState {
     /// It carried `DELIVER`: its retained instance queued an output that its `show()` returns in this build
     /// ([`crate::EventCx::request_delivery`]).
     pub deliver: bool,
+    /// It carried `LOOK`: its kept paint lacks the look its paint facts show now, which it records in this build
+    /// without running its hooks ([`crate::Element::paint_holds`]).
+    pub look: bool,
 }
 
 /// What a build does with the node's children it does not reach.
@@ -69,7 +72,7 @@ enum Leave {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyedChild {
     pub node: NodeId,
-    /// It is marked or holds a delivery, or a node it owns is: the build must reach it.
+    /// It is marked, holds a delivery or lacks a look, or a node it owns is: the build must reach it.
     pub on_path: bool,
 }
 
@@ -505,9 +508,11 @@ impl BuildCx<'_> {
         state.marked = node.dirty.has(Dirty::BUILD);
         state.path = node.dirty.has(Dirty::PATH);
         state.deliver = node.dirty.has(Dirty::DELIVER);
+        state.look = node.dirty.has(Dirty::LOOK);
         node.dirty.remove(Dirty::BUILD);
         node.dirty.remove(Dirty::PATH);
         node.dirty.remove(Dirty::DELIVER);
+        node.dirty.remove(Dirty::LOOK);
         let old = std::mem::take(&mut node.children);
         let old_layered = std::mem::take(&mut node.layered);
         let text = self.text.as_deref_mut().map(|t| -> &mut dyn TextEngine { t });
@@ -564,6 +569,7 @@ impl BuildCx<'_> {
             marked: node.dirty.has(Dirty::BUILD),
             path: node.dirty.has(Dirty::PATH),
             deliver: node.dirty.has(Dirty::DELIVER),
+            look: node.dirty.has(Dirty::LOOK),
         };
         Some(Peek { node: id, local, state })
     }
@@ -587,7 +593,10 @@ impl BuildCx<'_> {
     pub fn keyed_child(&self, key: impl Hash) -> Option<KeyedChild> {
         let id = self.node.child(ChildKey::Keyed(hash_key(&key), 0));
         let node = self.rt.tree.nodes.get(&id).filter(|node| node.inline && node.parent == Some(self.node))?;
-        Some(KeyedChild { node: id, on_path: node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER) })
+        Some(KeyedChild {
+            node: id,
+            on_path: node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER) || node.dirty.has(Dirty::LOOK),
+        })
     }
 
     /// Keeps the inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, as it is and without
@@ -619,6 +628,7 @@ impl BuildCx<'_> {
             marked: node.dirty.has(Dirty::BUILD),
             path: node.dirty.has(Dirty::PATH),
             deliver: node.dirty.has(Dirty::DELIVER),
+            look: node.dirty.has(Dirty::LOOK),
         };
         Some(Peek { node: id, local, state })
     }
@@ -875,7 +885,12 @@ impl BuildCx<'_> {
         self.rt.counters.access_builds += 1;
     }
 
-    /// Counts a contract component the build reached that held its outputs, or a band row kept unbuilt.
+    /// Counts a look a contract component recorded alone, without a run ([`crate::Element::paint_holds`]).
+    pub fn count_look(&mut self) {
+        self.rt.counters.looks += 1;
+    }
+
+    /// Counts a contract component that held its outputs, or a band row its collection kept unbuilt.
     pub fn count_kept(&mut self) {
         self.rt.counters.kept += 1;
     }
@@ -1123,10 +1138,12 @@ pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any
         marked: node.dirty.has(Dirty::BUILD),
         path: node.dirty.has(Dirty::PATH),
         deliver: node.dirty.has(Dirty::DELIVER),
+        look: node.dirty.has(Dirty::LOOK),
     };
     node.dirty.remove(Dirty::BUILD);
     node.dirty.remove(Dirty::PATH);
     node.dirty.remove(Dirty::DELIVER);
+    node.dirty.remove(Dirty::LOOK);
     let window = node.window;
     let Some(mut el) = node.element.take() else { return false };
     let old = std::mem::take(&mut node.children);
@@ -1232,10 +1249,9 @@ fn finish_children(
         Leave::KeepAll => (old, old_layered),
         Leave::KeepUnreached => {
             let marked = |rt: &Runtime, child: &NodeId| {
-                rt.tree
-                    .nodes
-                    .get(child)
-                    .is_some_and(|node| node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER))
+                rt.tree.nodes.get(child).is_some_and(|node| {
+                    node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER) || node.dirty.has(Dirty::LOOK)
+                })
             };
             // A kept child still on the path holds a marked node this build did not reach: the node builds again.
             if old.iter().chain(&old_layered).any(|child| !new.contains(child) && !new_layered.contains(child) && marked(rt, child)) {

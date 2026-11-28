@@ -21,7 +21,7 @@ use smallvec::SmallVec;
 use super::access::Access;
 use super::focus::RingShape;
 use super::key::{component_key, fold, type_key};
-use super::node::{ComponentNode, Kept, KeptPart, KeptSteps, NodeInput, Painted, Place, Pointer, part_id};
+use super::node::{ComponentNode, Kept, KeptPart, KeptSteps, NodeInput, PaintLook, Painted, Place, Pointer, part_id};
 use super::overlay::PopupStates;
 use super::response::{self, InputFacts};
 use super::sweep;
@@ -118,7 +118,13 @@ fn begun<C: Component>(component: &C, common: Common, env: Env, step1: steps::En
 pub(crate) fn keep_row(ui: &mut Ui<'_, '_>, id: Id, rect: Rect) -> bool {
     let parent = ui.cx.node();
     let Some(peeked) = ui.cx.peek::<ComponentNode>(parent, id.value()) else { return false };
-    if peeked.state.marked || peeked.state.path || peeked.state.deliver || peeked.local.key.is_none() || peeked.local.painted.is_none() {
+    if peeked.state.marked
+        || peeked.state.path
+        || peeked.state.deliver
+        || peeked.state.look
+        || peeked.local.key.is_none()
+        || peeked.local.painted.is_none()
+    {
         return false;
     }
     let node = peeked.node;
@@ -388,6 +394,10 @@ pub(crate) fn show_shaped<C: Component>(
                 {
                     let rect = place_in(flow, Some(cx.node()), at, size);
                     crate::layout::replay(&context, &kept.column_reports);
+                    if state.look {
+                        let shown = (value.value.clone(), value.mixed);
+                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown, &*hooks);
+                    }
                     cx.keep_children();
                     return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
                 }
@@ -414,16 +424,22 @@ pub(crate) fn show_shaped<C: Component>(
                     kept.cache(shown_proposal(&begun.env), room, size);
                     // Kept, it reports nothing: the column reports its last run captured join the open groups.
                     crate::layout::replay(&context, &kept.column_reports);
+                    if state.look {
+                        let shown = (value.value.clone(), value.mixed);
+                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown, &*hooks);
+                    }
                     if shaped {
                         // The shape's content reconciles its children itself; its kept hooks stay.
                         let tokens = flow.tokens.clone();
                         return settle_shaped(component, kept, cx, rect, &begun, value, context, &tokens, hooks);
                     }
                     if state.path {
-                        // A node in one of its children is marked: reach the ones its paint showed, then its layer
-                        // children.
-                        let shown = (value.value.clone(), value.mixed);
-                        reach_painted(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
+                        // A node in one of its children is marked: reach the ones its paint showed (the look just
+                        // recorded reached them), then its layer children.
+                        if !state.look {
+                            let shown = (value.value.clone(), value.mixed);
+                            reach_painted(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
+                        }
                         reach_layers(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone());
                     } else {
                         cx.keep_children();
@@ -486,6 +502,7 @@ fn thin_steps<'k, C: Component>(
     (holds(kept, key, state)
         && !state.path
         && !state.deliver
+        && !state.look
         && !super::node::DescendantWatch::queued(kept)
         && held.inputs.hold::<C>(env, common, chain, styles))
     .then_some(held)
@@ -1114,16 +1131,11 @@ pub(crate) fn run_shaped<C: Component>(
     let open = facts.overlays && cxx.core.popups.any_open();
     let host = RunHost::shared(&build, run_flow(id, rect.min, place.room, tokens.clone(), None), context.clone(), begun.env.clone());
     let at = Pointing { origin: rect.min, clip: Rect::EVERYTHING, now: host.cx().interaction(node) };
-    let Recorded { painted, values, read, children, facts } =
-        record_paint(&mut component, &mut cxx, &host, begun, (own, &kept.parts), open, &*hooks, at);
-    // Pointer reads and paint facts its state-keyed values could not hold (a branch on hover, arithmetic on a colour):
-    // the node reruns when such a fact flips.
+    let Recorded { look, values, read, children, facts, now } =
+        record_paint(&mut component, &mut cxx, &host, begun, (own, &kept.parts), open, &*hooks, at, &[]);
+    // The look of the paint facts now; the others are recorded when they first show (`record_look`). Pointer reads its
+    // state-keyed values could not hold (a branch on hover, arithmetic on a colour): the node reruns when one flips.
     let mut cx = host.cx();
-    for (at, (fact, _)) in facts.iter().enumerate() {
-        if read.facts >> at & 1 == 1 {
-            fact.read(&mut *cx);
-        }
-    }
     kept.facts = facts;
     if read.hover {
         cx.read_interaction(node, InteractFact::Hovered);
@@ -1136,7 +1148,7 @@ pub(crate) fn run_shaped<C: Component>(
         cx.read_pressed_part(node);
     }
     drop(cx);
-    kept.painted = Some(painted);
+    kept.painted = Some(Painted::new(read.facts, now, look));
     kept.shown = children;
     kept.parts.extend(crate::contract::text::selection_parts(cxx.core, rect.min));
     crate::runtime::access::scope::note_line(cxx.core);
@@ -1414,7 +1426,7 @@ pub(crate) fn run_member<I: Component>(
     // 12 state and 13 paint, once per pointer look the paint read, at the row inside its clip.
     let host = RunHost::new(&mut *ui.cx, run_flow(id, origin, room, tokens, None), context, begun.env.clone());
     let at = Pointing { origin, clip: run.clip, now };
-    let Recorded { painted, read, .. } = record_paint(&mut item, &mut cxx, &host, &begun, (own, &member_parts), false, &NoShape, at);
+    let Recorded { look: painted, read, .. } = record_paint(&mut item, &mut cxx, &host, &begun, (own, &member_parts), false, &NoShape, at, &[]);
     // Pointer reads the row's state-keyed values could not hold: the collection reruns when the row's pointer state
     // flips.
     let mut cx = host.cx();
@@ -1818,6 +1830,50 @@ fn reach_painted<C: Component>(
     }
 }
 
+/// A kept node with `LOOK`: a paint fact flipped to a combination none of its kept looks covers (contract-rt 8). Steps
+/// 12 and 13 run once on the node's settled `Cx`, in the current pointer state, with the facts numbered as its kept
+/// looks number them, and the look joins the kept ones; nothing else of the node runs. When the paint shows other
+/// children than the run's, or reads a paint fact its looks did not, the node runs in a later round of this frame.
+#[allow(clippy::too_many_arguments)]
+fn record_look<C: Component>(
+    component: &mut C,
+    kept: &mut Kept,
+    cx: &mut BuildCx<'_>,
+    rect: Rect,
+    begun: &Begun<C>,
+    tokens: &Arc<Tokens>,
+    context: Context,
+    (value, mixed): (Option<Arc<ValueOf<C>>>, bool),
+    hooks: &dyn ShapeHooks<C>,
+) {
+    let node = cx.node();
+    let id = kept.id;
+    let interact = cx.interaction(node);
+    let response = Response::new(id, rect, Some(node), interact, kept.dragging, InputFacts::default());
+    let resolved = begun.resolved(id);
+    let mut core =
+        settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, RunIo::settled(context.clone()));
+    place_core(&mut core, component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
+    core.node = true;
+    core.faded = begun.facts.faded && !resolved.enabled;
+    let open = begun.facts.overlays && core.popups.any_open();
+    let mut cxx = Cx { core: &mut core, style: &*begun.style, shown: value, mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
+    let host = RunHost::new(cx, run_flow(id, rect.min, kept.place.room, tokens.clone(), None), context, begun.env.clone());
+    host.cx().count_look();
+    let at = Pointing { origin: rect.min, clip: Rect::EVERYTHING, now: interact };
+    let Recorded { look, read, children, facts, now, .. } =
+        record_paint(component, &mut cxx, &host, begun, (kept.sense, &kept.parts), open, hooks, at, &kept.facts);
+    drop(host);
+    drop(cxx);
+    if children != kept.shown || facts.len() != kept.facts.len() {
+        cx.rebuild();
+        return;
+    }
+    if let Some(painted) = kept.painted.as_mut() {
+        painted.add(read.facts, now, look);
+    }
+}
+
 /// Steps 12 and 13, once, in the current pointer state (section 8): a value that varies by pointer state keeps its
 /// value per pointer look (`Item::Looks`), which the node's paint resolves from its interaction state. The children
 /// the paint shows reconcile here. The pointer facts a paint read that its values could not hold (a branch on hover,
@@ -1832,6 +1888,7 @@ fn record_paint<C: Component>(
     open: bool,
     hooks: &dyn ShapeHooks<C>,
     at: Pointing,
+    held: &[(crate::contract::PaintFact, Option<crate::style::Flags>)],
 ) -> Recorded {
     let now = at.now;
     let takes_press = sense.takes_press() || parts.iter().any(|p| p.sense.takes_press());
@@ -1851,7 +1908,7 @@ fn record_paint<C: Component>(
     } else {
         Pointer::Rest
     };
-    let facts = node_facts(cxx.core.row.as_deref(), &[], host.cx().runtime().store());
+    let facts = node_facts(cxx.core.row.as_deref(), held, host.cx().runtime().store());
     let (((content, overlay, children), mut read), facts) = crate::style::with_facts(facts, || {
         crate::style::pointer_reads(|| {
             steps::state(component, cxx, open, current, takes_press, begun.env.ink);
@@ -1894,12 +1951,13 @@ fn record_paint<C: Component>(
         (read.hover, read.press, read.part) = (false, false, false);
     }
     read.press &= takes_press;
+    let now = facts.iter().enumerate().fold(0u8, |now, (at, fact)| now | u8::from(fact.now) << at);
     let facts = facts.into_iter().map(|fact| (fact.fact, fact.flag)).collect();
-    Recorded { painted: Painted::new(content, overlay, takes_press), values, read, children, facts }
+    Recorded { look: PaintLook::new(content, overlay, takes_press), values, read, children, facts, now }
 }
 
 /// The paint facts a node's looks start recording with, each with its value now: the flags its row facts give as
-/// facts (`ItemFacts::paint_flags`), then the facts its last paint added (`held`), so a paint run again on the settled
+/// facts (`ItemFacts::paint_flags`), then the facts its kept looks added (`held`), so a look recorded on the settled
 /// `Cx` numbers them as the run did.
 fn node_facts(
     row: Option<&crate::runtime::env::ItemFacts>,
@@ -1918,14 +1976,16 @@ fn node_facts(
     facts
 }
 
-/// What `record_paint` recorded: the paint, the app values the content takes, the pointer reads that become build
-/// reads, the children the paint showed, and the paint facts its looks are keyed by (bit i is fact i).
+/// What `record_paint` recorded: the look, the app values the content takes, the pointer reads that become build
+/// reads and the paint facts the look depends on (`read.facts`), the children the paint showed, the paint facts the
+/// node's looks are keyed by (bit i is fact i) and their values while it recorded (`now`).
 struct Recorded {
-    painted: Painted,
+    look: PaintLook,
     values: AppValues,
     read: crate::style::PointerReads,
     children: Vec<Shown>,
     facts: Vec<(crate::contract::PaintFact, Option<crate::style::Flags>)>,
+    now: u8,
 }
 
 /// Where a run records its looks: the canvas origin (the node's top left) and clip, and the pointer state of

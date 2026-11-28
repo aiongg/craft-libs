@@ -145,6 +145,15 @@ pub trait Element: 'static {
         None
     }
 
+    /// Whether the node's kept paint covers what its paint reads now: a node whose paint picks one of several kept
+    /// lists by tracked values (craft's paint facts) answers false when the values in `store` (peeked, not read) pick
+    /// a list it has not recorded. The runtime asks each node a write marked for paint before the frame paints; a
+    /// node that answers false takes `LOOK` ([`crate::InlineState::look`]) and records that list in the frame's build.
+    fn paint_holds(&self, local: &Self::Local, store: &crate::state::Store) -> bool {
+        let _ = (local, store);
+        true
+    }
+
     /// Runs this inline node's content alone, without its owner's build: the node is a restart root
     /// ([`BuildCx::restartable`]) that a mark queued. `app` is the app the host lent for the frame, lent mutably (a
     /// legacy entry scope's body writes it); `state` holds the marks the node carried. Only restart roots are called.
@@ -182,6 +191,7 @@ pub(crate) trait AnyElement {
     fn ime_cursor(&self) -> Option<Rect>;
     fn ime_surrounding(&self, since: Option<u64>) -> Option<crate::platform::ImeSurrounding>;
     fn restart(&mut self, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState);
+    fn paint_holds(&self, store: &crate::state::Store) -> bool;
 }
 
 pub(crate) struct ElementBox<E: Element> {
@@ -282,6 +292,10 @@ impl<E: Element> AnyElement for ElementBox<E> {
             None => self.local.insert(self.el.init(cx)),
         };
         self.el.restart(local, app, cx, state);
+    }
+
+    fn paint_holds(&self, store: &crate::state::Store) -> bool {
+        self.local.as_ref().is_none_or(|local| self.el.paint_holds(local, store))
     }
 }
 
