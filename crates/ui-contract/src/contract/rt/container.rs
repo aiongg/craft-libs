@@ -1219,7 +1219,7 @@ fn show_plain<C: Container, R>(
             let body_memory = std::mem::take(&mut *kept.body_memory.borrow_mut());
             frame.stage = MemoryStage::on_node(&ctx, body_id, body_memory).appearing(state.new);
             body_home = Some(kept.body_memory.clone());
-            super::node::DescendantWatch::provide(kept, cx, false);
+            super::node::DescendantWatch::provide(kept, cx, super::node::PressWatch::None);
             let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
             (frame.gate, frame.gate_mixed) = gate_of(props.gates, &value);
             frame.gate_at_read = frame.gate;

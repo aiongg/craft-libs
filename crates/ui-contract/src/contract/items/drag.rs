@@ -593,6 +593,13 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         toggle_open(&*self.source, at, column)
     }
 
+    /// Whether the toggle cell of row `at` in `column` takes a press, as far as the run knows without reading the
+    /// cell's state: on the model, every toggle cell of a row that is no section (the band row's memo holds whether it
+    /// is open, and a press on a closed cell resolves to a press on the row at event time); else `toggle_open`.
+    pub(super) fn toggle_shown_open(&self, at: usize, column: &ColumnKey) -> bool {
+        if self.model.is_some() { !self.source.is_section(at) } else { self.toggle_open(at, column) }
+    }
+
     /// Opens the sweep a press on the model began at event time: the run that takes the drag after it goes on with it.
     pub(super) fn take_model_sweep(&mut self) {
         let Some(start) = self.model.as_ref().and_then(super::model::ModelRun::take_sweep) else { return };

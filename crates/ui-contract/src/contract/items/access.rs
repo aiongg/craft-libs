@@ -35,8 +35,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             let part = TOGGLE_CELL.at(key_hash(&(key, &column)));
             let mut node = access::SubNode::new(part, role);
             node.name = access::Name::Text(self.header.toggle_header_name(&column, env));
-            node.flags.set(crate::style::Flags::CHECKED, self.source.toggled(at, &column));
-            node.disabled = !(enabled && self.source.enabled(at) && self.toggle_open(at, &column));
+            // On the model the band row's memo checks the cell and closes it.
+            node.flags.set(crate::style::Flags::CHECKED, self.model.is_none() && self.source.toggled(at, &column));
+            node.disabled = !(enabled && self.source.enabled(at) && self.toggle_shown_open(at, &column));
             if let Some(chord) = toggle.key {
                 node.shortcut(chord.display(ctx.os()));
             }

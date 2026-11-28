@@ -236,8 +236,8 @@ impl<S: Default> Default for Held<S> {
 enum Source<'s, K> {
     Given(&'s dyn ItemSource<K>),
     Filtered(Box<dyn ItemSource<K> + 's>),
-    /// The order of a collection on the model, as its order memo holds it.
-    Model(Arc<dyn model::RowOrder<K>>),
+    /// The order of a collection on the model, as its order memo holds it, with its toggle state from the model.
+    Model(model::ModelSource<'s, K>),
 }
 
 impl<'s, K> std::ops::Deref for Source<'s, K> {
@@ -247,7 +247,7 @@ impl<'s, K> std::ops::Deref for Source<'s, K> {
         match self {
             Source::Given(given) => *given,
             Source::Filtered(view) => &**view,
-            Source::Model(order) => &**order as &dyn ItemSource<K>,
+            Source::Model(order) => order,
         }
     }
 }

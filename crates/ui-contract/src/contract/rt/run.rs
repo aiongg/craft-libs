@@ -391,7 +391,7 @@ pub(crate) fn show_shaped<C: Component>(
                     cx.keep_children();
                     return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
                 }
-                hooks.begin(&mut component, Some(&mut *cx));
+                hooks.begin(&mut component, Some((&mut *cx, &kept.handlers)));
                 hooks.read(&mut component, &mut kept.memory, id, &begun.env);
                 // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
                 // collection's rows) lays out from what step 5 found (15.4).
@@ -910,7 +910,7 @@ pub(crate) fn run_shaped<C: Component>(
     input.extend(super::node::MenuBar::take(cx));
     input.extend(super::node::LoneAltClaims::take(cx));
     input.extend(super::node::DescendantWatch::take(kept));
-    super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses());
+    super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses(&component));
     let (mut in_facts, dragging) = input_facts(&input, rect.min, kept.dragging);
     in_facts.disabled = !resolved.enabled;
     kept.dragging = dragging;
@@ -1550,7 +1550,7 @@ fn settle_shaped<C: Component>(
     hooks: &mut dyn ShapeHooks<C>,
 ) -> C::Output {
     reach_layers(&mut component, kept, cx, rect, begun, tokens, context.clone());
-    super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses());
+    super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses(&component));
     let node = cx.node();
     let interact = cx.interaction(node);
     let delivery = std::mem::take(&mut kept.delivery);

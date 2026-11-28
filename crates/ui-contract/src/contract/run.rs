@@ -44,9 +44,10 @@ pub(crate) trait ShapeHooks<C: Component> {
         own
     }
 
-    /// The node watches the presses the nodes under it take (`NodeInput::DescendantPress`): a collection.
-    fn watches_presses(&self) -> bool {
-        false
+    /// The node watches the presses the nodes under it take (`NodeInput::DescendantPress`): a collection, for its run
+    /// or, on the model, at event time for its instance.
+    fn watches_presses(&self, _comp: &C) -> crate::contract::rt::node::PressWatch {
+        crate::contract::rt::node::PressWatch::None
     }
 
     /// The key role the focused node's key stage reads, where the component's `KeyUse` does not
@@ -67,7 +68,7 @@ pub(crate) trait ShapeHooks<C: Component> {
 
     /// Before step 4, in the node's build (`None` in a measuring run, which has no node): what the shape reads from
     /// the lent app as the node's own tracked reads (a collection's key order on the model).
-    fn begin(&mut self, _comp: &mut C, _cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {}
+    fn begin(&mut self, _comp: &mut C, _cx: Option<(&mut craft_ui_rt::BuildCx<'_>, &super::Handlers)>) {}
 
     /// Step 4: the shape's part of the value step (selection snapshot, scroll offset).
     fn read(&mut self, _comp: &mut C, _stage: &mut MemoryStage, _id: Id, _env: &Env) {}
