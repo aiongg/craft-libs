@@ -64,7 +64,7 @@ pub use body::pad_of;
 #[doc(hidden)]
 pub use collection::{
     ActivateOn, CollectionEvent, CollectionProps, CollectionResponse, ColumnAlign, ColumnEvent, ColumnKind, ColumnLayout, ColumnRemove,
-    ColumnRequest, ColumnSort, ColumnSpec, ContextMenuRequest, DeleteTarget, DragPayload, DropAt, DropKind, DropPayload, DropPlace, EdgePress,
+    ColumnRequest, ColumnSort, ColumnSpec, ContextMenuRequest, DeleteTarget, DragPayload, DropAt, DropKind, DropPayload, DropPlace,
     HeaderMenuRequest, HoverLead, ItemKeys, LeadOnOpen, LeadSource, ListDrag, OpenChange, PendingDrop, Rename, ReorderMove, ReorderRule, RowExtent,
     RowHeight, RowPreview, RowState, SelectMode, ShownRow, SpaceAction, ToggleColumn, ToggleEdit,
 };
@@ -102,7 +102,8 @@ pub use items::{measure_item, show_item, show_item_in_flow};
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use items::{
-    take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections, take_widest_runs,
+    take_collection_measures, take_edge_runs, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
+    take_widest_runs,
 };
 #[doc(hidden)]
 pub use label::colon_of;
@@ -828,12 +829,6 @@ pub trait Collection: Component + HasProps + Meta<Shape = shape::Items> {
     /// payload at the place under the pointer gets the drop, reported as `CollectionEvent::Dropped`. None by default.
     fn drops(&self) -> &[DropKind<'_, Self::Key>] {
         &[]
-    }
-
-    /// The press on the line between two adjacent rows the collection takes, reported as
-    /// `CollectionEvent::EdgePressed`; none by default, and without one the rows take every press as they do.
-    fn edge_press(&self) -> Option<&EdgePress<'_, Self::Key>> {
-        None
     }
 
     /// Whether the collection takes the zoom share of the wheel (Ctrl or Cmd with the wheel): the items step reports

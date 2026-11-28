@@ -25,6 +25,10 @@ pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) open: bool,
     thumbnail: bool,
     text: Option<String>,
+    /// The next row is this layer's next sibling in its parent's stack: the line between them clips this layer to it.
+    /// Not across an open group's contents or sub-rows, under a group's last layer, or across a sibling the filter left
+    /// out.
+    pub(in crate::ui::panel) stacked: bool,
 }
 
 /// The display order over the tree under a filter and the reveal's opens: the list's `keys`, compared by value, so a
@@ -166,6 +170,7 @@ fn leaf<Id>(key: LayerRowKey<Id>, level: Level) -> DisplayRow<Id> {
         open: false,
         thumbnail: false,
         text: None,
+        stacked: false,
     }
 }
 
@@ -186,7 +191,16 @@ struct Walk<'a, T: LayerTree> {
 
 fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level: Level, out: &mut Vec<DisplayRow<T::Id>>) {
     let tree = walk.tree;
+    // The previous sibling's row while it is the last row pushed: a row of this sibling right after it is stacked on it.
+    let mut last: Option<usize> = None;
     for id in children {
+        let start = out.len();
+        let after = last.take();
+        let stack_on = |out: &mut Vec<DisplayRow<T::Id>>| {
+            if let Some(prev) = after {
+                out[prev].stacked = true;
+            }
+        };
         let below = tree.children(Some(&id));
         let shown = !walk.active || tree.listed(&id, walk.filter);
         walk.left_out |= !shown;
@@ -201,6 +215,7 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
                 let mut row = leaf(LayerRowKey::Layer(id), level);
                 row.has_children = true;
                 row.open = true;
+                stack_on(out);
                 out.push(row);
                 out.append(&mut held);
             }
@@ -215,6 +230,7 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
             row.has_children = !below.is_empty();
             let row_has_children = row.has_children;
             row.open = row.has_children && open;
+            stack_on(out);
             out.push(row);
             let steps = tree_steps(level.true_depth, row_has_children);
             push_sub_rows(tree, &id, Level { shown: level.shown + 1, true_depth: level.true_depth + 1 }, steps, out);
@@ -228,6 +244,9 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
             // A group with no match inside has nothing to open.
             out[at].has_children = out.len() > after_sub_rows;
             out[at].open = out[at].has_children;
+        }
+        if shown && out.len() == start + 1 {
+            last = Some(start);
         }
     }
 }

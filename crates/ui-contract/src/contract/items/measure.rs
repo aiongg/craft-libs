@@ -695,6 +695,7 @@ pub(crate) mod counts {
         pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_SELECTIONS: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static EDGE_RUNS: Log = const { RefCell::new(Vec::new()) };
     }
 
     pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
@@ -750,5 +751,12 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_row_measures() -> Vec<(Id, u32)> {
         ROW_MEASURES.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The edge bands' nodes (`ListModel::edge_press`) whose body ran since the last take, by node id, with how many
+    /// times.
+    #[doc(hidden)]
+    pub fn take_edge_runs() -> Vec<(Id, u32)> {
+        EDGE_RUNS.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 }

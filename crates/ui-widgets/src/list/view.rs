@@ -7,8 +7,8 @@ use super::predicate::{DropTest, RowTest, RowText};
 use super::{ListRow, RowEvent, TreeLeaves};
 use crate::contract::{
     Access, Act, ActivateOn, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnLayout, Common, Component,
-    ContainerProps, Cx, DragPayload, DropKind, EdgePress, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Response, Role,
-    RowExtent, RowHeight, RowState, RowUi, SelectMode, Show as _, ShowCollection as _, Sizing,
+    ContainerProps, Cx, DragPayload, DropKind, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Response, Role, RowExtent,
+    RowHeight, RowState, RowUi, SelectMode, Show as _, ShowCollection as _, Sizing,
 };
 use crate::fonts::FontRef;
 use crate::primitives::HAlign;
@@ -95,9 +95,6 @@ pub struct List<'a, K: Clone + Eq + Hash + Send + Sync + 'static> {
     /// What the list takes from drags that did not start in it, in order.
     #[key(skip)]
     drops: Vec<DropKind<'a, K>>,
-    /// The press on the line between two rows the list takes.
-    #[key(skip)]
-    edge_press: Option<EdgePress<'a, K>>,
     /// Where the list's own drag may land: the test gets the drag, the row under the pointer and the position before which the
     /// dragged rows would go. A refused spot shows no drop mark.
     #[prop(func = "Fn(&ListDrag<K>, Option<&K>, usize) -> bool")]
@@ -142,7 +139,6 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
             rename_draft: None,
             can_drag: None,
             drops: Vec::new(),
-            edge_press: None,
             accepts: None,
             listbox: false,
             row_menu: false,
@@ -232,11 +228,17 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
 
     /// While exactly `mods` are held, the line between two adjacent rows that `test` gives a cursor for is a target of
     /// its own: the band around it shows the cursor and a click there reports `CollectionEvent::EdgePressed` with the
-    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). A toggle
-    /// cell under the pointer keeps its press. Without it the rows take every press.
+    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). `test`
+    /// reads the app and the order `keys` gives (`O`), and names the rows by their place in it: the line between
+    /// `above` and `below == above + 1`. A toggle cell under the pointer keeps its press. Without it the rows take
+    /// every press. See `ListModel::edge_press`.
     #[must_use]
-    pub fn edge_press(mut self, mods: craft_keymap::Mods, test: impl Fn(&K, &K) -> Option<craft_behavior::Cursor> + 'a) -> Self {
-        self.edge_press = Some(EdgePress::new(mods, test));
+    pub fn edge_press<A: 'static, O: 'static>(
+        mut self,
+        mods: craft_keymap::Mods,
+        test: impl Fn(&A, &O, usize, usize) -> Option<craft_behavior::Cursor> + 'static,
+    ) -> Self {
+        self.model.get_or_insert_default().edge_press(mods, test);
         self
     }
 
@@ -479,10 +481,6 @@ impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> 
 
     fn drops(&self) -> &[DropKind<'_, K>] {
         &self.drops
-    }
-
-    fn edge_press(&self) -> Option<&EdgePress<'_, K>> {
-        self.edge_press.as_ref()
     }
 
     fn accepts(&self, drag: &ListDrag<K>, over: Option<&K>, insert: usize) -> bool {
