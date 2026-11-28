@@ -148,7 +148,8 @@ pub trait Element: 'static {
     /// Runs this inline node's content alone, without its owner's build: the node is a restart root
     /// ([`BuildCx::restartable`]) that a mark queued. `app` is the app the host lent for the frame, lent mutably (a
     /// legacy entry scope's body writes it); `state` holds the marks the node carried. Only restart roots are called.
-    fn restart(&self, local: &mut Self::Local, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
+    /// The element is lent mutably, as [`BuildCx::inline_with`] lends it.
+    fn restart(&mut self, local: &mut Self::Local, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
         let _ = (local, app, cx, state);
         unreachable!("only a restart root restarts");
     }

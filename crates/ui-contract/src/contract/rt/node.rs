@@ -683,6 +683,9 @@ pub(crate) struct Kept {
     /// A view's props and the place it was entered at, which it restarts from (`rt/view.rs`); `None` for every other
     /// node.
     pub(crate) view: Option<Box<super::view::ViewEntry>>,
+    /// A leaf view's props and the place it was entered at, which it restarts from (`rt/leaf.rs`): the node is the node
+    /// of the one component the view's body shows. `None` for every other node.
+    pub(crate) leaf: Option<Box<super::leaf::LeafEntry>>,
     /// A collection shown on the model: its instance and the entry it restarts from (`contract::run::ModelEntry`);
     /// `None` for every other node.
     pub(crate) collection: Option<Box<dyn RestartCollection>>,
@@ -828,6 +831,7 @@ impl Kept {
             press_part: 0,
             key: None,
             view: None,
+            leaf: None,
             collection: None,
             place: Place::default(),
             size: Vec2::ZERO,
@@ -1011,8 +1015,12 @@ impl Element for ComponentNode {
         Kept::new()
     }
 
-    /// A collection shown on the model restarts alone on its kept instance (`RestartCollection`).
-    fn restart(&self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+    /// A leaf view restarts alone on its kept props (`rt/leaf.rs`), a collection shown on the model on its kept instance
+    /// (`RestartCollection`).
+    fn restart(&mut self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+        if kept.leaf.is_some() {
+            return super::leaf::restart(self, kept, app, cx, state);
+        }
         match kept.collection.take() {
             Some(entry) => entry.restart(kept, app, cx, state),
             None => cx.keep_children(),
@@ -1542,7 +1550,7 @@ impl Element for ScopeNode {
     }
 
     /// A view or a legacy entry scope restarts alone: its body on its kept props (`rt/view.rs`).
-    fn restart(&self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+    fn restart(&mut self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
         super::view::restart(kept, app, cx, state);
     }
 

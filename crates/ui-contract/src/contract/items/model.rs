@@ -20,7 +20,7 @@ use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, DropAt, DropKind, DropPlace, ListDrag, OpenChange, RowState};
 use crate::contract::run::RunAt;
-use crate::contract::{Handlers, ItemOutput, LiveCursor, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
+use crate::contract::{Handlers, ItemOutput, LeafUi, LeafView, LiveCursor, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui};
 use crate::primitives::Id;
 use crate::runtime::access::{Name, Role, SubNode};
 use crate::runtime::env::ItemFacts;
@@ -202,7 +202,7 @@ pub struct RowUi<'u, 'a, 'c, K> {
     shared: &'u ModelShared<K>,
     /// The row's selection memo, which its item's paint reads ([`RowUi::selected`] reads it in the run).
     selection: Memo<RowSel>,
-    ui: &'u mut Ui<'a, 'c>,
+    ui: &'u mut LeafUi<'a, 'c>,
 }
 
 impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
@@ -266,8 +266,8 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         self.row_input.and_then(|input| input.downcast_ref::<T>())
     }
 
-    /// The `Ui` of the row's view.
-    pub fn ui(&mut self) -> &mut Ui<'a, 'c> {
+    /// The cursor of the row's view: the memos and cells of the row's node.
+    pub fn ui(&mut self) -> &mut LeafUi<'a, 'c> {
         self.ui
     }
 
@@ -289,7 +289,7 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         I: crate::contract::Component + Props + Show,
         I::Output: ItemOutput<E>,
     {
-        let out = Props::id(item, self.item).show_at(self.ui, self.rect);
+        let out = self.ui.show(Props::id(item, self.item));
         let response = out.response().clone();
         if let Some(label) = out.label_rect() {
             self.label(label);
@@ -1165,7 +1165,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let first = first.map(|first| cx.keyed_value(("craft-list-first", hash), first));
         let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
         // Decided after the writes: a row they marked runs in this build, as it is reached.
-        let kept = if named { None } else { ui.kept_view_at(hash, rect.size()) };
+        let kept = if named { None } else { ui.kept_leaf_at(hash, rect.size()) };
         if kept.is_some() {
             return (kept, false);
         }
@@ -1176,7 +1176,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         shared.state.lead_cells.borrow_mut().insert(hash, lead);
         let row = BandRow { key, item, common: Rc::clone(common), gesture, order, paint, first, lead, edge, shared: Rc::clone(shared) };
         (self.place)(ui, app, rect, hash, row);
-        (ui.view_at_node(hash), true)
+        (ui.leaf_at_node(hash), true)
     }
 
     /// Ends a placement whose rows are `placed` (key hashes): a key the last run placed and this one does not drops its
@@ -1196,7 +1196,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let old = std::mem::replace(&mut *shared.state.placed.borrow_mut(), placed);
         let now = shared.state.placed.borrow();
         for hash in old.into_iter().filter(|hash| !now.contains(hash)) {
-            ui.drop_view_at(hash);
+            ui.drop_leaf_at(hash);
             let cx = ui.build_cx();
             cx.drop_keyed::<OrderFacts>(("craft-list-order", hash));
             cx.drop_keyed::<Flags>(("craft-list-paint", hash));
@@ -1339,7 +1339,7 @@ fn place_row<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static>(
     hash: u64,
     row: BandRow<K>,
 ) {
-    ui.view_at(rect, hash, lent::<A>(app), Typed::<A, K> { row, app: PhantomData });
+    ui.leaf_at(rect, hash, lent::<A>(app), Typed::<A, K> { row, app: PhantomData });
 }
 
 fn lead_memo<A: 'static, K: Clone + PartialEq + 'static>(
@@ -1580,8 +1580,8 @@ impl<A, K: PartialEq> PartialEq for Typed<A, K> {
     }
 }
 
-impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for Typed<A, K> {
-    fn body(&self, app: &A, ui: &mut Ui) {
+impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> LeafView<A> for Typed<A, K> {
+    fn body(&self, app: &A, ui: &mut LeafUi<'_, '_>) {
         let row = &self.row;
         // The row's facts of the order, read by the run: an order change runs the rows whose facts it changed.
         let order = ui.get(row.order);
@@ -1637,7 +1637,7 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         if let Some(rows) = ui.build_cx().provided::<crate::contract::rt::items::RowFacts>() {
             rows.give(row.item, Arc::new(facts));
         }
-        let rect = ui.flow.region;
+        let rect = ui.region();
         let state = RowState {
             dragging: row.gesture.dragging,
             renaming: row.gesture.renaming,

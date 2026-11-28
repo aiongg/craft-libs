@@ -546,6 +546,12 @@ impl BuildCx<'_> {
     /// Nothing is marked for layout, paint or access: `f` calls [`BuildCx::mark_changed`] or
     /// [`BuildCx::request_layout`] for what changed, so a kept node costs no phase work.
     pub fn inline<E: Element, R>(&mut self, el: E, f: impl FnOnce(&mut E::Local, InlineState, &mut BuildCx<'_>) -> R) -> R {
+        self.inline_with(el, |_, local, state, cx| f(local, state, cx))
+    }
+
+    /// [`BuildCx::inline`] with the node's element lent to `f` too: a node whose element facts ([`Element::tag`],
+    /// [`Element::text_input`]) only its own build finds sets them there. Its props key stays the one `el` gave.
+    pub fn inline_with<E: Element, R>(&mut self, el: E, f: impl FnOnce(&mut E, &mut E::Local, InlineState, &mut BuildCx<'_>) -> R) -> R {
         let id = self.next_child();
         let node = self.node;
         self.inline_at(id, node, false, el, f)
@@ -580,7 +586,7 @@ impl BuildCx<'_> {
         }
         // Listed before it builds, so what it puts on the same layer lies above it.
         self.list_on_layer(parent, id);
-        self.inline_at(id, parent, true, el, f)
+        self.inline_at(id, parent, true, el, |_, local, state, cx| f(local, state, cx))
     }
 
     fn inline_at<E: Element, R>(
@@ -589,7 +595,7 @@ impl BuildCx<'_> {
         parent: NodeId,
         on_layer: bool,
         el: E,
-        f: impl FnOnce(&mut E::Local, InlineState, &mut BuildCx<'_>) -> R,
+        f: impl FnOnce(&mut E, &mut E::Local, InlineState, &mut BuildCx<'_>) -> R,
     ) -> R {
         let (owner, window) = (self.node, self.window);
         let props_key = el.props_key();
@@ -630,6 +636,7 @@ impl BuildCx<'_> {
                 self.rt.tree.nodes.insert(id, node);
                 self.rt.access_dirty(id);
                 state.new = true;
+                self.rt.counters.created += 1;
                 Box::new(ElementBox::new(el))
             }
         };
@@ -667,7 +674,7 @@ impl BuildCx<'_> {
         };
         cx.rt.tree.nodes.get_mut(&id).expect("the node was just reconciled").building = true;
         let since = cx.rt.store.begin_run();
-        let out = f(local, state, &mut cx);
+        let out = f(&mut slot.el, local, state, &mut cx);
         let BuildCx { children, layered, leave, runs, arranged, .. } = cx;
         if runs {
             self.rt.store.end_run(Reader::Node(id, Phase::Build), since);

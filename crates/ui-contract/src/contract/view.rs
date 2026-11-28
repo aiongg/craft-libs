@@ -35,3 +35,16 @@ pub trait View<A>: PartialEq + 'static {
     /// The view's content, from its props and the app.
     fn body(&self, app: &A, ui: &mut Ui<'_, '_>);
 }
+
+/// A view whose body shows one component over its region: the view is that component's node. Shown with
+/// [`Ui::leaf_at`](super::Ui::leaf_at).
+///
+/// It keeps and restarts as a [`View`] does: its body runs when the view is new, its props differ, the env or the size
+/// it is shown at moved, or a value its last run read changed, and a write restarts it alone. The body gets a
+/// [`LeafUi`](super::LeafUi), whose memos and cells are the node's, and shows its component with
+/// [`LeafUi::show`](super::LeafUi::show), exactly once. With one node there is no scope between the view and its
+/// component: the view's run is the component's build, and the component's outputs are kept when its key holds.
+pub trait LeafView<A>: PartialEq + 'static {
+    /// The view's one component, shown with `ui`, from its props and the app.
+    fn body(&self, app: &A, ui: &mut super::LeafUi<'_, '_>);
+}

@@ -96,6 +96,8 @@ pub struct FrameReport {
     /// Inline nodes the build visited: reconciled ([`crate::BuildCx::inline`]), kept in place
     /// ([`crate::BuildCx::keep_keyed`]) or restarted.
     pub reached: u32,
+    /// Inline nodes the build created.
+    pub created: u32,
 }
 
 #[derive(Default)]
@@ -117,6 +119,7 @@ pub(crate) struct Counters {
     pub(crate) access_patches: u32,
     pub(crate) restarts: u32,
     pub(crate) reached: u32,
+    pub(crate) created: u32,
 }
 
 /// The cells every window shares.
@@ -1049,6 +1052,7 @@ impl Runtime {
         report.memo_evals = std::mem::take(&mut self.store.memo_evals);
         report.restarts = self.counters.restarts;
         report.reached = self.counters.reached;
+        report.created = self.counters.created;
         self.tree.build_q.extend(held);
         self.store.slot_reads.extend(held_slots);
         report

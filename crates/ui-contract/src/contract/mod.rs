@@ -132,7 +132,8 @@ pub use settle::SettleCx;
 pub use steps::counts::{take_env_steps, take_style_lookups, take_thin_keeps};
 pub use text::EDIT_MENU;
 pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoValue, Outcome, Response, Shown, Validity, ValueOf, clicked, pressed};
-pub use view::View;
+pub use view::{LeafView, View};
+pub use rt::leaf::LeafUi;
 
 pub use crate::primitives::{Id, IdSalt};
 #[doc(hidden)]

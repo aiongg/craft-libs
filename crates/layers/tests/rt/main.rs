@@ -442,9 +442,11 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
         assert!(added.frame.access_patches + 1 >= rows, "N={n}: the places of the {rows} rows in view are patched: {added:?}");
         assert!(added.frame.access_rebuilds < rows / 2 + 2, "N={n}: no access node of a row that stays is built: {added:?}");
-        // The update visits the path to the rows and each moved band row's nodes (its view and the row; the thumbnail
-        // is a paint slot of the row) while the row is in view; a band row out of view is left out at its view.
-        assert!(added.frame.access_visits <= 3 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");
+        // The update visits the path to the rows and each moved band row's node (the view is the row's node; the
+        // thumbnail is a paint slot of the row) while the row is in view; a band row out of view is left out.
+        assert!(added.frame.access_visits <= 2 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");
+        // The new band row is one node: its view is the node of the row it shows.
+        assert_eq!(added.frame.created, 1, "N={n}: the add creates the new row's node alone: {added:?}");
         runs.push(added.frame.runs);
         access.push((added.frame.access_rebuilds, added.frame.access_patches));
         visits.push(added.frame.access_visits);
