@@ -4,7 +4,7 @@
 //! the rename lifecycle shows.
 
 use super::predicate::{DropTest, RowTest, RowText};
-use super::{ListRow, RowEvent, TreeLeaves};
+use super::{ListRow, RowEvent, RowOutput, TreeLeaves};
 use crate::contract::{
     Access, Act, ActivateOn, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnLayout, Common, Component,
     ContainerProps, Cx, DragPayload, DropKind, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Response, Role, RowExtent,
@@ -365,7 +365,17 @@ impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
             Some(dress) => dress.dress(row, self.state()),
             None => row,
         };
-        self.show::<_, RowEvent>(row)
+        // Texture thumbnails are views of their own, structure the row's run shows after the row at the rects its
+        // output reports; the row's paint draws only their frames.
+        let views = row.thumb_views();
+        let (response, ()) = self.show_with::<_, RowEvent, ()>(row, |out: &RowOutput, ui| {
+            for (at, view) in views {
+                if let Some(Some(rect)) = out.thumbs.get(at) {
+                    view(ui, craft_ui_rt::hash_key(&("craft-row-thumb", at)), *rect);
+                }
+            }
+        });
+        response
     }
 }
 

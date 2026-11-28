@@ -210,22 +210,6 @@ impl PaintUi<'_> {
         self.child_with(self.id.with(key), rect, child, None)
     }
 
-    /// Shows `view` over the app `app` at a physical rect, keyed by `key` among the children of this paint. The view is
-    /// a restart root (contract-rt 2.5): a mark under it (a picture its component reads lands) restarts the view alone,
-    /// and this component neither runs nor paints again. A run of this component shows it again: it runs only when
-    /// its props differ or it is marked.
-    pub fn view<A: 'static, V: super::View<A>>(&mut self, key: impl Hash + Debug, rect: Rect, app: &A, view: V) {
-        let key = craft_ui_rt::hash_key(&(self.id, key));
-        let kids = self.kids();
-        let id = host_ui(self.host, |ui| {
-            // The view's body shows under the composite's enabled and size, as a child does; a restart keeps that env.
-            let env = kids.env(ui, None);
-            Env::run_in(ui, env, |ui| ui.view_at(rect, key, app, view));
-            crate::runtime::memory::sub(ui.flow.id, ("view", key))
-        });
-        self.children.borrow_mut().push(Shown { id, at: rect, rect });
-    }
-
     /// Shows `child` as the owner's own control, such as a picker the owner draws its field with. The child's node
     /// folds into the owner's: the owner's node stands for the child's focus stop, carries the child's value text when
     /// the owner's `access` sets none, and takes the actions and requests aimed at it, which reach the child. The

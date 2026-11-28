@@ -12,6 +12,7 @@ use craft_behavior::{Metrics, Sense};
 use craft_ui::Response;
 use craft_ui::geom::Rect;
 use std::any::Any;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The width of a thumbnail as a multiple of its height.
@@ -132,7 +133,8 @@ impl<const N: usize> From<[ThumbTarget; N]> for ThumbTargets {
 
 /// A thumbnail's picture: painted through the content painter, which is clipped to the thumbnail's rect.
 ///
-/// A picture read from a texture ([`ThumbPicture::texture`]) shows as a keyed view of its own in the row: the
+/// A picture read from a texture ([`ThumbPicture::texture`]) is a keyed view of its own, which the band row's run
+/// shows after the row at the picture's rect (`ListRowUi::show_list_row`); the row's paint draws only its frame. The
 /// texture is read in that view, so when the picture lands the view restarts alone and the row runs nothing.
 pub struct ThumbPicture<'a> {
     kind: Picture<'a>,
@@ -141,12 +143,15 @@ pub struct ThumbPicture<'a> {
 enum Picture<'a> {
     /// Paints with no texture.
     Painter(Box<dyn Fn(&ContentPainterCx, Rect) + 'a>),
-    /// Shows the thumbnail's view at the cell's rect, keyed among the row's paint children.
-    View(Box<dyn Fn(&mut PaintUi<'_>, (&'static str, usize), Rect) + 'a>),
+    /// Shows the thumbnail's view at the picture's rect with a key among the row's run's children.
+    View(Rc<ThumbView<'a>>),
     /// Inside a texture thumbnail's view: `read` asks for the texture state at the cell's request in RowThumb's update,
     /// and `paint` paints what it gave.
     Read { read: ThumbRead<'a>, paint: ThumbFill<'a> },
 }
+
+/// Shows a texture thumbnail's view in a run: at a rect, with a key.
+pub(in crate::list) type ThumbView<'a> = dyn Fn(&mut Ui<'_, '_>, u64, Rect) + 'a;
 
 type ThumbRead<'a> = Box<dyn Fn(&mut CxCore<'_>, &ThumbRequest) -> TextureState + 'a>;
 type ThumbFill<'a> = Box<dyn Fn(&ContentPainterCx, Rect, &TextureState) + 'a>;
@@ -158,19 +163,26 @@ impl<'a> ThumbPicture<'a> {
     }
 
     /// A picture read from a texture: `thumb` reads it with the app `app` and paints it, in a view of its own that
-    /// the row shows at the thumbnail's cell. The view runs when `thumb` differs from the one it last ran with, or
-    /// when what it read changes (the picture lands).
+    /// the band row's run shows at the picture's rect (`ListRowUi::show_list_row`; a row shown any other way leaves
+    /// the picture out). The view runs when `thumb` differs from the one it last ran with, or when what it read
+    /// changes (the picture lands).
     pub fn texture<T: TextureThumb>(app: &'a T::App, thumb: T) -> Self {
-        ThumbPicture { kind: Picture::View(Box::new(move |ui: &mut PaintUi<'_>, key, rect| ui.view(key, rect, app, TextureView(thumb.clone())))) }
+        let show = move |ui: &mut Ui<'_, '_>, key: u64, rect: Rect| ui.view_at(rect, key, app, TextureView(thumb.clone()));
+        ThumbPicture { kind: Picture::View(Rc::new(show)) }
     }
 
-    /// Shows the picture at `rect` from `ui`'s paint: a texture picture as its view, any other as a RowThumb.
-    pub(crate) fn show(paint: &'a ThumbPaint<'a>, ui: &mut PaintUi<'_>, key: (&'static str, usize), rect: Rect) {
-        match &paint.value.kind {
-            Picture::View(show) => show(ui, key, rect),
-            Picture::Painter(_) | Picture::Read { .. } => {
-                let _ = ui.child(key, rect, RowThumb::new(paint));
-            }
+    /// The view of a texture picture, which the row's run shows; `None` for a picture the row's paint shows.
+    pub(in crate::list) fn view(&self) -> Option<Rc<ThumbView<'a>>> {
+        match &self.kind {
+            Picture::View(show) => Some(Rc::clone(show)),
+            Picture::Painter(_) | Picture::Read { .. } => None,
+        }
+    }
+
+    /// Shows a picture the row's paint shows at `rect`, as a RowThumb; a texture picture is the row's run's to show.
+    pub(crate) fn paint_into(paint: &'a ThumbPaint<'a>, ui: &mut PaintUi<'_>, key: (&'static str, usize), rect: Rect) {
+        if paint.value.view().is_none() {
+            let _ = ui.child(key, rect, RowThumb::new(paint));
         }
     }
 }
@@ -292,7 +304,7 @@ impl Component for RowThumb<'_> {
         match self.paint.map(|paint| &paint.value.kind) {
             Some(Picture::Painter(paint)) => paint(&painter, cx.rect),
             Some(Picture::Read { paint, .. }) => paint(&painter, cx.rect, &self.state),
-            // `ThumbPicture::show` shows a texture picture as its view, never as a RowThumb.
+            // A texture picture is its view's, never a RowThumb's.
             Some(Picture::View(_)) | None => {}
         }
     }

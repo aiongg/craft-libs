@@ -124,7 +124,7 @@ impl ListRow<'_> {
         let mut paints = self.first.as_ref().into_iter().map(Some).chain(self.extras.iter().map(|extra| extra.paint.as_ref()));
         for (at, thumb) in rects.iter().enumerate() {
             if let Some(Some(paint)) = paints.next() {
-                ThumbPicture::show(paint, ui, ("thumb", at), thumb.shrink(frame));
+                ThumbPicture::paint_into(paint, ui, ("thumb", at), thumb.shrink(frame));
             }
             // The frame is the slot's square edge, and the picture fills the slot inside it.
             ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
