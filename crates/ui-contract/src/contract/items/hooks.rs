@@ -477,6 +477,14 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         };
         let toggle_count = self.header.toggle_columns().count();
         self.sub_nodes.reserve(order.len() * toggle_count);
+        // On the model every band row has the cells of `common`: the toggle columns among them are each row's claims.
+        let band_model = on_model && self.app.is_some() && common.is_some();
+        let claimed_columns: Vec<craft_behavior::ColumnKey> = match &common {
+            Some(common) => {
+                self.header.toggle_columns().map(|(column, _)| column).filter(|column| common.cells.iter().any(|(held, _)| held == column)).collect()
+            }
+            None => Vec::new(),
+        };
         // The cells of the row being placed, one buffer for the run.
         let mut row_cells: Vec<(craft_behavior::ColumnKey, Rect)> = Vec::new();
         // The window's id map, which takes each band row's place in the set.
@@ -515,10 +523,13 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A list that never takes key focus (a popup list: the host forwards its keys) shows its lead always.
                 flags.set(crate::style::Flags::LEAD, state.lead && (focused || !comp.items().focus_on_press));
                 flags.set(crate::style::Flags::DRAGGING, state.dragging);
-                row_cells.clear();
-                layout.cells(at, ScrollPos::default(), &mut row_cells);
-                for (_, cell) in &mut row_cells {
-                    *cell = cell.translate(view.content_origin().to_vec2());
+                // A band row on the model takes its cells from the spans every band row shares (`RowCommon::cells`).
+                if !(band_model && facts.is_some()) || cfg!(debug_assertions) {
+                    row_cells.clear();
+                    layout.cells(at, ScrollPos::default(), &mut row_cells);
+                    for (_, cell) in &mut row_cells {
+                        *cell = cell.translate(view.content_origin().to_vec2());
+                    }
                 }
                 let position = self.row_position(at, columns.len(), tree);
                 if sheet && let Some(facts) = facts {
@@ -535,11 +546,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                         ids.set_place(ui.build_cx(), item_id, position);
                     }
                     // The collection claims the parts of the row's toggle cells, which the row reports under its cells.
-                    for (column, _) in self.header.toggle_columns() {
-                        if row_cells.iter().any(|(held, _)| *held == column) {
-                            let part = super::TOGGLE_CELL.at(key_hash(&(&key, &column)));
-                            self.sub_nodes.push(crate::runtime::access::SubNode::new(part, Role::None));
-                        }
+                    for column in &claimed_columns {
+                        let part = super::TOGGLE_CELL.at(key_hash(&(&key, column)));
+                        self.sub_nodes.push(crate::runtime::access::SubNode::new(part, Role::None));
                     }
                     debug_assert!(
                         row_cells.len() == common.cells.len()

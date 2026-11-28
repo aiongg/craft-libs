@@ -61,7 +61,8 @@ pub(super) struct LayersRowInput<Id: Clone + Eq + std::hash::Hash + Send + Sync 
     pub(super) list: craft_ui::contract::Id,
     pub(super) document: Option<u64>,
     pub(super) options: LayersOptions,
-    pub(super) words: LayersPanelWords,
+    /// The env's words, compared by pointer first: the env hands out one value per word set.
+    pub(super) words: Arc<LayersPanelWords>,
     pub(super) lock_column: bool,
     pub(super) look: LayerRowLook,
     pub(super) thumbs: Option<Thumbnails<LayerThumb<Id>>>,
@@ -71,7 +72,7 @@ impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> PartialEq for Lay
     fn eq(&self, other: &Self) -> bool {
         (self.list, self.document, &self.options, self.lock_column, self.look, &self.thumbs)
             == (other.list, other.document, &other.options, other.lock_column, other.look, &other.thumbs)
-            && MemoKey::of(&self.words) == MemoKey::of(&other.words)
+            && (Arc::ptr_eq(&self.words, &other.words) || MemoKey::of(&*self.words) == MemoKey::of(&*other.words))
     }
 }
 

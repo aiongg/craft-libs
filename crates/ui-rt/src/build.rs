@@ -1432,7 +1432,7 @@ fn finish_children(
                 })
             };
             // A kept child still on the path holds a marked node this build did not reach: the node builds again.
-            if old.iter().chain(&old_layered).any(|child| !new.contains(child) && !new_layered.contains(child) && marked(rt, child)) {
+            if old.iter().chain(&old_layered).any(|child| marked(rt, child) && !new.contains(child) && !new_layered.contains(child)) {
                 rt.tree.mark_build(id);
             }
             // A child the build dropped ([`BuildCx::drop_keyed_child`]) is no longer in the tree.
@@ -1441,9 +1441,10 @@ fn finish_children(
             let merged = merge_reached(old, new);
             let merged = match arranged {
                 Some(mut order) => {
-                    order.retain(|child| merged.contains(child));
-                    let rest: Vec<NodeId> = merged.into_iter().filter(|child| !order.contains(child)).collect();
-                    order.extend(rest);
+                    let live: IdSet = merged.iter().copied().collect();
+                    order.retain(|child| live.contains(child));
+                    let named: IdSet = order.iter().copied().collect();
+                    order.extend(merged.into_iter().filter(|child| !named.contains(child)));
                     order
                 }
                 None => merged,

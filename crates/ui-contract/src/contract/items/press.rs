@@ -620,7 +620,7 @@ impl crate::contract::Instance for ItemsInstance {
 impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// Gives the collection's instance what its next press needs: whether a release resolves something, and the open
     /// toggle cells of the rows in view at the offset step 9 placed them at.
-    pub(super) fn refresh_instance(&self, props: &CollectionProps, layout: &C::ItemLayout, at: Placement, cx: &mut Cx<'_, C>) {
+    pub(super) fn refresh_instance(&self, props: &CollectionProps, layout: &std::sync::Arc<C::ItemLayout>, at: Placement, cx: &mut Cx<'_, C>) {
         let Placement { rect, offset, rtl } = at;
         let mut shown = Vec::new();
         layout.visible(offset, rect.size(), &mut shown);
@@ -634,7 +634,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let model = self.model.as_ref().and_then(|model| -> Option<std::rc::Rc<dyn super::model_input::ModelPress>> {
             Some(std::rc::Rc::new(super::model_input::Press::<C::Key, C::ItemEvent> {
                 order: std::sync::Arc::clone(&model.order),
-                layout: std::sync::Arc::new(layout.clone()),
+                layout: std::sync::Arc::clone(layout) as std::sync::Arc<dyn ItemLayout + Send + Sync>,
                 shared: std::rc::Rc::clone(model.shared.as_ref()?),
                 rows: rows.rect,
                 mirrored: rows.mirrored,

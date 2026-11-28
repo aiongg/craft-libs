@@ -592,7 +592,7 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     list,
                     document,
                     options: settings.options.clone(),
-                    words: (*words).clone(),
+                    words: Arc::clone(&words),
                     lock_column,
                     look,
                     thumbs: thumbnails.as_ref().map(|(cache, _)| cache.clone()),
