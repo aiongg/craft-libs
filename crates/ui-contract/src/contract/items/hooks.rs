@@ -81,7 +81,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// On the model, the order this run shows: the node's order memo, or the order now in a measuring run.
     fn begin(&mut self, comp: &mut C, cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {
         let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
-        let run = super::model::ModelRun::begin(model, app, cx);
+        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx);
         self.source = Source::Model(Arc::clone(&run.order));
         self.model = Some(run);
     }
@@ -243,6 +243,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         self.offset = self.offset.clamp(0.0, self.max_offset(view));
         let header_held = self.header_step(cx);
         self.offset_x = self.offset_x.clamp(0.0, f64::from((self.content.x - rect.width()).max(0.0)));
+        // On the model the lead is the list's cell, which the input calls move: the run's own steps start from it.
+        if let Some(run) = &self.model {
+            self.lead.key.clone_from(&run.lead);
+        }
+        self.take_model_sweep();
         self.open_lead(comp);
         self.follow_lead_source(comp);
         // A lead set in place (from the selection, `open_lead`, a row that left) has not rested yet: a lead that comes
@@ -255,6 +260,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let Some(layout) = self.layout.take() else { return };
         let offset = ScrollPos { x: self.offset_x, y: self.offset };
         let at = Placement { rect, offset, rtl };
+        // A key on the model moved the lead out of view since the last run: the rows scroll to it.
+        if let Some(key) = self.model.as_mut().and_then(|run| run.reveal.take())
+            && let Some(lead) = self.index_of(&key)
+        {
+            self.reveal_with(&layout, lead);
+        }
         // A press lands on the rows the user saw: the rows view's kept offset, which only layout moves.
         self.edge_step(cx);
         self.presses_in_order(comp, cx, &props, &layout, at);
@@ -498,7 +509,14 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     facts.hold(item_id);
                     crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
                     let depth = self.source.depth(at);
+                    let renaming = state.renaming;
                     model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, depth);
+                    // The rename editor is the collection's, over the label the row's closure told: its end is the
+                    // run's event.
+                    if renaming {
+                        let label = model.label(item_id, row);
+                        self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
+                    }
                     shown_rows.push(ShownRow::new(key, item_id, row, shown_cells));
                     continue;
                 }
@@ -867,8 +885,16 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             auto_scrolling: self.auto_scrolling(),
         });
         cx.core.collection_selection = Some(Box::new(self.selection.clone()));
+        let mut events = std::mem::take(&mut self.events);
+        // On the model the run's events (a drop, a reorder, a rename's end, a sweep's release) reach the collection's
+        // `on_event` handler after the build, as the input calls' do; the output carries none.
+        if comp.model().is_some() {
+            for event in events.drain(..) {
+                cx.core.call::<CollectionEvent<C::Key, C::ItemEvent>>(event);
+            }
+        }
         cx.core.collection_events = Some(Box::new(ItemsOut {
-            events: std::mem::take(&mut self.events),
+            events,
             shown,
             activation_clicks: self.activation_clicks,
             pending_drop: self.drags.pending.clone(),

@@ -781,7 +781,7 @@ impl CxCore<'_> {
 
     /// A gesture id no other gesture in the process has.
     pub fn next_gesture_id(&self) -> GestureId {
-        GestureId::new(NEXT_GESTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        new_gesture_id()
     }
     /// The context request of this run, from its input: `Some(part)` for a secondary click (at the part the press
     /// went down on, `None` for the component's own shape) or an untaken Menu key or Shift+F10 (at the active part);
@@ -1064,4 +1064,9 @@ pub(crate) fn child_env(env: &Env, under: &Under) -> Env {
         scoped.cell_fills = false;
         scoped.egui_cell = false;
     })
+}
+
+/// A gesture id no other gesture in the process has, for an input resolved at event time with no run.
+pub(crate) fn new_gesture_id() -> GestureId {
+    GestureId::new(NEXT_GESTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }

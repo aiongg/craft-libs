@@ -345,7 +345,12 @@ impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
             Some(dress) => dress.dress(row, self.state()),
             None => row,
         };
-        self.show(row)
+        let out = self.show(row);
+        // A rename of the row puts its editor over the row's label.
+        if let Some(label) = crate::contract::ItemOutput::<RowEvent>::label_rect(&out) {
+            self.label(label);
+        }
+        out
     }
 }
 

@@ -1791,6 +1791,12 @@ impl crate::build::BuildCx<'_> {
         }
     }
 
+    /// The cell one fact of `node`'s interaction state lives in, for a memo that reads it: reading it
+    /// records the memo's read of that fact alone.
+    pub fn interaction_fact_cell(&mut self, node: NodeId, fact: InteractFact) -> Option<State<bool>> {
+        self.runtime_mut().interaction_fact_cell(node, fact)
+    }
+
     /// The part of `node` the pointer hovers, as of now, without recording a read.
     pub fn hovered_part(&self, node: NodeId) -> Option<u64> {
         self.runtime().hovered_part(node)

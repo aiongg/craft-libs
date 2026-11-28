@@ -8,7 +8,9 @@ use crate::contract::collection::{
 };
 use crate::contract::{Collection, Cx};
 use crate::runtime::memory::sub;
-use craft_behavior::{ColumnKey, Granularity, Intent, ItemLayout, MoveMods, NavMove, NavState, NavStep, Outline, SelectionChange, TypeAhead, nav};
+use craft_behavior::{
+    ColumnKey, Granularity, Intent, ItemLayout, ItemSource, MoveMods, NavMove, NavState, NavStep, Outline, SelectionChange, TypeAhead, nav,
+};
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// The pass's moves: lead, selection, expand and collapse.
@@ -26,8 +28,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             }
             let lead = self.lead.key.as_ref().and_then(|key| self.index_of(key));
             if let Some(at) = lead.filter(|&at| self.source.section_stop(at))
-                && self.section_move(at, mv, mods)
+                && let Some(open) = section_move(&*self.source, at, mv, mods)
             {
+                self.events.extend(open.map(CollectionEvent::Open));
                 continue;
             }
             // A range of cells that extends moves from its head, which is not the lead (the active cell).
@@ -37,20 +40,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             let mut state = NavState::new().page(page).wrap(comp.items().arrows_wrap).column(start.map_or(self.lead.column, |(_, column)| column));
             state.lead = start.map(|(at, _)| at);
             state.anchor = lead.map(|at| self.anchor_at(at)).filter(|_| mods.extend);
-            // Built per move: it borrows the source the hooks own, and the moves above take the hooks mutably.
-            let outline = Outline::new(&*self.source).columns(layout.column_count()).layout(layout);
-            let step = match nav::step(layout.nav(), &outline, &mut state, mv, mods) {
-                // The ends of the outline, and the first move into it, land on an item, not on a section stop.
-                NavStep::Moved(to)
-                    if self.source.section_stop(to)
-                        && !self.source.selectable_section(to)
-                        && (lead.is_none() || matches!(mv, NavMove::Start | NavMove::End)) =>
-                {
-                    let forward = !matches!(mv, NavMove::End | NavMove::Back | NavMove::Up | NavMove::PageUp);
-                    NavStep::Moved(self.off_section(layout, to, forward))
-                }
-                step => step,
-            };
+            let step = nav_step(&*self.source, layout, &mut state, mv, mods, lead.is_some());
             match step {
                 NavStep::Moved(to) if cells => {
                     let reveal = self.cell_move(comp, layout, mv, to, state.column, mods);
@@ -108,30 +98,6 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             self.pick_by(comp, to, false, false, PickBy::Keys);
             self.reveal_with(layout, to);
         }
-    }
-
-    /// The nearest row from `at` in the direction that is an item the lead can take, `at` when there is none.
-    fn off_section(&self, layout: &C::ItemLayout, at: usize, forward: bool) -> usize {
-        let item = |row: &usize| self.source.enabled(*row) && !self.source.is_section(*row) && layout.shown(*row);
-        let found = if forward { (at..self.source.len()).find(item) } else { (0..=at).rev().find(item) };
-        found.unwrap_or(at)
-    }
-
-    /// Forward and Back on the lead section `at` open and close it when it has children, the tree rule; whether or not
-    /// they do, a plain Forward or Back is the section's and moves nothing else. `true` when the move was taken.
-    fn section_move(&mut self, at: usize, mv: NavMove, mods: MoveMods) -> bool {
-        let wanted = match mv {
-            NavMove::Forward => true,
-            NavMove::Back => false,
-            _ => return false,
-        };
-        if mods != MoveMods::PLAIN {
-            return false;
-        }
-        if self.source.has_children(at) && self.source.open(at) != wanted {
-            self.events.push(CollectionEvent::Open(OpenChange::new(self.source.key(at), wanted)));
-        }
-        true
     }
 
     /// Space, Ctrl+Space, the toggle columns' keys and activation at the lead.
@@ -303,4 +269,56 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             }
         }
     }
+}
+
+/// The step a move takes over `order` laid out by `layout` from `state`. The ends of the outline, and the first move
+/// into it (`had_lead` false), land on an item, not on a section stop. A collection shown with an item fn and one on
+/// the model move by it.
+pub(super) fn nav_step<K>(
+    order: &dyn ItemSource<K>,
+    layout: &dyn ItemLayout,
+    state: &mut NavState,
+    mv: NavMove,
+    mods: MoveMods,
+    had_lead: bool,
+) -> NavStep {
+    let outline = Outline::new(order).columns(layout.column_count()).layout(layout);
+    match nav::step(layout.nav(), &outline, state, mv, mods) {
+        NavStep::Moved(to)
+            if order.section_stop(to) && !order.selectable_section(to) && (!had_lead || matches!(mv, NavMove::Start | NavMove::End)) =>
+        {
+            let forward = !matches!(mv, NavMove::End | NavMove::Back | NavMove::Up | NavMove::PageUp);
+            NavStep::Moved(off_section(order, layout, to, forward))
+        }
+        step => step,
+    }
+}
+
+/// The nearest row from `at` in the direction that is an item the lead can take, `at` when there is none.
+fn off_section<K>(order: &dyn ItemSource<K>, layout: &dyn ItemLayout, at: usize, forward: bool) -> usize {
+    let item = |row: &usize| order.enabled(*row) && !order.is_section(*row) && layout.shown(*row);
+    let found = if forward { (at..order.len()).find(item) } else { (0..=at).rev().find(item) };
+    found.unwrap_or(at)
+}
+
+/// Forward and Back on the lead section `at` open and close it when it has children, the tree rule; whether or not
+/// they do, a plain Forward or Back is the section's and moves nothing else. `None` when the move is not the
+/// section's; else the open change it asks for, if any.
+pub(super) fn section_move<K>(order: &dyn ItemSource<K>, at: usize, mv: NavMove, mods: MoveMods) -> Option<Option<OpenChange<K>>> {
+    let wanted = match mv {
+        NavMove::Forward => true,
+        NavMove::Back => false,
+        _ => return None,
+    };
+    if mods != MoveMods::PLAIN {
+        return None;
+    }
+    Some((order.has_children(at) && order.open(at) != wanted).then(|| OpenChange::new(order.key(at), wanted)))
+}
+
+/// The page a Page Up or Page Down moves by in a view `view` high: the rows of the first row's height that fit, less
+/// one, at least one.
+pub(super) fn page_rows(layout: &dyn ItemLayout, len: usize, view: f32) -> usize {
+    let row = if len == 0 { 0.0 } else { layout.rect(0, craft_behavior::ScrollPos::default()).height() };
+    if row > 0.0 { ((view / row) as usize).saturating_sub(1).max(1) } else { 1 }
 }

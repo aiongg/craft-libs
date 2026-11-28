@@ -19,8 +19,8 @@ use crate::runtime::env::Label;
 /// A straight piece of the path a sweeping press travelled, in window coordinates.
 type Segment = (Pos2, Pos2);
 use craft_behavior::{
-    Axis, CancelReason, ColumnKey, CopyKeys, DropOperation, EditEvent, Flow, GestureId, ItemLayout, Mixed, NavShape, Outline, PointerButton,
-    PressCancel, PressPhase, ScrollPos,
+    Axis, CancelReason, ColumnKey, CopyKeys, DropOperation, EditEvent, Flow, GestureId, ItemLayout, ItemSource, Mixed, NavShape, Outline,
+    PointerButton, PressCancel, PressPhase, ScrollPos,
 };
 use craft_ui_rt::Pos2;
 use craft_ui_rt::Rect;
@@ -54,6 +54,27 @@ fn row_cells(
         craft_behavior::sub_row_cells(&mut cells, |key| toggles.contains(key), steps as f32 * indent_step, false);
     }
     cells
+}
+
+/// Whether the toggle cell of row `at` in `column` takes a press or a sweep: a section row has no toggles, and the
+/// source can lock a cell.
+pub(super) fn toggle_open<K>(order: &dyn ItemSource<K>, at: usize, column: &ColumnKey) -> bool {
+    !order.is_section(at) && order.toggle_enabled(at, column)
+}
+
+/// What a flip of the toggle cell of row `at` in `column` sets: the cell's new value, and each cell it sets as
+/// `(row, on)`, the cell first; on an exclusive column, turning a cell on turns the column's other cells off. `None`
+/// when the cell is not open to toggling. A collection shown with an item fn and one on the model flip by it.
+pub(super) fn toggle_flips<K>(order: &dyn ItemSource<K>, at: usize, column: &ColumnKey, toggle: ToggleColumn) -> Option<(bool, Vec<(usize, bool)>)> {
+    if !toggle_open(order, at, column) {
+        return None;
+    }
+    let on = !order.toggled(at, column);
+    let mut flips = vec![(at, on)];
+    if toggle.exclusive && on {
+        flips.extend((0..order.len()).filter(|&other| other != at && order.toggled(other, column)).map(|other| (other, false)));
+    }
+    Some((on, flips))
 }
 
 /// Finds the toggle and its geometry under a point in the row.
@@ -433,7 +454,7 @@ impl DropTarget<dyn Any + Send + Sync> for KindDrop {
     }
 }
 
-fn cancel_reason(cancel: PressCancel) -> CancelReason {
+pub(super) fn cancel_reason(cancel: PressCancel) -> CancelReason {
     match cancel {
         PressCancel::Escape => CancelReason::Escape,
         PressCancel::Removed => CancelReason::Removed,
@@ -567,10 +588,17 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         self.events.push(CollectionEvent::Toggle(EditEvent::set(Mixed::Same(before), after, cx.core.label_arc(), None)));
     }
 
-    /// Whether the toggle cell of row `at` in `column` takes a press or a sweep: a section row has no toggles, and the
-    /// source can lock a cell.
+    /// Whether the toggle cell of row `at` in `column` takes a press or a sweep.
     pub(super) fn toggle_open(&self, at: usize, column: &ColumnKey) -> bool {
-        !self.source.is_section(at) && self.source.toggle_enabled(at, column)
+        toggle_open(&*self.source, at, column)
+    }
+
+    /// Opens the sweep a press on the model began at event time: the run that takes the drag after it goes on with it.
+    pub(super) fn take_model_sweep(&mut self) {
+        let Some(start) = self.model.as_ref().and_then(super::model::ModelRun::take_sweep) else { return };
+        let Some(at) = self.index_of(&start.key) else { return };
+        let super::model_input::SweepStart { column, on, mods, span, open, .. } = start;
+        self.drags.sweep = Some(Sweep { column, on, mods, crossed: vec![at], last: None, span, open });
     }
 
     /// A press on a toggle cell flips it. On a sweepable column it also starts a sweep of the new value; on an
@@ -609,17 +637,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         toggle: ToggleColumn,
         mods: craft_keymap::Mods,
     ) -> Option<bool> {
-        if !self.toggle_open(at, &column) {
-            return None;
-        }
-        let on = !self.source.toggled(at, &column);
-        self.emit_toggle(cx, at, &column, on, mods);
-        if toggle.exclusive && on {
-            // Collected first: emitting needs `self` mutably while the source is read through it.
-            let others: Vec<usize> = (0..self.source.len()).filter(|&other| other != at && self.source.toggled(other, &column)).collect();
-            for other in others {
-                self.emit_toggle(cx, other, &column, false, mods);
-            }
+        let (on, flips) = toggle_flips(&*self.source, at, &column, toggle)?;
+        for (row, value) in flips {
+            self.emit_toggle(cx, row, &column, value, mods);
         }
         Some(on)
     }
