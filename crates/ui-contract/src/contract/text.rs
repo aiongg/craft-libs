@@ -1053,6 +1053,8 @@ impl crate::contract::Instance for EditorInstance {
             cx.call(crate::contract::TextChange(text.clone()));
             state.draft = Some(text);
             state.dirty = true;
+            // An open draft holds the next Escape, which reverts it, as the run holds it for a draft (`hold_escape`).
+            cx.hold_escape();
         }
         self.stale.set(true);
         cx.repaint();

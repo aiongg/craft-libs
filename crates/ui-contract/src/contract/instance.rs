@@ -80,6 +80,8 @@ pub struct HandleCx<'h, 'e, O> {
     event: &'h mut EventCx<'e>,
     delivery: &'h mut Delivery,
     handlers: &'h super::Handlers,
+    /// The node's hold on the next Escape, as its last run asked for it ([`CxCore::hold_escape`]).
+    holds_escape: &'h mut bool,
     paint_node: Option<NodeId>,
     out: PhantomData<fn(O)>,
 }
@@ -150,6 +152,12 @@ impl<'e, O: 'static> HandleCx<'_, 'e, O> {
         self.event.request_access();
     }
 
+    /// The node holds the next Escape, as a run does with [`CxCore::hold_escape`]: an edit the instance made alone
+    /// opened a draft that Escape reverts. The node's next run sets the hold again.
+    pub fn hold_escape(&mut self) {
+        *self.holds_escape = true;
+    }
+
     /// A fact ui-rt's layout reads changed (a scroll offset kept in a cell).
     pub fn relayout(&mut self) {
         self.event.request_layout();
@@ -218,13 +226,17 @@ impl Delivery {
     }
 }
 
+/// What an instance's handler writes on its node: the delivery for the next `show()`, the handlers it calls and the
+/// node's hold on Escape.
+pub(crate) type Queues<'a> = (&'a mut Delivery, &'a super::Handlers, &'a mut bool);
+
 /// An instance behind its type, as the node keeps it.
 pub(crate) trait AnyInstance: 'static {
     fn handle_any(
         &mut self,
         input: &NodeInput,
         event: &mut EventCx<'_>,
-        queues: (&mut Delivery, &super::Handlers),
+        queues: Queues<'_>,
         paint_node: Option<NodeId>,
     ) -> Took;
     fn paints_any(&self) -> bool;
@@ -239,10 +251,10 @@ impl<I: Instance> AnyInstance for I {
         &mut self,
         input: &NodeInput,
         event: &mut EventCx<'_>,
-        (delivery, handlers): (&mut Delivery, &super::Handlers),
+        (delivery, handlers, holds_escape): Queues<'_>,
         paint_node: Option<NodeId>,
     ) -> Took {
-        self.handle(input, &mut HandleCx { event, delivery, handlers, paint_node, out: PhantomData })
+        self.handle(input, &mut HandleCx { event, delivery, handlers, holds_escape, paint_node, out: PhantomData })
     }
 
     fn paints_any(&self) -> bool {
@@ -305,7 +317,7 @@ pub(crate) fn offer(
     instance: Option<&InstanceRef>,
     input: &NodeInput,
     event: &mut EventCx<'_>,
-    queues: (&mut Delivery, &super::Handlers),
+    queues: Queues<'_>,
     paint_node: Option<NodeId>,
 ) -> Option<()> {
     let took = instance?.borrow_mut().handle_any(input, event, queues, paint_node);

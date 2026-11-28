@@ -1026,5 +1026,10 @@ fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
             let field = h.query_all_by_role(accesskit::Role::TextInput).into_iter().next();
             assert_eq!(field.as_ref().and_then(|field| field.value.clone()).as_deref(), Some(shown), "N={n}: the typing replaces the selected name: {field:?}");
         }
+        h.key_press(Key::Escape);
+        h.settle();
+        assert!(h.query_all_by_role(accesskit::Role::TextInput).is_empty(), "N={n}: Escape closes the field");
+        assert!(h.state().doc.layers.iter().any(|layer| layer.info.name == "Layer 6"), "N={n}: Escape keeps the name");
+        assert_eq!(access_focus(&h).as_deref(), Some("Layer 6"), "N={n}: the focus goes back to the renamed row");
     }
 }

@@ -867,7 +867,13 @@ impl Kept {
     /// An input for the node: its instance takes it, or the next run does, from the queue. `marks` says whether the
     /// queued input marks the node to build (a press's `Down` and a focus change are queued without marking).
     pub(crate) fn take_input(&mut self, cx: &mut EventCx<'_>, input: NodeInput, marks: bool) {
-        if crate::contract::instance::offer(self.instance.as_ref(), &input, cx, (&mut self.delivery, &self.handlers), self.instance_node).is_some() {
+        if crate::contract::instance::offer(
+            self.instance.as_ref(),
+            &input,
+            cx,
+            (&mut self.delivery, &self.handlers, &mut self.focus.holds_escape),
+            self.instance_node,
+        ).is_some() {
             return;
         }
         self.queue.push(input);
