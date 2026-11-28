@@ -303,9 +303,11 @@ fn a_relayout_shapes_its_text_again_only_when_the_text_changed() {
     let mut driver = Driver::new(rt, TestPlatform::new(Vec2::new(200.0, 32.0), 1.0), RecordingRenderer::default());
     driver.step(0.0);
     tick.set(&mut driver.runtime, 1);
-    assert_eq!(driver.step(1.0).frame.laid_out, 1);
+    let relaid = driver.step(1.0).frame;
+    assert_eq!((relaid.laid_out, relaid.text_layouts), (1, 0), "a relayout of the same text shapes nothing");
     text.set(&mut driver.runtime, "Layer 2");
-    assert_eq!(driver.step(2.0).frame.laid_out, 1);
+    let changed = driver.step(2.0).frame;
+    assert_eq!((changed.laid_out, changed.text_layouts), (1, 1), "a changed text is shaped once");
     let shaped = shaped.borrow();
     assert_eq!(shaped.len(), 3);
     assert!(shaped[0].handle.ptr_eq(&shaped[1].handle), "the same text at the same scale is not shaped again");

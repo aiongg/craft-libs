@@ -114,14 +114,14 @@ struct Spy {
 impl TextEngine for Spy {
     fn layout(&mut self, spec: &TextSpec, _scale: f32) -> TextLayout {
         let size = Vec2::new(spec.text.chars().count() as f32 * spec.font.size / 2.0, spec.font.size);
-        TextLayout { handle: TextHandle::new(Arc::new(())), size, baseline: size.y, lines: 1 }
+        TextLayout { handle: TextHandle::new(Arc::new(())), size, baseline: size.y, lines: 1, ink: None }
     }
 
     fn layout_rich(&mut self, text: &RichText, _scale: f32) -> TextLayout {
         self.asked.push(text.clone());
         let size = text.sections.first().map_or(0.0, |section| section.format.size);
         let size = Vec2::new(text.text.chars().count() as f32 * size / 2.0, size);
-        TextLayout { handle: TextHandle::new(Arc::new(())), size, baseline: size.y, lines: 1 }
+        TextLayout { handle: TextHandle::new(Arc::new(())), size, baseline: size.y, lines: 1, ink: None }
     }
 
     fn hit_index(&mut self, _: &TextLayout, _: Pos2) -> usize {

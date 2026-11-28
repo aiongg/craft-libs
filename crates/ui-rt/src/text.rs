@@ -89,6 +89,16 @@ impl TextHandle {
     pub fn ptr_eq(&self, other: &TextHandle) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+
+    /// Something besides this handle holds the shaped text (a display list, a kept layout).
+    pub(crate) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
+    /// The shaped text's address, which tells handles apart while they live.
+    pub(crate) fn addr(&self) -> usize {
+        Arc::as_ptr(&self.0).cast::<()>() as usize
+    }
 }
 
 impl std::fmt::Debug for TextHandle {
@@ -105,6 +115,10 @@ pub struct TextLayout {
     /// Distance from the top to the first baseline.
     pub baseline: f32,
     pub lines: usize,
+    /// The colour the glyphs are drawn in, in place of the one they were shaped in: the runtime's text cache sets it
+    /// when a layout shaped for one colour serves a text that differs from it only in its colour. Engines make
+    /// layouts with `None`.
+    pub ink: Option<Rgba>,
 }
 
 /// The face of a text section: a slot of the theme's font stack, or a family the app installed by
@@ -474,6 +488,13 @@ pub trait TextEngine {
 
     /// Moves by one at each [`set_stack`](Self::set_stack); 0 before the first.
     fn stack_generation(&self) -> u64 {
+        0
+    }
+
+    /// Moves at each [`install_face`](Self::install_face) and [`remove_face`](Self::remove_face) that changed the
+    /// installed faces, so the runtime's text cache shapes again what it shaped before; 0 before the first. An
+    /// engine that installs no faces keeps 0.
+    fn face_generation(&self) -> u64 {
         0
     }
 

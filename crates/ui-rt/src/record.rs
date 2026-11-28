@@ -268,7 +268,7 @@ impl TextEngine for FixedText {
         let width = advance * chars.min(per_line) as f32;
         let layout = FixedLayout { text, advance, per_line, line, size: Vec2::new(width, line * lines as f32), color: spec.color };
         let out_size = layout.size;
-        TextLayout { handle: TextHandle::new(Arc::new(layout)), size: out_size, baseline: size, lines }
+        TextLayout { handle: TextHandle::new(Arc::new(layout)), size: out_size, baseline: size, lines, ink: None }
     }
 
     fn hit_index(&mut self, layout: &TextLayout, pos: Pos2) -> usize {

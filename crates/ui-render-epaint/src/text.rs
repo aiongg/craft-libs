@@ -68,6 +68,8 @@ pub struct EpaintText {
     /// The stack `set_stack` gave last, and how many it gave.
     stack: Option<FontStack>,
     stack_generation: u64,
+    /// Moves at each face installed or taken out.
+    face_generation: u64,
     /// The stack's sources as epaint providers, asked after the definitions.
     providers: Vec<Arc<dyn FontProvider>>,
     /// The faces `install_face` added, served by the provider asked last; kept over every stack.
@@ -172,6 +174,7 @@ impl EpaintText {
             generation_base: 0,
             stack: None,
             stack_generation: 0,
+            face_generation: 0,
             providers: Vec::new(),
             installed,
             remake_asked: false,
@@ -439,7 +442,7 @@ fn layout_of(shaped: Shaped) -> TextLayout {
         row.pos.y + glyph_y
     });
     let lines = shaped.galley.rows.len();
-    TextLayout { handle: TextHandle::new(Arc::new(shaped)), size, baseline, lines }
+    TextLayout { handle: TextHandle::new(Arc::new(shaped)), size, baseline, lines, ink: None }
 }
 
 fn shaped(layout: &TextLayout) -> Option<&Shaped> {
@@ -468,6 +471,7 @@ impl TextEngine for EpaintText {
         let replaced = faces.insert(face.family.to_string(), face).is_some();
         drop(faces);
         self.remake_asked |= late || replaced;
+        self.face_generation += 1;
         true
     }
 
@@ -480,6 +484,7 @@ impl TextEngine for EpaintText {
     fn remove_face(&mut self, family: &str) -> bool {
         let removed = self.installed.write().remove(family).is_some();
         self.remake_asked |= removed;
+        self.face_generation += u64::from(removed);
         removed
     }
 
@@ -495,6 +500,10 @@ impl TextEngine for EpaintText {
 
     fn stack_generation(&self) -> u64 {
         self.stack_generation
+    }
+
+    fn face_generation(&self) -> u64 {
+        self.face_generation
     }
 
     fn stack(&self) -> Option<&FontStack> {

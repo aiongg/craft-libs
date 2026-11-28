@@ -10,7 +10,7 @@ use super::trailing::{HostedSize, TrailingFace, TrailingItem, TrailingPart, belo
 use super::{HueTarget, ListRow, RowDragSpot, RowInk};
 use crate::contract::{
     Access, Bind, Component, Cx, DragPreview, Focus as _, MeasureCx, Name, OpenChange, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowPressed,
-    Styled as _, WordSetCx as _,
+    Sizing, Styled as _, WordSetCx as _,
 };
 use crate::controls::disclosure::Disclosure;
 use crate::display::Progress;
@@ -149,15 +149,23 @@ impl Component for ListRow<'_> {
             .chain(self.statuses.iter().map(|status| &status.column));
         let toggles: f32 = columns.filter_map(|key| self.cells.iter().find(|(column, _)| column == key)).map(|(_, cell)| cell.width()).sum();
         self.measure_hosted(cx);
-        let widths = self.widths(sizes, &|run| cx.layout_at(run, f32::INFINITY).size().x);
-        if self.thumbnails_only {
-            let extent = self.thumbs_extent(sizes, &widths);
+        // The height at a width of a row not sized to its content: its width is the collection's, so its texts are laid
+        // out only where they set the height (wrapped lines and cells, a document label); a plain row's height is its
+        // tokens'.
+        let height_only = matches!(cx.proposal, Proposal::Width(_)) && cx.resolved.sizing() != Some(Sizing::Content) && !self.thumbnails_only;
+        let placed = (!height_only || self.lines.is_some()).then(|| {
+            let widths = self.widths(sizes, &|run| cx.layout_at(run, f32::INFINITY).size().x);
+            let probe = self.place_in(&[], sizes, &widths, Rect::from_min_size(Pos2::ZERO, Vec2::new(room, height)), rtl);
+            (widths, probe)
+        });
+        if self.thumbnails_only
+            && let Some((widths, _)) = &placed
+        {
+            let extent = self.thumbs_extent(sizes, widths);
             return Vec2::new(extent.x + toggles, extent.y + above);
         }
-        let probe = self.place_in(&[], sizes, &widths, Rect::from_min_size(Pos2::ZERO, Vec2::new(room, height)), rtl);
-        let probe_min = probe.min_width + toggles;
-        let band = offered.map_or(f32::INFINITY, |_| (probe.label.width() - toggles).max(0.0));
-        let wrapped = self.lines.as_ref().map_or(0.0, |lines| {
+        let wrapped = self.lines.as_ref().zip(placed.as_ref()).map_or(0.0, |(lines, (_, probe))| {
+            let band = offered.map_or(f32::INFINITY, |_| (probe.label.width() - toggles).max(0.0));
             let run = lines.run().role(cx.style.detail.role).wrap(self.lines_wrap());
             sizes.gap + cx.layout_at(&run, band).size().y
         });
@@ -186,8 +194,11 @@ impl Component for ListRow<'_> {
                 height.max(cx.layout_at(&run, sizes.cell_room(rect.width())).size().y + sizes.cell_pad)
             });
         let height = height + above;
+        let Some((_, probe)) = placed.filter(|_| !height_only) else {
+            return Vec2::new(room, height);
+        };
         if cx.proposal == Proposal::Min {
-            return Vec2::new(probe_min, height);
+            return Vec2::new(probe.min_width + toggles, height);
         }
         let label = document.map_or_else(|| cx.layout(&self.label_run(cx.resolved.label).role(cx.style.text.role)).size().x, |size| size.x);
         // The label band holds the detail line under the label, so it is as wide as the wider of the two.
