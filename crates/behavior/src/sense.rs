@@ -2,6 +2,45 @@
 
 use bitflags::bitflags;
 
+/// The modifier combinations of a primary press a part claims as its own. A press on a part that picks its item
+/// (`Sense::PICKS_ITEM`) with a combination the part does not claim is a press on the item's row, which picks by its
+/// rules (Shift extends the range, Cmd toggles). The set is over Shift, Cmd and Alt; Ctrl is not read. The default
+/// claims every modified combination; no part claims the plain press (the item takes it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, craft_ui_macros::PlainData)]
+pub struct ModClaims(u8);
+
+impl ModClaims {
+    /// No combination.
+    pub const NONE: ModClaims = ModClaims(0);
+    /// Every combination with at least one modifier.
+    pub const MODIFIED: ModClaims = ModClaims(0xfe);
+
+    const fn bit(mods: craft_keymap::Mods) -> u8 {
+        1 << (mods.shift as u8 | (mods.cmd as u8) << 1 | (mods.alt as u8) << 2)
+    }
+
+    /// The set with the combination `mods` (Shift, Cmd and Alt) added.
+    pub const fn with(self, mods: craft_keymap::Mods) -> ModClaims {
+        ModClaims(self.0 | Self::bit(mods))
+    }
+
+    /// The set without the combination `mods`.
+    pub const fn without(self, mods: craft_keymap::Mods) -> ModClaims {
+        ModClaims(self.0 & !Self::bit(mods))
+    }
+
+    /// Whether a press with `mods` is claimed.
+    pub const fn contains(self, mods: craft_keymap::Mods) -> bool {
+        self.0 & Self::bit(mods) != 0
+    }
+}
+
+impl Default for ModClaims {
+    fn default() -> Self {
+        ModClaims::MODIFIED
+    }
+}
+
 bitflags! {
     /// What a root or a part senses. The egui adapter maps the root's sense to egui's.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

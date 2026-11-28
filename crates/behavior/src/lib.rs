@@ -113,7 +113,7 @@ pub use selection::{
     CellAdvance, CellAt, CellDirection, CellRange, CellSelection, CellSpace, PlacedSelection, Positions, RowAt, Selection, SelectionChange,
     SelectionModel,
 };
-pub use sense::Sense;
+pub use sense::{ModClaims, Sense};
 pub use sizing::{ControlMetrics, Metrics, Proposal};
 pub use typing::{EditRun, Ended, EscapeRule, Escaped, Typed, TypingRun};
 pub use value::{

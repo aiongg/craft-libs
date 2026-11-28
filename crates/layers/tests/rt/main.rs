@@ -86,6 +86,17 @@ impl View<App> for Layers {
 fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
     let doc = &mut act.app.doc;
     match event {
+        LayersEvent::Select(select) if matches!(select.change, SelectionChange::Toggle(_)) => {
+            if let SelectionChange::Toggle(id) = select.change {
+                doc.edit(|tree| {
+                    if let Some(at) = tree.selection.layers.iter().position(|held| *held == id) {
+                        tree.selection.layers.remove(at);
+                    } else {
+                        tree.selection.layers.push(id);
+                    }
+                });
+            }
+        }
         LayersEvent::Select(select) => {
             if let SelectionChange::Set(ids) = select.change {
                 let active = ids.last().copied();
@@ -241,15 +252,17 @@ fn a_rename_and_a_select_run_only_the_rows_whose_facts_or_selection_moved() {
         let renamed = take_row_runs();
         let _ = row(&h, "Renamed");
         assert_eq!(renamed, vec![layer(7)], "N={n}: a rename runs the renamed layer's row alone");
+        // A press on a row outside the selection moves the lead and picks the row at the release, so a drag leaves
+        // the selection as it was: the row runs once for each.
         let first = click_runs(&mut h, "Layer 3");
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
-        assert_eq!(first, vec![layer(3)], "N={n}: the select runs Layer 3's row alone");
+        assert_eq!(first, vec![layer(3), layer(3)], "N={n}: the select runs Layer 3's row alone, at the press and at the release");
         let mut second = click_runs(&mut h, "Layer 5");
         second.sort_unstable();
-        let mut flipped = vec![layer(3), layer(5)];
+        let mut flipped = vec![layer(3), layer(3), layer(5), layer(5)];
         flipped.sort_unstable();
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
-        assert_eq!(second, flipped, "N={n}: the rows of Layers 3 and 5 run once each, and no other");
+        assert_eq!(second, flipped, "N={n}: the rows of Layers 3 and 5 run at the press and at the release, and no other");
     }
 }
 
@@ -746,12 +759,38 @@ fn a_modified_thumbnail_click_loads_instead_of_selecting() {
     let mut h = panel(20);
     let first = row(&h, "Layer 2");
     h.click(&first);
-    let thumb = row(&h, "Layer 3").rect();
-    let at = Target::area(Rect::from_center_size(Pos2::new(thumb.min.x + thumb.height() * 0.5 + 24.0, thumb.center().y), Vec2::splat(1.0)));
+    let at = thumbnail(&h, "Layer 3");
     h.hold(Mods::ALT);
     h.click(&at);
     h.hold(Mods::NONE);
     assert_eq!(h.state().doc.selection.active, Some(2), "an Alt click on a pixel thumbnail acts on its own and selects nothing");
+}
+
+/// The pixel thumbnail of the row `label`: right of the eye and lock columns.
+fn thumbnail(h: &Harness<App>, label: &str) -> Target {
+    let row = row(h, label).rect();
+    Target::area(Rect::from_center_size(Pos2::new(row.min.x + 72.0, row.center().y), Vec2::splat(1.0)))
+}
+
+#[test]
+fn a_cmd_click_on_a_thumbnail_that_loads_nothing_toggles_the_row() {
+    for n in [20, 600] {
+        let mut state = app(n);
+        state.doc.edit(|tree| tree.layer_mut(3).info.thumb_loads_selection = false);
+        let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, state);
+        h.settle();
+        let first = row(&h, "Layer 2");
+        h.click(&first);
+        let at = thumbnail(&h, "Layer 3");
+        h.hold(Mods::CMD);
+        h.click(&at);
+        h.hold(Mods::NONE);
+        assert_eq!(
+            h.state().doc.selection.layers,
+            vec![2, 3],
+            "N={n}: Cmd on a thumbnail that loads nothing is not claimed: the row toggles into the selection"
+        );
+    }
 }
 
 fn right_click(h: &mut Harness<App>, target: &Target) {
@@ -785,4 +824,126 @@ fn a_right_click_on_an_unselected_row_selects_it_and_opens_the_row_menu_until_es
         assert!(h.query_by_label(ROW_MENU_ITEM).is_none(), "n={n}: Escape closes the menu");
         assert_eq!(h.state().doc.selection.active, Some(4), "n={n}: closing the menu keeps the selection");
     }
+}
+
+#[test]
+fn a_thumbnail_load_setting_edit_runs_its_row_alone_and_moves_the_claim() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 2");
+        h.click(&first);
+        h.settle();
+        let _ = take_row_runs();
+        h.state_mut_quiet().doc.edit(|tree| tree.layer_mut(3).info.thumb_loads_selection = false);
+        h.settle();
+        assert_eq!(take_row_runs(), vec![layer(3)], "N={n}: the edit runs Layer 3's row once and no other");
+        let at = thumbnail(&h, "Layer 3");
+        h.hold(Mods::CMD);
+        h.click(&at);
+        h.hold(Mods::NONE);
+        assert_eq!(h.state().doc.selection.layers, vec![2, 3], "N={n}: the row's claim follows the edit: the Cmd click toggles the row");
+    }
+}
+
+/// The panel over `n` flat layers with Layer 1 selected and active, as the experiment's document starts.
+fn panel_first_selected(n: usize) -> Harness<App> {
+    let mut state = app(n);
+    state.doc.edit(|tree| tree.selection = LayerSelection::new(vec![1], Some(1), LayerPart::Pixels));
+    let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, state);
+    h.settle();
+    h
+}
+
+/// The name of the node assistive technologies see as focused.
+fn access_focus(h: &Harness<App>) -> Option<String> {
+    h.focused().map(|node| node.label)
+}
+
+#[test]
+fn tab_into_the_list_and_an_eye_click_put_the_access_focus_on_the_lead_row() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        h.key_press(Key::Tab);
+        h.settle();
+        assert_eq!(access_focus(&h).as_deref(), Some("Layer 1"), "N={n}: Tab into the list focuses its lead row, the active layer");
+        let mut h = panel_first_selected(n);
+        let eye = h.get_by_label("Visibility Layer 3");
+        h.click(&eye);
+        h.settle();
+        assert_eq!(access_focus(&h).as_deref(), Some("Layer 1"), "N={n}: an eye click focuses the list at its lead row");
+    }
+}
+
+#[test]
+fn a_cmd_click_moves_the_lead_to_the_clicked_row() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        let second = row(&h, "Layer 2");
+        h.click(&second);
+        let fifth = row(&h, "Layer 5");
+        h.hold(Mods::SHIFT);
+        h.click(&fifth);
+        let third = row(&h, "Layer 3");
+        h.hold(Mods::CMD);
+        h.click(&third);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert_eq!(h.state().doc.selection.layers, vec![2, 4, 5], "N={n}: the Cmd click takes Layer 3 out of the selection");
+        assert_eq!(access_focus(&h).as_deref(), Some("Layer 3"), "N={n}: the Cmd click moves the lead to Layer 3, the active layer stays");
+    }
+}
+
+#[test]
+fn a_double_click_on_a_name_opens_its_rename_with_the_focus_in_the_field() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        let target = row(&h, "Layer 4");
+        h.click(&target);
+        h.click(&target);
+        h.settle();
+        let focused = h.focused();
+        assert_eq!(
+            focused.as_ref().map(|node| node.role),
+            Some(accesskit::Role::TextInput),
+            "N={n}: the rename field has the focus, not the row: {focused:?}"
+        );
+        h.type_text("Sky");
+        h.key_press(Key::Enter);
+        h.settle();
+        assert_eq!(h.state().doc.layers.iter().find(|layer| layer.id == 4).map(|layer| layer.info.name.as_str()), Some("Sky"));
+    }
+}
+
+#[test]
+fn a_drag_of_an_unselected_row_keeps_the_selection() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        let from = row(&h, "Layer 2").rect();
+        let over = row(&h, "Layer 6").rect();
+        h.drag_hold_at(from.center(), Vec2::new(0.0, 12.0));
+        let at = Pos2::new(over.center().x, over.min.y + over.height() * 0.8);
+        h.hover(&Target::area(Rect::from_center_size(at, Vec2::splat(1.0))));
+        h.release_at(at);
+        h.settle();
+        let selection = &h.state().doc.selection;
+        assert_eq!((selection.layers.clone(), selection.active), (vec![1], Some(1)), "N={n}: the drag picks nothing");
+    }
+}
+
+#[test]
+fn new_layer_from_the_footer_scrolls_nothing_when_the_rows_fit() {
+    let mut h = panel_first_selected(12);
+    let first = row(&h, "Layer 2").rect();
+    for dy in [-120.0, -120.0, 60.0] {
+        h.wheel_at(first.center(), Vec2::new(0.0, dy));
+        h.settle();
+    }
+    let list = h.get_by_role(accesskit::Role::List).rect();
+    assert_eq!(row(&h, "Layer 1").rect().min.y, list.min.y, "twelve rows fit: the wheel scrolls nothing");
+    let target = h.get_by_label(NEW_LAYER);
+    h.click(&target);
+    h.settle();
+    let list = h.get_by_role(accesskit::Role::List).rect();
+    assert_eq!(row(&h, "Layer 13").rect().min.y, list.min.y, "the new layer is the first row, at the list's top");
+    assert_eq!(row(&h, "Layer 1").rect().min.y, list.min.y + first.height(), "Layer 1 follows it");
 }

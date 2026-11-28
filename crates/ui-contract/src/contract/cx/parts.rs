@@ -148,6 +148,14 @@ impl PartBuilder<'_> {
         self
     }
 
+    /// The modifier sets a press on the part claims (default: every modified press). The part of an item that picks it
+    /// (`Sense::PICKS_ITEM`) takes a modified press whose set it claims as its own; any other modified press is a press
+    /// on the item's row, which picks by its rules.
+    pub fn claims(self, claims: craft_behavior::ModClaims) -> Self {
+        self.decl.claims = claims;
+        self
+    }
+
     /// The component holds a press on the part that the part does not sense itself (a collection's press on a row's
     /// toggle cell): the part paints pressed.
     pub fn held(self, held: bool) -> Self {

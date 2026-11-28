@@ -488,11 +488,13 @@ struct HitPart {
 
 /// The newest press a descendant of the collection's node (a band row's node or a part one of its children declares)
 /// took, as the driver queues it on the collection (`NodeInput::DescendantPress`): the pressed part, the gesture, where
-/// the pointer is in the collection's coordinates and the part's sense.
-fn descendant_press(input: &[crate::contract::rt::NodeInput]) -> Option<(HitPart, craft_ui_rt::Gesture, Pos2, craft_behavior::Sense)> {
+/// the pointer is in the collection's coordinates and the part's sense and claims.
+fn descendant_press(
+    input: &[crate::contract::rt::NodeInput],
+) -> Option<(HitPart, craft_ui_rt::Gesture, Pos2, craft_behavior::Sense, craft_behavior::ModClaims)> {
     input.iter().rev().find_map(|event| match event {
-        crate::contract::rt::NodeInput::DescendantPress { owner, part, gesture, pos, sense } => {
-            Some((HitPart { owner: *owner, part: *part }, *gesture, *pos, *sense))
+        crate::contract::rt::NodeInput::DescendantPress { owner, part, gesture, pos, sense, claims } => {
+            Some((HitPart { owner: *owner, part: *part }, *gesture, *pos, *sense, *claims))
         }
         _ => None,
     })

@@ -64,7 +64,8 @@ pub(crate) trait ModelPress {
     /// The call the end of a press with no drag makes: a click (`Ok(true)`), a release that is no click, or a cancel
     /// (`Err`). `None` when the press left nothing for its end.
     fn release(&self, end: Result<bool, CancelReason>, handlers: &Handlers, node: NodeId) -> Option<Call>;
-    /// The press became a drag: a selected row it held keeps the selection whole, so the drag carries all of it.
+    /// The press became a drag: the row it held picks nothing, so the selection stays as it was, and a second click
+    /// asks for no rename.
     fn dragged(&self);
     /// The call a focus move into (`gained`) or out of the collection makes: `CollectionEvent::Focus`.
     fn focus(&self, gained: bool, handlers: &Handlers, node: NodeId) -> Option<Call>;
@@ -87,6 +88,8 @@ pub(crate) struct Press<K, E> {
     pub(crate) label: Arc<str>,
     /// The collection's toggle columns, in order: Space toggles the first one the lead row takes.
     pub(crate) toggles: Vec<(ColumnKey, ToggleColumn)>,
+    /// The layout column a double click renames in (`CollectionProps::rename_column`, with `rename` on).
+    pub(crate) rename_column: Option<usize>,
     pub(crate) folder: Rc<craft_i18n::Folder>,
     pub(crate) event: PhantomData<fn(E)>,
 }
@@ -119,24 +122,35 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         Now { order, lead, anchor }
     }
 
+    /// `point` (node coordinates) in the rows' own coordinates.
+    fn local(&self, point: Pos2) -> Pos2 {
+        let local = point - self.rows.min.to_vec2();
+        if self.mirrored { Pos2::new(self.rows.width() - local.x, local.y) } else { local }
+    }
+
     /// The row under `point` (node coordinates) at scroll `offset` that takes a press.
     fn hit(&self, point: Pos2, offset: Vec2) -> Option<usize> {
         if !self.rows.contains(point) {
             return None;
         }
-        let local = point - self.rows.min.to_vec2();
-        let local = if self.mirrored { Pos2::new(self.rows.width() - local.x, local.y) } else { local };
-        let at = self.layout.hit(local, ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) })?;
+        let at = self.layout.hit(self.local(point), ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) })?;
         (self.order.enabled(at) && !self.order.is_section(at) && self.layout.shown(at)).then_some(at)
     }
 
+    /// Whether `point` (node coordinates) at scroll `offset` lies in the rename column.
+    fn on_rename_column(&self, point: Pos2, offset: Vec2) -> bool {
+        self.rename_column.is_some()
+            && self.layout.column_at(self.local(point), ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) }) == self.rename_column
+    }
+
     /// What a primary press on the row `key` with `mods` makes, with the app, when its call runs: the pick, or a hold
-    /// of a selected row until the release, the anchor and the lead.
+    /// of the row until the release, the anchor and the lead. A second click on the rename column (`names`) asks for
+    /// the row's rename at the release.
     fn press_row(
         shared: &ModelShared<K>,
         fallback: &Arc<dyn RowOrder<K>>,
         props: KeyProps,
-        (key, mods, clicks): (K, Mods, u32),
+        (key, mods, clicks, names): (K, Mods, u32, bool),
         (handlers, node): (&Handlers, NodeId),
         app: &mut dyn Any,
         rt: &mut Runtime,
@@ -157,21 +171,30 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         let (extend, toggle) = (mods.shift, mods.cmd);
         let plain = !(extend || toggle);
         // A plain press on a selected row of a multiple selection (or of a single one that may be empty) leaves
-        // the selection whole, so a drag carries all of it; a release as a click narrows it to the row.
+        // the selection whole, so a drag carries all of it; a release as a click narrows it to the row. A plain press
+        // on a row outside the selection picks it when it ends as a click, so a drag carries the row and leaves the
+        // selection as it was.
         let holds = match props.mode {
             SelectMode::Multi => true,
             SelectMode::Single => props.allow_empty,
             _ => false,
         };
+        let names = names && !now.order.section_stop(at);
+        let state = &shared.state;
         let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
         if picker.keeps(at, clicks) {
-            events.push(CollectionEvent::Activate(key.clone()));
-        } else if plain && holds && test(at) {
-            *shared.state.held.borrow_mut() = Some((key.clone(), mods));
+            // The rename the second click asks for stands for the activation, when the run finds the row renamable.
+            if !names {
+                events.push(CollectionEvent::Activate(key.clone()));
+            }
+        } else if plain && if test(at) { holds } else { picker.change(at, false, false).is_some() } {
+            *state.held.borrow_mut() = Some((key.clone(), mods));
         } else if let Some(event) = pick(&picker, at, (extend, toggle), (LeadSource::Pointer, mods)) {
             events.push(retype(event));
         }
-        let state = &shared.state;
+        if names {
+            *state.rename_press.borrow_mut() = Some(key.clone());
+        }
         if !extend {
             *state.anchor.borrow_mut() = Some(key.clone());
         }
@@ -179,7 +202,6 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         if !(props.beside_current && !plain) && moves_lead(state, rt, &key) {
             events.insert(0, CollectionEvent::LeadMoved { key: key.clone(), by: LeadSource::Pointer });
         }
-        state.shows_lead.set_if_changed(rt.store_mut(), true);
         emit(events, handlers, node, app, rt);
     }
 }
@@ -193,15 +215,13 @@ fn emit<K: 'static, E: 'static>(events: Vec<CollectionEvent<K, E>>, handlers: &H
     }
 }
 
-/// Moves the lead to `key`; whether it moved. The list's own lead cell moves; an app that gives the lead
-/// (`ListModel::lead`) moves it from the `LeadMoved` the call reports.
+/// Moves the lead to `key`; whether it moved. The lead stays there until the input moves it again or the app's lead
+/// (`ListModel::lead`) moves.
 fn moves_lead<K: Clone + PartialEq + 'static>(state: &super::model::ListState<K>, rt: &mut Runtime, key: &K) -> bool {
     if state.lead_now(rt.store()).as_ref() == Some(key) {
         return false;
     }
-    if state.follow.get().is_none() {
-        state.lead.set(rt.store_mut(), Some(key.clone()));
-    }
+    state.move_lead(rt.store_mut(), key.clone());
     true
 }
 
@@ -233,9 +253,10 @@ fn retype<K, E>(event: CollectionEvent<K, ()>) -> CollectionEvent<K, E> {
 impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress for Press<K, E> {
     fn press(&self, point: Pos2, mods: Mods, clicks: u32, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {
         let key = self.order.key(self.hit(point, offset)?);
+        let names = clicks == 2 && self.on_rename_column(point, offset);
         let (fallback, shared, handlers, props) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone(), self.props);
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
-            Self::press_row(&shared, &fallback, props, (key, mods, clicks), (&handlers, node), app, rt);
+            Self::press_row(&shared, &fallback, props, (key, mods, clicks, names), (&handlers, node), app, rt);
         }))
     }
 
@@ -253,7 +274,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
             // A closed cell (`ListModel::toggle_enabled`) takes no flip: the press is a press on its row.
             let Some((on, flips)) = super::drag::toggle_flips(&source, at, &column, toggle) else {
                 drop(source);
-                Self::press_row(&shared, &fallback, props, (key, mods, 1), (&handlers, node), app, rt);
+                Self::press_row(&shared, &fallback, props, (key, mods, 1, false), (&handlers, node), app, rt);
                 return;
             };
             drop(source);
@@ -293,7 +314,6 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
             if moves_lead(state, rt, &key) {
                 events.push(CollectionEvent::LeadMoved { key, by: LeadSource::Pointer });
             }
-            state.shows_lead.set_if_changed(rt.store_mut(), true);
             emit(events, &handlers, node, app, rt);
         }))
     }
@@ -484,20 +504,23 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                     state.reveal.set(rt.store_mut(), tick);
                 }
             }
-            state.shows_lead.set_if_changed(rt.store_mut(), true);
             emit(events, &handlers, node, app, rt);
         }))
     }
 
     fn release(&self, end: Result<bool, CancelReason>, handlers: &Handlers, node: NodeId) -> Option<Call> {
         let state = &self.shared.state;
-        if state.held.borrow().is_none() && state.sweep.borrow().is_none() {
+        if state.held.borrow().is_none() && state.sweep.borrow().is_none() && state.rename_press.borrow().is_none() {
             return None;
         }
         let (fallback, shared, handlers, props) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone(), self.props);
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
             let held = shared.state.held.borrow_mut().take();
             let sweep = shared.state.sweep.borrow_mut().take();
+            // A second click on the rename column, ended as a click, asks the collection's run for the rename.
+            if let (Some(key), Ok(true)) = (shared.state.rename_press.borrow_mut().take(), end) {
+                shared.state.ask_rename(rt.store_mut(), key);
+            }
             let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
             if let (Some((key, mods)), Ok(true)) = (held, end) {
                 let now = Self::now(&shared, &fallback, rt);
@@ -514,7 +537,9 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                         beside_current: props.beside_current,
                     };
                     let event = match props.mode {
-                        SelectMode::Single => Some(CollectionEvent::Selection { change: SelectionChange::Clear, by: LeadSource::Pointer, mods }),
+                        SelectMode::Single if test(at) => {
+                            Some(CollectionEvent::Selection { change: SelectionChange::Clear, by: LeadSource::Pointer, mods })
+                        }
                         _ => pick(&picker, at, (false, false), (LeadSource::Pointer, mods)).map(retype),
                     };
                     events.extend(event);
@@ -532,5 +557,6 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
 
     fn dragged(&self) {
         self.shared.state.held.borrow_mut().take();
+        self.shared.state.rename_press.borrow_mut().take();
     }
 }

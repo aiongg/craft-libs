@@ -172,7 +172,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         // focus itself or keeps it where it is. The row knows whether it held the lead when the press began
         // (`CxCore::pressed_on_lead`).
         let descendant = super::descendant_press(cx.core.input());
-        if let Some((part, craft_ui_rt::Gesture::Down { .. }, pos, sense)) = descendant
+        if let Some((part, craft_ui_rt::Gesture::Down { .. }, pos, sense, _)) = descendant
             && local(pos).y >= 0.0
             && let Some(at) = layout.hit(local(pos), offset).filter(|&at| self.source.enabled(at) && layout.shown(at))
             && (part.owner != cx.core.id || part.part.is_some_and(|part| part.key == SECTION))
@@ -184,17 +184,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         }
         // A click on a row's thumbnail is also a click on the row: the item reports the thumbnail's click and an unmodified click picks
         // in the same pass. A click ends within slop of where it went down, so the release point finds the row the press began on.
-        if let Some((part, craft_ui_rt::Gesture::Up { click: true, clicks }, pos, sense)) = descendant
+        if let Some((part, craft_ui_rt::Gesture::Up { click: true, clicks }, pos, sense, claims)) = descendant
             && part.part.is_some()
             && sense.contains(Sense::PICKS_ITEM)
             && local(pos).y >= 0.0
             && let Some(at) = layout.hit(local(pos), offset).filter(|&at| self.source.enabled(at) && layout.shown(at))
         {
-            // A modified click is a command on the thumbnail (load as selection, and so on), not a pick.
+            // A modified click the part claims is a command on the thumbnail (load as selection, and so on), not a
+            // pick; any other click picks by the row's rules.
             let mods = super::press_mods(cx.core.input());
-            if !(mods.shift || mods.cmd || mods.alt) {
+            if !claims.contains(mods) {
                 if !self.keeps_pick(at, clicks) {
-                    self.click_pick(comp, at, false, false, mods);
+                    self.click_pick(comp, at, mods.shift, mods.cmd, mods);
                 }
             } else if props.command_click && mods.cmd {
                 self.events.push(CollectionEvent::CommandClick { key: self.source.key(at), mods });
@@ -646,6 +647,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 },
                 label: cx.core.label_arc(),
                 toggles: self.header.toggle_columns().collect(),
+                rename_column: props
+                    .rename
+                    .then(|| props.rename_column.as_ref())
+                    .flatten()
+                    .and_then(|column| (0..).map_while(|at| self.header.key_at(at)).position(|key| key == column)),
                 folder: std::rc::Rc::new(cx.core.env.folder()),
                 event: std::marker::PhantomData,
             }))

@@ -356,6 +356,9 @@ pub struct ListRow<'a> {
     pub(super) menu_open: bool,
     /// The parts that drag instead of the row, each with what starts its drag session.
     pub(super) drags: Vec<(RowDragSpot, ThumbPayload)>,
+    /// The modifier sets a press on a thumbnail claims (`thumb_claims`); a thumbnail not listed claims every modified
+    /// press. A key of the row: they can change while the row shows the same (Layers' `thumb_loads_selection`).
+    pub(super) claims: Vec<(ThumbTarget, craft_behavior::ModClaims)>,
     /// The cursors over thumbnails.
     #[key(skip)]
     pub(super) cursors: Vec<(ThumbTarget, Cursor)>,
@@ -529,6 +532,7 @@ impl<'a> ListRow<'a> {
             renaming: false,
             menu_open: false,
             drags: Vec::new(),
+            claims: Vec::new(),
             cursors: Vec::new(),
             leading_first: false,
             detail: None,
@@ -968,6 +972,15 @@ impl<'a> ListRow<'a> {
     pub fn thumb_cursor(mut self, target: ThumbTarget, cursor: impl Into<Cursor>) -> Self {
         self.cursors.retain(|(held, _)| *held != target);
         self.cursors.push((target, cursor.into()));
+        self
+    }
+
+    /// The modifier sets a press on the thumbnail `target` claims as its own (default: every modified press). A
+    /// modified press the thumbnail does not claim is a press on the row, which picks by its rules.
+    #[must_use]
+    pub fn thumb_claims(mut self, target: ThumbTarget, claims: craft_behavior::ModClaims) -> Self {
+        self.claims.retain(|(held, _)| *held != target);
+        self.claims.push((target, claims));
         self
     }
 

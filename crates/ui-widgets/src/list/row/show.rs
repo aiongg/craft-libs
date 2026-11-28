@@ -335,6 +335,10 @@ impl Component for ListRow<'_> {
             let sense =
                 if self.drag_at(RowDragSpot::Thumb(target)).is_some() { Sense::CLICK | Sense::DRAG } else { Sense::CLICK } | Sense::PICKS_ITEM;
             let part = cx.part(target.part(), thumb).sense(sense).pointer_only("A thumbnail is a pointer target; the keys act on the row");
+            let part = match self.claims.iter().find(|(held, _)| *held == target) {
+                Some((_, claims)) => part.claims(*claims),
+                None => part,
+            };
             if let Some((_, cursor)) = self.cursors.iter().find(|(held, _)| *held == target) {
                 part.cursor(cursor.clone());
             }
