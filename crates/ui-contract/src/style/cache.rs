@@ -106,6 +106,8 @@ pub(crate) struct Caches {
     pub(crate) replacements: Frozen,
     /// The revisions of the window's tokens, theme-base and scale cells the entries were filled at.
     filled_at: Option<(u64, u64, u64)>,
+    /// Moves each time the styles are cleared: a style kept from an earlier generation may differ from the cache's.
+    generation: u64,
 }
 
 impl StyleCaches {
@@ -122,6 +124,7 @@ impl StyleCaches {
             if caches.filled_at.is_some() {
                 caches.styles = StyleCache::default();
                 caches.groups = GroupCache::default();
+                caches.generation += 1;
             }
             caches.filled_at = Some(revisions);
         }
@@ -132,6 +135,13 @@ impl StyleCaches {
         let mut caches = self.0.borrow_mut();
         caches.replacements = frozen;
         caches.styles = StyleCache::default();
+        caches.generation += 1;
+    }
+
+    /// The generation of the styles: it moves whenever they are cleared (a theme, contrast, density or scale write, or
+    /// new style replacements), so a style a node kept holds while it is unchanged.
+    pub(crate) fn generation(&self) -> u64 {
+        self.0.borrow().generation
     }
 }
 

@@ -116,6 +116,9 @@ pub use props::{Common, Props, Resolved, Tooltip, TooltipAt, TooltipSpec, Toolti
 pub use registry::{CollectionEntry, ContainerEntry, Exemption, LeafEntry, PatternKind, PatternProbe, Probe, Registration, ShowEntry};
 pub use sampler::{CanvasGesture, Sampler};
 pub use settle::SettleCx;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use steps::counts::{take_env_steps, take_style_lookups, take_thin_keeps};
 pub use text::EDIT_MENU;
 pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoValue, Outcome, Response, Shown, Validity, ValueOf, clicked, pressed};
 

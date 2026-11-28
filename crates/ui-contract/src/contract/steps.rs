@@ -17,7 +17,9 @@ mod update;
 mod value;
 
 pub(crate) use apply::{ValueEdit, apply_values};
-pub(crate) use env::{EnvStep, env, resolved, variants};
+#[cfg(feature = "testing")]
+pub(crate) use env::counts;
+pub(crate) use env::{EnvStep, StepInputs, env, resolved, variants};
 pub(crate) use finish::before_finish;
 pub(crate) use label::scrub_by_label;
 pub(crate) use measure::{MeasureIn, measure, measure_cx, padding, whole};

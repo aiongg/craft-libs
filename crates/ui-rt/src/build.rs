@@ -511,6 +511,18 @@ impl BuildCx<'_> {
         Some(Peek { node: id, local, state })
     }
 
+    /// The `Local` of the inline child of `parent` that `keyed(key, |cx| cx.inline(el, ..))` reconciles, when it exists
+    /// with an element of type `E`, to change without reconciling it: a node that keeps the child
+    /// ([`BuildCx::keep_keyed`]) updates what the child keeps for its owner's build. Its marks are left as they are.
+    pub fn peek_mut<E: Element>(&mut self, parent: NodeId, key: impl Hash) -> Option<&mut E::Local> {
+        let id = parent.child(ChildKey::Keyed(hash_key(&key), 0));
+        let node = self.rt.tree.nodes.get_mut(&id)?;
+        if !node.inline || node.parent != Some(parent) {
+            return None;
+        }
+        node.element.as_mut()?.as_any_mut().downcast_mut::<ElementBox<E>>()?.local.as_mut()
+    }
+
     /// The inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, and whether it is on the path
     /// of this build: marked itself (`BUILD`) or owning a marked node (`PATH`). A build that only reaches the marked
     /// nodes below ([`BuildCx::reaching`]) reaches the children on its path and keeps the others

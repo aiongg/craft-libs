@@ -827,19 +827,13 @@ impl Ui<'_, '_> {
     /// around this cursor, read through the state's cell (this scope runs again when it changes). `None` for a scoped
     /// command with no instance around, or with no board.
     pub fn resolve_command(&mut self, command: impl Into<CommandRef>) -> Option<Arc<ResolvedCommand>> {
-        let board = self.cx.provided::<CommandBoard>()?;
-        let chain = self.env.view().command_chain().clone();
-        super::layers::track(self.cx);
-        let modal = ModalAt::of(self.cx.runtime(), Some(self.cx.node()));
-        let command = command.into();
-        let focused = self.focused_edits_for(&board, &command);
-        board.resolve(self.cx, &chain, &command, modal, focused)
+        resolve_in(self.cx, &self.ctx, self.env.view().command_chain(), command.into())
     }
 
     /// What the window's focused stop declares, read tracked only for an edit command: a surface that shows other
     /// commands does not run when focus moves.
     fn focused_edits_for(&mut self, board: &CommandBoard, command: &CommandRef) -> FocusedEdits {
-        if board.edit_command(command).is_some() { FocusedEdits::get(&self.ctx, self.cx) } else { FocusedEdits::NONE }
+        focused_edits_for(&self.ctx, self.cx, board, command)
     }
 
     /// `command` as [`Ui::resolve_command`] shows it from the window under the modal layer `layer` (this cursor's own
@@ -947,4 +941,18 @@ impl Ui<'_, '_> {
             None => 0,
         }
     }
+}
+
+/// `command` as [`Ui::resolve_command`] shows it in the commands `chain`, read by the node `cx` builds: that node runs
+/// again when the command's state, the window's modal layers or (for an edit command) the focused stop's edits change.
+pub(crate) fn resolve_in(cx: &mut BuildCx<'_>, ctx: &Context, chain: &CommandChain, command: CommandRef) -> Option<Arc<ResolvedCommand>> {
+    let board = cx.provided::<CommandBoard>()?;
+    super::layers::track(cx);
+    let modal = ModalAt::of(cx.runtime(), Some(cx.node()));
+    let focused = focused_edits_for(ctx, cx, &board, &command);
+    board.resolve(cx, chain, &command, modal, focused)
+}
+
+fn focused_edits_for(ctx: &Context, cx: &mut BuildCx<'_>, board: &CommandBoard, command: &CommandRef) -> FocusedEdits {
+    if board.edit_command(command).is_some() { FocusedEdits::get(ctx, cx) } else { FocusedEdits::NONE }
 }

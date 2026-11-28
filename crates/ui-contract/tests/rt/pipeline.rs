@@ -263,3 +263,141 @@ fn a_kept_leaf_reports_the_part_rects_its_last_run_declared() {
     assert_eq!(app.runs.get(), ran, "the leaf is kept");
     assert_eq!(app.label, Some(label), "the kept leaf's `finish` reads the rect its last run declared");
 }
+
+// ----- thin keep (contract-rt 3.3)
+
+/// The props of a view that shows a chip, a leaf bound to `Go` and `buttons` icon buttons.
+#[derive(craft_ui_contract::contract::MemoProps)]
+struct Beside {
+    buttons: usize,
+    #[memo_props(skip = "an output channel, not an input")]
+    enabled: Rc<Cell<bool>>,
+}
+
+/// A leaf bound to a command that reports, at every visit, whether step 1 found it enabled.
+#[derive(Component)]
+struct Bound {
+    #[common]
+    common: Common,
+    #[key(skip)]
+    enabled: Rc<Cell<bool>>,
+}
+
+impl Component for Bound {
+    const ROLE: Role = Role::BUTTON;
+    type Style = PlainStyle;
+    type Output = Response;
+
+    fn style(_: &StyleCx<'_>, _: BoundStyleKey) -> PlainStyle {
+        PlainStyle::default()
+    }
+
+    fn measure(&mut self, _: &MeasureCx<'_, Self>) -> Vec2 {
+        Vec2::new(40.0, 20.0)
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> Response {
+        self.enabled.set(cx.resolved.enabled);
+        cx.response.clone()
+    }
+}
+
+/// The chip, the bound leaf, then the buttons: the chip's rect and whether it was clicked.
+fn beside(props: &mut Beside, ui: &mut Ui<'_, '_>) -> (Rect, bool) {
+    let chip = Chip::new("Chip").show(ui);
+    Bound { common: Common::new(), enabled: props.enabled.clone() }.command(Go::Go.id()).show(ui);
+    for _ in 0..props.buttons {
+        IconButton::new(craft_behavior::IconId::new("plus"), "Other").show(ui);
+    }
+    (chip.rect, chip.clicked())
+}
+
+/// A window with a command board for `Go` that shows the `beside` view.
+struct Thin {
+    board: CommandBoard,
+    buttons: usize,
+    chip: Rect,
+    clicks: u32,
+    enabled: Rc<Cell<bool>>,
+}
+
+impl Thin {
+    fn new(rig: &Rig<RecordingRenderer>, buttons: usize) -> Thin {
+        let def = CommandDef::new(Go::Go.id(), "Go", Scope::app());
+        let board = CommandBoard::new(Keymap::new(vec![def], Scopes::new(), rig.driver.runtime.os()));
+        Thin { board, buttons, chip: Rect::NOTHING, clicks: 0, enabled: Rc::new(Cell::new(false)) }
+    }
+
+    /// A click on the chip: its move, press and release, each a step.
+    fn click(&mut self, rig: &mut Rig<RecordingRenderer>) {
+        let at = self.chip.center();
+        for input in [Input::mouse_move(at), Input::mouse_down(at), Input::mouse_up(at)] {
+            thin_step(rig, self, Some(input));
+        }
+    }
+}
+
+fn thin_step(rig: &mut Rig<RecordingRenderer>, app: &mut Thin, input: Option<Input>) -> StepReport {
+    use craft_ui_contract::contract::MemoView;
+    if let Some(input) = input {
+        let main = rig.main;
+        rig.inject(main, input);
+    }
+    let env = WindowEnv { commands: Some(app.board.clone()), ..WindowEnv::default() };
+    let props = || Beside { buttons: app.buttons, enabled: app.enabled.clone() };
+    let mut shown = None;
+    let report = rig.step_with(&mut |_, cx| {
+        window_root_with(cx, env.clone(), |ui| {
+            if let Some(view) = MemoView::new("beside", props(), beside).show(ui) {
+                shown = Some(view.value);
+            }
+        })
+    });
+    if let Some((chip, clicked)) = shown {
+        app.chip = chip;
+        app.clicks += u32::from(clicked);
+    }
+    report
+}
+
+#[test]
+fn a_pass_that_delivers_a_click_through_kept_leaves_runs_no_env_step_or_style_lookup_for_them() {
+    use craft_ui_contract::contract::{take_env_steps, take_style_lookups, take_thin_keeps};
+    let mut counts = Vec::new();
+    for buttons in [20, 600] {
+        let mut rig = Rig::inline(Vec2::new(400.0, 300.0), 1.0, RecordingRenderer::default());
+        let mut app = Thin::new(&rig, buttons);
+        settle(&mut rig, &mut app, thin_step);
+        // The first click's pass reaches the buttons kept, and that visit records their steps.
+        app.click(&mut rig);
+        let _ = (take_env_steps(), take_style_lookups(), take_thin_keeps());
+        app.click(&mut rig);
+        assert_eq!(app.clicks, 2, "{buttons} buttons: each click reaches the app");
+        counts.push((take_env_steps(), take_style_lookups(), take_thin_keeps()));
+    }
+    let [(env_few, style_few, thin_few), (env_many, style_many, thin_many)] = counts[..] else { unreachable!() };
+    assert!(thin_many >= thin_few + 580, "the second click's passes keep every button thin: {counts:?}");
+    assert_eq!((env_many, style_many), (env_few, style_few), "the thin-kept buttons run no env step and no style lookup: {counts:?}");
+}
+
+#[test]
+fn a_thin_kept_leaf_bound_to_a_command_follows_the_command_s_state() {
+    use craft_ui_contract::contract::take_thin_keeps;
+    use craft_ui_contract::runtime::commands::CommandState;
+    let mut rig = Rig::inline(Vec2::new(400.0, 300.0), 1.0, RecordingRenderer::default());
+    let mut app = Thin::new(&rig, 0);
+    settle(&mut rig, &mut app, thin_step);
+    app.click(&mut rig);
+    let _ = take_thin_keeps();
+    app.click(&mut rig);
+    assert!(take_thin_keeps() > 0, "the bound leaf is kept thin on the chip's click");
+    assert!(app.enabled.get(), "the command starts enabled");
+    app.board.set_state(&mut rig.driver.runtime, Go::Go.id(), CommandState::new().enabled(false));
+    thin_step(&mut rig, &mut app, None);
+    assert!(!app.enabled.get(), "the leaf read the command's state in its own node: the write reran it");
+    app.click(&mut rig);
+    assert!(!app.enabled.get(), "a later thin keep shows the state its last visit resolved");
+    app.board.set_state(&mut rig.driver.runtime, Go::Go.id(), CommandState::new().enabled(true));
+    thin_step(&mut rig, &mut app, None);
+    assert!(app.enabled.get(), "enabled again");
+}
