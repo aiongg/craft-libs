@@ -1164,7 +1164,7 @@ pub(crate) fn run_shaped<C: Component>(
     let access_on = build.borrow().access_enabled();
     let mut built =
         access_on.then(|| report::<C>((&component, &*hooks), &cxx, &resolved, own, &kept.parts, &mut kept.fold, &mut build.borrow_mut())).flatten();
-    kept.ime.text_runs = match (built.as_mut(), cxx.core.text_access.borrow().as_ref()) {
+    *kept.ime.text_runs.get_mut() = match (built.as_mut(), cxx.core.text_access.borrow().as_ref()) {
         (Some(built), Some(facts)) => crate::runtime::access::text::write(built, facts, build.borrow().node(), rect.min),
         _ => Vec::new(),
     };

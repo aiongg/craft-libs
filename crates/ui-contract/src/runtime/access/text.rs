@@ -135,6 +135,19 @@ pub(crate) fn write(built: &mut Built, facts: &TextFacts, node: NodeId, origin: 
     entries
 }
 
+/// Whether `part` names a text-run sub-node [`write`] adds.
+pub(crate) fn is_run(part: PartRef) -> bool {
+    part.key == RUN
+}
+
+/// [`write`] over a node a report already wrote text facts into, for facts that replace the report's (an editor's own
+/// after an edit it made alone): the report's selection goes first. The caller leaves out the report's run sub-nodes
+/// ([`is_run`]).
+pub(crate) fn rewrite(built: &mut Built, facts: &TextFacts, node: NodeId, origin: craft_ui_rt::Pos2) -> Vec<Entry> {
+    built.node.clear_text_selection();
+    write(built, facts, node, origin)
+}
+
 /// Whether `request` is a text request a text part serves: `SetValue` with text or `SetTextSelection`.
 pub(crate) fn is_text_request(request: &AccessRequest) -> bool {
     matches!(

@@ -78,8 +78,9 @@ pub(crate) struct ImeKept {
     /// The reports of a body that runs inside the component, for its editor part.
     pub(crate) body: Option<Arc<Mutex<BodyReport>>>,
     /// The text run sub-nodes the last access report wrote, for mapping a selection request back
-    /// (`runtime::access::text`).
-    pub(crate) text_runs: Vec<crate::runtime::access::text::Entry>,
+    /// (`runtime::access::text`): the run's report, or the node's access step when its instance reports text facts
+    /// of its own.
+    pub(crate) text_runs: std::cell::RefCell<Vec<crate::runtime::access::text::Entry>>,
 }
 
 impl ImeKept {

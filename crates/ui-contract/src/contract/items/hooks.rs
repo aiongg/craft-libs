@@ -959,7 +959,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let len = self.source.len();
         let mut draft = std::mem::take(&mut self.renaming.draft);
         let name = self.source.text(at).map(|text| text.into_owned()).unwrap_or_default();
-        let editor = comp.rename_editor(row_ui, Bind::bound(&mut draft), label, &name);
+        // The editor is the renamed row's: a rename of another row opens a new editor, with no focus, selection,
+        // scroll or undo steps carried over from an earlier one.
+        let editor = row_ui.child(label, ("rename", key_hash(key)), |ui| comp.rename_editor(ui, Bind::bound(&mut draft), label, &name));
         self.renaming.draft = draft;
         if let Some(editor) = editor {
             let gesture = self.renaming.gesture;

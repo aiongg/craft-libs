@@ -789,7 +789,8 @@ fn run_part<C: Component>(cx: &mut Cx<'_, C>, step: &mut TextStep, text_in: Text
         Some((part.key, Box::new(RecordedText { outcome, submit_mods: resolved.submit_mods, left_by_tab, tab: out.tab, caret, text_lost_focus })));
     apply_events(cx, resolved.events, part.options.applies_on_commit);
     state.seen = shown_copy(cx);
-    cx.core.instance(EditorInstance::default).keep(state, editor, out.paint, out.caret);
+    let access = cx.core.text_access.borrow().clone();
+    cx.core.instance(EditorInstance::default).keep(state, editor, (out.paint, out.caret), access);
     cx.core.submitted |= resolved.submitted;
     // A read-only multi-line part makes no line break, so its Enter goes on to the default button.
     if keys.submits && !(read_only && part.options.multiline()) {
@@ -909,7 +910,9 @@ pub(crate) struct EditorFacts {
 /// part whose component reads its draft.
 ///
 /// The editor's text, caret and selection are its own child node's display list, which `paint` records: the
-/// component's paint never draws them.
+/// component's paint never draws them. While the access tree is on it also reports them: after an edit it made alone,
+/// its paint takes the value, selection and text runs from the text it placed, and the node's access node shows those
+/// in place of the run's.
 #[derive(Default)]
 pub(crate) struct EditorInstance {
     /// A cell: the paint places the text (`paint` takes `&self`) and the next input reads where it lies.
@@ -921,6 +924,10 @@ pub(crate) struct EditorInstance {
     shown: RefCell<Option<craft_ui_rt::text_edit::EditPaint>>,
     /// The caret in the node's coordinates while focused, for the input method.
     caret: std::cell::Cell<Option<Rect>>,
+    /// The text facts the node reports, while the access tree is on: the run's, then the instance's own once its paint
+    /// placed an edit it made alone (`own_access`).
+    access: RefCell<Option<text_access::TextFacts>>,
+    own_access: std::cell::Cell<bool>,
 }
 
 impl EditorInstance {
@@ -929,8 +936,15 @@ impl EditorInstance {
         std::mem::take(self.state.get_mut())
     }
 
-    /// Keeps the run's state, facts and placed paint (window coordinates).
-    fn keep(&mut self, state: TextState, facts: EditorFacts, paint: craft_ui_rt::text_edit::EditPaint, caret: Option<Rect>) {
+    /// Keeps the run's state, facts, placed paint (window coordinates) and text facts (`None` while the access tree is
+    /// off).
+    fn keep(
+        &mut self,
+        state: TextState,
+        facts: EditorFacts,
+        (paint, caret): (craft_ui_rt::text_edit::EditPaint, Option<Rect>),
+        access: Option<text_access::TextFacts>,
+    ) {
         let origin = facts.origin.to_vec2();
         let mut paint = paint;
         paint.origin -= origin;
@@ -940,6 +954,8 @@ impl EditorInstance {
         self.caret.set(caret.map(|caret| caret.translate(-origin)));
         self.facts = Some(facts);
         self.stale.set(false);
+        *self.access.get_mut() = access;
+        self.own_access.set(false);
     }
 
     /// The caret in the node's coordinates, for `ime_cursor`.
@@ -1040,6 +1056,9 @@ impl crate::contract::Instance for EditorInstance {
         }
         self.stale.set(true);
         cx.repaint();
+        if self.access.get_mut().is_some() {
+            cx.request_access();
+        }
         crate::contract::Took::Yes
     }
 
@@ -1075,6 +1094,14 @@ impl crate::contract::Instance for EditorInstance {
                 adapter::place(&mut state, &base, &facts.config, &place_in)
             });
             let origin = facts.origin.to_vec2();
+            if let Some(access) = self.access.borrow_mut().as_mut() {
+                let rows = adapter::Rows::of(&placed.layout, placed.layout.full(), placed.paint.origin);
+                access.text = placed.layout.full().to_owned();
+                access.selection = (!access.masked).then(|| (rows.pos(state.edit.anchor()), rows.pos(state.edit.caret())));
+                access.lines.clone_from(&rows.lines);
+                state.rows = Some(rows);
+                self.own_access.set(true);
+            }
             let mut paint = placed.paint;
             paint.origin -= origin;
             paint.clip = paint.clip.translate(-origin);
@@ -1083,6 +1110,13 @@ impl crate::contract::Instance for EditorInstance {
         }
         if let Some(edit) = self.shown.borrow().as_ref() {
             edit.paint(cx.canvas());
+        }
+    }
+
+    /// The text facts the paint took from an edit the instance made alone; the run's report stands until then.
+    fn access(&self, cx: &mut crate::contract::InstanceAccess<'_>) {
+        if let (true, Some(access), Some(facts)) = (self.own_access.get(), self.access.borrow().as_ref(), &self.facts) {
+            cx.text(access.clone(), facts.origin);
         }
     }
 }

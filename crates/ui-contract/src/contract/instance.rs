@@ -32,8 +32,38 @@ pub trait Instance: 'static {
     /// Records the child node's display list (see [`Instance::paints`]).
     fn paint(&self, _cx: &mut InstancePaint<'_, '_>) {}
 
-    /// Completes the node's kept access node (an editor's value).
-    fn access(&self, _node: &mut accesskit::Node) {}
+    /// Completes the node's access node as it is rebuilt: an editor reports its value, selection and text runs after
+    /// an edit it made alone (see [`HandleCx::request_access`]).
+    fn access(&self, _cx: &mut InstanceAccess<'_>) {}
+}
+
+/// What an instance's [`Instance::access`] writes: the node's access node as its run's report left it, and the text
+/// facts that replace the run's.
+pub struct InstanceAccess<'a> {
+    node: &'a mut accesskit::Node,
+    text: Option<(crate::runtime::access::text::TextFacts, Pos2)>,
+}
+
+impl<'a> InstanceAccess<'a> {
+    pub(crate) fn new(node: &'a mut accesskit::Node) -> InstanceAccess<'a> {
+        InstanceAccess { node, text: None }
+    }
+
+    /// The node's access node.
+    pub fn node(&mut self) -> &mut accesskit::Node {
+        self.node
+    }
+
+    /// The instance's own text facts, written in place of the ones the run reported: the value, the selection and
+    /// the text-run sub-nodes. Their lines are in window coordinates, with the node at `origin`.
+    pub(crate) fn text(&mut self, facts: crate::runtime::access::text::TextFacts, origin: Pos2) {
+        self.text = Some((facts, origin));
+    }
+
+    /// The text facts the instance gave, and the node's origin they were placed from.
+    pub(crate) fn take_text(&mut self) -> Option<(crate::runtime::access::text::TextFacts, Pos2)> {
+        self.text.take()
+    }
 }
 
 /// Whether an instance took an input.
@@ -112,6 +142,12 @@ impl<'e, O: 'static> HandleCx<'_, 'e, O> {
             Some(node) => self.event.request_paint_of(node),
             None => self.event.request_paint(),
         }
+    }
+
+    /// A fact the instance reports in [`Instance::access`] changed: the node's access node is rebuilt in this frame,
+    /// after its paint.
+    pub fn request_access(&mut self) {
+        self.event.request_access();
     }
 
     /// A fact ui-rt's layout reads changed (a scroll offset kept in a cell).
@@ -193,7 +229,7 @@ pub(crate) trait AnyInstance: 'static {
     ) -> Took;
     fn paints_any(&self) -> bool;
     fn paint_any(&self, cx: &mut PaintCx<'_>);
-    fn access_any(&self, node: &mut accesskit::Node);
+    fn access_any(&self, cx: &mut InstanceAccess<'_>);
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -217,8 +253,8 @@ impl<I: Instance> AnyInstance for I {
         self.paint(&mut InstancePaint { cx });
     }
 
-    fn access_any(&self, node: &mut accesskit::Node) {
-        self.access(node);
+    fn access_any(&self, cx: &mut InstanceAccess<'_>) {
+        self.access(cx);
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -1004,3 +1004,27 @@ fn an_alt_drag_that_duplicates_a_row_keeps_the_lead_on_the_dragged_row() {
         assert_eq!(access_focus(&h).as_deref(), Some("Layer 4"), "N={n}: the lead stays on the row the drag pressed");
     }
 }
+
+#[test]
+fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        let fourth = row(&h, "Layer 4");
+        h.click(&fourth);
+        h.click(&fourth);
+        h.settle();
+        h.type_text("Sky");
+        h.key_press(Key::Enter);
+        h.settle();
+        let sixth = row(&h, "Layer 6");
+        h.click(&sixth);
+        h.key_press(Key::F2);
+        h.settle();
+        for (typed, shown) in [("z", "z"), ("y", "zy")] {
+            h.type_text(typed);
+            h.settle();
+            let field = h.query_all_by_role(accesskit::Role::TextInput).into_iter().next();
+            assert_eq!(field.as_ref().and_then(|field| field.value.clone()).as_deref(), Some(shown), "N={n}: the typing replaces the selected name: {field:?}");
+        }
+    }
+}

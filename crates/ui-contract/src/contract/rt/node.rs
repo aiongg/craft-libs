@@ -11,6 +11,7 @@ use craft_ui_rt::{
 };
 
 use crate::contract::Id;
+use crate::runtime::access::text as text_access;
 
 use super::drag::{DragSource, DropRule};
 use super::focus::FocusKept;
@@ -1218,7 +1219,7 @@ impl Element for ComponentNode {
                     return Handled::No;
                 }
                 let action = super::access::AccessAction { action: a.action, data: a.data.clone(), sub: a.sub };
-                let input = crate::runtime::access::text::selection_input(&kept.ime.text_runs, &action);
+                let input = text_access::selection_input(&kept.ime.text_runs.borrow(), &action);
                 kept.take_input(cx, input.unwrap_or(NodeInput::Access(action)), true);
                 Handled::Yes
             }
@@ -1233,15 +1234,29 @@ impl Element for ComponentNode {
         if kept.access_active {
             cx.set_active();
         }
-        for s in &kept.access_subs {
+        let mut node = kept.access.clone()?;
+        kept.resolve_relations(&mut node);
+        let mut own_text = None;
+        if let Some(instance) = &kept.instance {
+            let mut own = crate::contract::InstanceAccess::new(&mut node);
+            instance.borrow().access_any(&mut own);
+            own_text = own.take_text();
+        }
+        // Text facts the instance gives (an editor's after an edit it made alone) replace the run's: its text-run
+        // sub-nodes, value and selection, and the runs a selection request maps back through.
+        let replaced = own_text.is_some();
+        for s in kept.access_subs.iter().filter(|s| !(replaced && text_access::is_run(s.part))) {
             let mut sub = s.node.clone();
             kept.resolve_relations(&mut sub);
             cx.sub(s.key, s.parent, sub);
         }
-        let mut node = kept.access.clone()?;
-        kept.resolve_relations(&mut node);
-        if let Some(instance) = &kept.instance {
-            instance.borrow().access_any(&mut node);
+        if let Some((facts, origin)) = own_text {
+            let mut built = super::access::Built { node, subs: Vec::new(), claimed: Vec::new() };
+            *kept.ime.text_runs.borrow_mut() = text_access::rewrite(&mut built, &facts, cx.node(), origin);
+            for s in built.subs {
+                cx.sub(s.key, s.parent, s.node);
+            }
+            node = built.node;
         }
         // A collection's item takes its place in the set from the collection, unless its own access step set one.
         if node.position_in_set().is_none()

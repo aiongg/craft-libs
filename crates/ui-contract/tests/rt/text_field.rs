@@ -165,6 +165,7 @@ pub(crate) fn edit_harness_from(builder: HarnessBuilder, view: impl FnMut(&mut U
 struct FieldView<'a> {
     value: &'a mut String,
     password: bool,
+    renames: bool,
     runs: Rc<Cell<usize>>,
 }
 
@@ -172,6 +173,7 @@ impl MemoProps for FieldView<'_> {
     fn key(&self, key: &mut MemoKey) {
         key.feed_hash(self.value.as_str());
         key.feed_hash(&self.password);
+        key.feed_hash(&self.renames);
     }
 }
 
@@ -179,6 +181,7 @@ fn field_view(props: &mut FieldView<'_>, ui: &mut Ui) -> Rect {
     props.runs.set(props.runs.get() + 1);
     let field = TextField::new(Bind::bound(&mut *props.value));
     let field = if props.password { field.password() } else { field };
+    let field = if props.renames { field.renames() } else { field };
     field.show(ui).response.rect
 }
 
@@ -208,12 +211,17 @@ fn window(password: bool) -> Window {
 
 /// [`window`] from `builder`'s settings.
 fn window_from(builder: HarnessBuilder, password: bool) -> Window {
+    window_with(builder, password, false)
+}
+
+/// [`window_from`] with a field that holds its typing until it commits (`renames`).
+fn window_with(builder: HarnessBuilder, password: bool, renames: bool) -> Window {
     let text = Rc::new(RefCell::new(String::new()));
     let (field_runs, other_runs, field) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(Rect::NOTHING)));
     let (t, fr, or, f) = (Rc::clone(&text), Rc::clone(&field_runs), Rc::clone(&other_runs), Rc::clone(&field));
     let mut h = edit_harness_from(builder, move |ui: &mut Ui<'_, '_>| {
         let mut value = t.borrow().clone();
-        let props = FieldView { value: &mut value, password, runs: Rc::clone(&fr) };
+        let props = FieldView { value: &mut value, password, renames, runs: Rc::clone(&fr) };
         f.set(MemoView::new("field", props, field_view).show(ui).expect("in view").value);
         *t.borrow_mut() = value;
         let _ = MemoView::new("other", Runs(Rc::clone(&or)), other_view).show(ui);
@@ -237,6 +245,26 @@ fn typing_runs_only_the_field() {
     w.h.run();
     assert_eq!(*w.text.borrow(), "ab");
     assert!(w.field_runs.get() <= field_runs + 1, "the field's view reruns at most once, for its changed value");
+}
+
+#[test]
+fn a_commit_on_apply_field_s_access_follows_each_typed_character_without_a_run() {
+    let mut w = window_with(Harness::builder(), false, true);
+    for (typed, shown) in [("a", "a"), ("b", "ab")] {
+        let runs = w.field_runs.get();
+        w.h.type_text(typed);
+        assert_eq!(w.h.last_report().frame.runs, 0, "a typed character runs no node");
+        w.h.run();
+        assert_eq!(w.field_runs.get(), runs, "the field's view does not run while the field holds its typing");
+        assert_eq!(*w.text.borrow(), "", "the field holds its typing until it commits");
+        let window = w.h.window();
+        let snapshot = w.h.driver.runtime.access_snapshot(window);
+        let field = snapshot.iter().find(|entry| entry.node.role() == accesskit::Role::TextInput).expect("the field's node");
+        assert_eq!(field.node.value(), Some(shown), "the field's access value is its draft");
+        let selection = field.node.text_selection().expect("the field reports its caret");
+        let run = snapshot.iter().find(|entry| entry.id == selection.focus.node).expect("the caret names a text run of the field");
+        assert_eq!((run.node.value(), selection.anchor, selection.focus.character_index), (Some(shown), selection.focus, shown.len()), "the caret follows the typing");
+    }
 }
 
 #[test]

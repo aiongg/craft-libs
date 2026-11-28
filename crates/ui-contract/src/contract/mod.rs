@@ -134,7 +134,7 @@ pub use crate::primitives::{Id, IdSalt};
 pub use act::Act;
 pub use craft_ui_rt::ImePurpose;
 pub use handler::{Click, Commit, Handlers, TextChange};
-pub use instance::{HandleCx, Instance, InstancePaint, Took};
+pub use instance::{HandleCx, Instance, InstanceAccess, InstancePaint, Took};
 pub use rt::access::AccessAction;
 pub use rt::drag::{DragSource, DropRule};
 pub use rt::node::NodeInput;
