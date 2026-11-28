@@ -338,14 +338,14 @@ fn take_row_counts() {
 }
 
 #[test]
-fn an_edit_visits_each_band_row_once_and_runs_only_the_row_whose_facts_moved() {
-    // 20 layers fit in the band; 100 and 600 fill it.
+fn an_edit_visits_no_band_row_and_runs_only_the_row_whose_facts_moved() {
+    // A rename leaves the order as it was (the walk reads no name), so the list's content does not run and visits no
+    // band row; the renamed row's facts memo reruns that row alone. 20 layers fit in the band; 100 and 600 fill it.
     let mut visited = Vec::new();
     for n in [20, 100, 600] {
         let mut h = panel(n);
         take_row_counts();
         h.state_mut().doc.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
-        // A content step walks its whole band at each visit, so visits equal to the band's rows are one visit each.
         let visits = h.step().last_report().frame.band_rows;
         let built = take_row_runs();
         let measured = take_row_builds();
@@ -354,8 +354,7 @@ fn an_edit_visits_each_band_row_once_and_runs_only_the_row_whose_facts_moved() {
         assert!(measured.is_empty(), "N={n}: no row is built only to be measured (rows take their kind's extent): {measured:?}");
         visited.push(visits);
     }
-    assert_eq!(visited[0], 20, "an edit visits each of 20 layers' rows: {visited:?}");
-    assert_eq!(visited[1], visited[2], "an edit visits the band, not the list, at 100 and 600 layers: {visited:?}");
+    assert_eq!(visited, vec![0, 0, 0], "a rename visits no band row at 20, 100 and 600 layers");
 }
 
 #[test]
