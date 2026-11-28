@@ -441,12 +441,21 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
         crate::track::restore(tracking);
         rt.store.end_run(reader, since);
         if let Some(node) = rt.tree.nodes.get_mut(&id)
-            && !node.slot_lists.is_empty()
+            && (!node.slot_lists.is_empty() || !node.slot_readers.is_empty())
         {
             let mut reserved: SmallVec<[u64; 2]> = SmallVec::new();
             fill_slots(&mut content, &node.slot_lists, &mut reserved);
             fill_slots(&mut overlay, &node.slot_lists, &mut reserved);
             node.slot_lists.retain(|(key, _)| reserved.contains(key));
+            // A reader whose slot the lists no longer reserve goes with its reads.
+            let store = &mut rt.store;
+            node.slot_readers.retain(|(key, _)| {
+                let keep = reserved.contains(key);
+                if !keep {
+                    store.forget_slot(id, *key);
+                }
+                keep
+            });
         }
         rt.version_clock += 1;
         let version = rt.version_clock;

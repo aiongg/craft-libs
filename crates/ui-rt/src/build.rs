@@ -37,6 +37,32 @@ pub struct BuildCx<'a> {
     reshow: Option<Vec<NodeId>>,
     /// The order of the children a build that keeps its unreached children gives them ([`BuildCx::arrange_children`]).
     arranged: Option<Vec<NodeId>>,
+    /// The paint slot whose reader runs in this context ([`read_slots`]): its reads are that reader's, not the node's.
+    slot: Option<u64>,
+}
+
+/// What fills a paint slot of a node ([`BuildCx::read_slot`]): a 'static reader over an app the host lends, which reads
+/// what the slot shows (a texture's state) and returns its items in the node's local coordinates. Its reads are its own
+/// ([`Reader::PaintSlot`]): a write to one runs the reader alone with the lent app and fills the slot, so the node
+/// repaints and nothing builds (Compose's draw-phase read).
+#[derive(Clone)]
+pub struct SlotReader {
+    app: std::any::TypeId,
+    read: std::rc::Rc<dyn Fn(&dyn std::any::Any, &mut BuildCx<'_>) -> crate::display::DisplayList>,
+}
+
+impl SlotReader {
+    /// A reader over the app `A`; a reader over `()` runs under any lent app.
+    pub fn new<A: 'static>(read: impl Fn(&A, &mut BuildCx<'_>) -> crate::display::DisplayList + 'static) -> SlotReader {
+        let read = move |app: &dyn std::any::Any, cx: &mut BuildCx<'_>| {
+            let unit: &dyn std::any::Any = &();
+            match app.downcast_ref::<A>().or_else(|| unit.downcast_ref::<A>()) {
+                Some(app) => read(app, cx),
+                None => crate::display::DisplayList::default(),
+            }
+        };
+        SlotReader { app: std::any::TypeId::of::<A>(), read: std::rc::Rc::new(read) }
+    }
 }
 
 /// The observer that ran before [`BuildCx::begin_tracking`], given back by [`BuildCx::end_tracking`].
@@ -98,7 +124,8 @@ impl InlineState {
 
 impl Reads for BuildCx<'_> {
     fn access(&mut self) -> Access<'_> {
-        Access { store: &mut self.rt.store, reader: Some(Reader::Node(self.node, Phase::Build)) }
+        let reader = self.reader();
+        Access { store: &mut self.rt.store, reader: Some(reader) }
     }
 }
 
@@ -126,6 +153,14 @@ impl<'a> BuildCx<'a> {
 }
 
 impl BuildCx<'_> {
+    /// Whose reads this context's are: the node's build, or the paint slot reader running in it.
+    fn reader(&self) -> Reader {
+        match self.slot {
+            Some(key) => Reader::PaintSlot(self.node, key),
+            None => Reader::Node(self.node, Phase::Build),
+        }
+    }
+
     pub fn node(&self) -> NodeId {
         self.node
     }
@@ -653,6 +688,8 @@ impl BuildCx<'_> {
             runs: false,
             reshow: None,
             arranged: None,
+            slot: None,
+            slot: None,
         };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
@@ -799,7 +836,15 @@ impl BuildCx<'_> {
     /// needed costs one build, which asks again for what it still waits on. `None` asks for nothing.
     pub fn request_build_at(&mut self, at: Option<f64>) {
         let node = self.node;
-        self.rt.set_build_wake(node, at);
+        match (self.slot, at) {
+            // A paint slot's reader reads again then, and its node does not build.
+            (Some(key), Some(at)) => match self.rt.slot_wakes.iter_mut().find(|(n, k, _)| (*n, *k) == (node, key)) {
+                Some((_, _, was)) => *was = was.min(at),
+                None => self.rt.slot_wakes.push((node, key, at)),
+            },
+            (Some(_), None) => {}
+            (None, _) => self.rt.set_build_wake(node, at),
+        }
     }
 
     /// This node gets [`crate::Event::Hover`] when the pointer enters or leaves it or a node under
@@ -847,7 +892,8 @@ impl BuildCx<'_> {
     /// App model (`Tracked`) reads from now on are this node's build reads, until [`BuildCx::end_tracking`]: a scope
     /// whose reads belong to its node opens it where its build starts.
     pub fn begin_tracking(&mut self) -> Tracking {
-        Tracking(crate::track::observe(Some(Reader::Node(self.node, Phase::Build)), self.rt.store.log()))
+        let reader = self.reader();
+        Tracking(crate::track::observe(Some(reader), self.rt.store.log()))
     }
 
     /// Ends [`BuildCx::begin_tracking`]: the reads and writes logged so far are applied in their order, and a write
@@ -1019,6 +1065,20 @@ impl BuildCx<'_> {
             None => n.slot_lists.push((key, list)),
         }
         self.rt.tree.mark_paint(node);
+    }
+
+    /// `reader` fills `node`'s paint slot `key` from now on, in place of the one it had: it runs before the next build
+    /// round with the lent app and fills the slot, and again whenever something it read changes. It stays while the
+    /// node's display lists reserve the slot.
+    pub fn read_slot(&mut self, node: NodeId, key: u64, reader: SlotReader) {
+        let Some(n) = self.rt.tree.nodes.get_mut(&node) else { return };
+        match n.slot_readers.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, kept)) => *kept = reader,
+            None => n.slot_readers.push((key, reader)),
+        }
+        if !self.rt.store.slot_reads.contains(&(node, key)) {
+            self.rt.store.slot_reads.push((node, key));
+        }
     }
 
     /// This node's layout runs in this frame (its children moved).
@@ -1259,6 +1319,7 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
         runs: true,
         reshow: None,
         arranged: None,
+        slot: None,
     };
     let since = cx.rt.store.begin_run();
     let tracking = cx.begin_tracking();
@@ -1294,6 +1355,52 @@ pub(crate) fn build_inline_root(
 /// Runs the restart root `id` alone ([`BuildCx::restartable`]): its content through [`Element::restart`] with the
 /// lent `app`, as its owner's build would through [`BuildCx::inline`], with the marks it carried. `false` when it is
 /// gone or holds no element.
+/// Runs the paint slot readers that are queued ([`BuildCx::read_slot`], a write a reader read) with `app`, each in a
+/// context of its node whose reads are the reader's, and fills their slots. A reader over another app than the lent
+/// one waits in `held`. A reader whose own run wrote what it read runs once more; a write after that waits for the
+/// next round.
+pub(crate) fn read_slots(rt: &mut Runtime, app: &mut dyn std::any::Any, held: &mut Vec<(NodeId, u64)>, text: &mut dyn TextEngine) {
+    rt.store.drain();
+    for _ in 0..2 {
+        if rt.store.slot_reads.is_empty() {
+            break;
+        }
+        for (id, key) in std::mem::take(&mut rt.store.slot_reads) {
+            let Some(node) = rt.tree.nodes.get(&id) else { continue };
+            let Some(reader) = node.slot_readers.iter().find(|(k, _)| *k == key).map(|(_, r)| r.clone()) else { continue };
+            if reader.app != std::any::TypeId::of::<()>() && reader.app != rt.lent {
+                held.push((id, key));
+                continue;
+            }
+            let window = node.window;
+            rt.counters.slot_reads += 1;
+            let mut cx = BuildCx {
+                rt: &mut *rt,
+                node: id,
+                window,
+                children: Vec::new(),
+                layered: Vec::new(),
+                pos: 0,
+                scope: None,
+                leave: Leave::KeepAll,
+                reach: false,
+                text: Some(&mut *text),
+                runs: false,
+                reshow: None,
+                arranged: None,
+                slot: Some(key),
+            };
+            let since = cx.rt.store.begin_run();
+            let tracking = cx.begin_tracking();
+            let list = (reader.read)(&*app, &mut cx);
+            cx.end_tracking(tracking);
+            cx.fill_slot(id, key, list);
+            rt.store.end_run(Reader::PaintSlot(id, key), since);
+        }
+        rt.store.drain();
+    }
+}
+
 pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any::Any, text: &mut dyn TextEngine) -> bool {
     let Some(node) = rt.tree.nodes.get_mut(&id) else { return false };
     let state = InlineState {
@@ -1330,6 +1437,7 @@ pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any
         runs: false,
         reshow: None,
         arranged: None,
+        slot: None,
     };
     let since = cx.rt.store.begin_run();
     el.restart(app, &mut cx, state);
@@ -1379,6 +1487,7 @@ fn build_root<R>(
         runs: true,
         reshow: None,
         arranged: None,
+        slot: None,
     };
     let since = cx.rt.store.begin_run();
     // Creates the root's `Local` on the first build; the element's own build adds nothing.

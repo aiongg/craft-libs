@@ -701,10 +701,7 @@ impl Component for ListRow<'_> {
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOutput {
         let label = cx.part_if_declared(LABEL).map_or(Rect::NOTHING, |part| part.rect);
-        // The thumbnail parts name the slots; the picture lies inside the frame, as `paint_thumbs` draws it.
-        let frame = cx.style.thumb_frame_width;
-        let thumbs = (0..=self.extras.len()).map(|at| cx.part_if_declared(target_at(at).part()).map(|part| part.rect.shrink(frame))).collect();
-        RowOutput { response: cx.response.clone(), event: self.event, open: self.open, menu: self.menu, label, thumbs }
+        RowOutput { response: cx.response.clone(), event: self.event, open: self.open, menu: self.menu, label }
     }
 }
 

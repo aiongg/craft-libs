@@ -396,6 +396,36 @@ impl PaintUi<'_> {
         PaintSlot::reserve_in(self.canvas, self.record, self.id, self.rect.min, clip)
     }
 
+    /// Reserves a place at the current end of the paint order, clipped to `rect` (window coordinates), that `paint`
+    /// fills with what `read` reads from the app the host lends (a texture's state, for a picture at `rect`). `read`
+    /// runs with a build context whose reads are the slot's own, before the next build round and again whenever
+    /// something it read changes: then the slot is filled and the node repaints, and nothing builds (contract-rt 8,
+    /// paint slots). Both are 'static: they run without the component.
+    pub fn read_slot<A: 'static, S: 'static>(
+        &self,
+        rect: Rect,
+        read: impl Fn(&A, &mut craft_ui_rt::BuildCx<'_>, Rect) -> S + 'static,
+        paint: impl Fn(&ContentPainterCx<'_>, Rect, &S) + 'static,
+    ) {
+        let slot = self.reserve_slot(rect);
+        let (env, ink, data, origin) = (self.env.clone(), self.ink, self.data, self.rect.min);
+        slot.read(craft_ui_rt::SlotReader::new(move |app: &A, cx: &mut craft_ui_rt::BuildCx<'_>| {
+            let state = read(app, cx, rect);
+            let scale = cx.scale();
+            let fonts = crate::fonts::stack_facts(cx);
+            let (text, images) = cx.paint_services();
+            let services = crate::primitives::FrameServices::new(text, images, scale, fonts);
+            let canvas = Canvas::new(&services, origin, rect);
+            {
+                let painter = ContentPainterCx::new(&canvas, &env, ink).data(data).within(rect);
+                paint(&painter, rect, &state);
+            }
+            let (mut content, overlay) = canvas.finish();
+            content.items.extend(overlay.items);
+            content
+        }));
+    }
+
     /// The raw painter for an allowlisted content painter, clipped to the component's own rect. Its data paths paint
     /// data colours as [`draw`](Self::draw) does.
     pub fn content_painter<C: ContentPainter>(&self, cx: &Cx<'_, C>) -> ContentPainterCx<'_> {

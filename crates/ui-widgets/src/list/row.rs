@@ -490,13 +490,6 @@ pub struct ListRow<'a> {
 }
 
 impl<'a> ListRow<'a> {
-    /// The views of the row's texture thumbnails, each with its place among the row's thumbnails (the first, then the
-    /// extra ones, as `RowOutput::thumbs` counts them): the band row's run shows them after the row.
-    pub(in crate::list) fn thumb_views(&self) -> Vec<(usize, std::rc::Rc<thumb::ThumbView<'a>>)> {
-        let paints = self.first.as_ref().into_iter().map(Some).chain(self.extras.iter().map(|extra| extra.paint.as_ref()));
-        paints.enumerate().filter_map(|(at, paint)| Some((at, paint?.value.view()?))).collect()
-    }
-
     /// A full-height bar at the start of the row's content, after its toggle cells and before the indent. It takes no
     /// room from the label and mirrors in right-to-left. It is not the tint of a striped list's rows.
     #[must_use]

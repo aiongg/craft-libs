@@ -84,9 +84,6 @@ pub struct RowOutput {
     pub menu: Option<Rect>,
     /// Where the label and detail are drawn, the full height of the row.
     pub label: Rect,
-    /// Where each thumbnail's picture goes (inside its frame), the first then the extra ones; `None` for one the row
-    /// placed nowhere. The band row's run shows texture pictures there (`ListRowUi::show_list_row`).
-    pub thumbs: Vec<Option<Rect>>,
 }
 
 impl Outcome for RowOutput {

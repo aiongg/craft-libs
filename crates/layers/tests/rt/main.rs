@@ -446,9 +446,9 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
         assert!(added.frame.access_patches + 1 >= rows, "N={n}: the places of the {rows} rows in view are patched: {added:?}");
         assert!(added.frame.access_rebuilds < rows / 2 + 2, "N={n}: no access node of a row that stays is built: {added:?}");
-        // The update visits the path to the rows and each moved band row's nodes (its view, the row, its thumbnail's
-        // view and the thumbnail) while the row is in view; a band row out of view is left out at its view.
-        assert!(added.frame.access_visits <= 5 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");
+        // The update visits the path to the rows and each moved band row's nodes (its view and the row; the thumbnail
+        // is a paint slot of the row) while the row is in view; a band row out of view is left out at its view.
+        assert!(added.frame.access_visits <= 3 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");
         runs.push(added.frame.runs);
         access.push((added.frame.access_rebuilds, added.frame.access_patches));
         visits.push(added.frame.access_visits);
@@ -461,8 +461,8 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
 /// layer, at the top) and is selected, so each click runs the new row alone: the row under it gains its first edge
-/// line, which its paint reads from its cursor memo, and its deselect repaints. The frame after a click restarts the
-/// new thumbnail's view alone. The same nodes at 20 and 600 layers.
+/// line, which its paint reads from its cursor memo, and its deselect repaints. In the frame after a click the new
+/// thumbnail lands: its slot is filled and no node runs. The same nodes at 20 and 600 layers.
 #[test]
 fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
     use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
@@ -490,9 +490,11 @@ fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
             // The row under the new one (the old top row, then the last new layer) was the top row, with no edge line
             // above it: the line that now lies under the new layer and its deselect are repaints.
             assert_eq!(built, vec![layer(n + 1 + k)], "N={n}: click {k} runs the new row alone: {added:?}");
-            // The new layer's thumbnail lands in the next frame: the thumbnail is a view of its own in the row, which
-            // restarts alone and runs its one component; no row's view runs.
-            assert_eq!((next.frame.restarts, next.frame.runs), (1, 1), "N={n}: the frame after click {k} runs the new thumbnail alone: {next:?}");
+            // The new row reserves its thumbnail's slot, whose reader runs once in the click's frame. The picture lands
+            // in the next frame: the reader runs alone and fills the slot; no node runs and no view restarts.
+            assert_eq!(added.frame.slot_reads, 1, "N={n}: click {k} reads the new thumbnail's slot once: {added:?}");
+            let landed = (next.frame.restarts, next.frame.runs, next.frame.slot_reads);
+            assert_eq!(landed, (0, 0, 1), "N={n}: the frame after click {k} fills the new thumbnail's slot and runs no node: {next:?}");
             let reached = take_row_runs();
             assert!(reached.is_empty(), "N={n}: the frame after click {k} runs no row's view: {reached:?}");
             // The rows the new one pushes down send their own moved nodes alone, not their sub-nodes: what the update
@@ -711,11 +713,11 @@ fn an_idle_window_runs_no_frame_once_the_thumbnails_have_landed() {
 }
 
 #[test]
-fn a_landing_thumbnail_runs_only_its_own_node() {
+fn a_landing_thumbnail_fills_its_slot_and_runs_no_node() {
     // Few enough layers that every row shows, so the access tree lists every row the band built.
     for n in [5, 10] {
         let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, app(n));
-        let (mut runs, mut restarts) = (Vec::new(), Vec::new());
+        let (mut runs, mut restarts, mut fills) = (Vec::new(), Vec::new(), Vec::new());
         for step in 0..30 {
             let report = h.step_dt(FRAME);
             if !report.ran {
@@ -726,14 +728,16 @@ fn a_landing_thumbnail_runs_only_its_own_node() {
             }
             runs.push(report.frame.runs);
             restarts.push(report.frame.restarts);
+            fills.push(report.frame.slot_reads);
         }
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
-        // The first frame builds the panel; each later one restarts only the views of the thumbnails whose pictures
-        // landed, each running its one component.
-        let landed: u32 = runs.iter().skip(1).sum();
-        assert_eq!(landed, rows, "N={n}: every row's thumbnail lands with one run of its own node and no row runs: {runs:?}");
-        let views: u32 = restarts.iter().skip(1).sum();
-        assert_eq!(views, rows, "N={n}: each landing restarts its thumbnail's view alone: {restarts:?}");
+        // The first frame builds the panel and reads each row's thumbnail slot once; each later one fills only the
+        // slots of the thumbnails whose pictures landed, and runs no node.
+        assert_eq!(fills.first().copied(), Some(rows), "N={n}: the first frame reads every row's thumbnail slot once: {fills:?}");
+        let ran: u32 = runs.iter().skip(1).sum::<u32>() + restarts.iter().skip(1).sum::<u32>();
+        assert_eq!(ran, 0, "N={n}: no landing runs or restarts a node: {runs:?} {restarts:?}");
+        let landed: u32 = fills.iter().skip(1).sum();
+        assert_eq!(landed, rows, "N={n}: every row's thumbnail lands with one fill of its slot: {fills:?}");
         assert_eq!(take_row_runs(), Vec::<u64>::new(), "N={n}: no landing runs a row's view");
     }
 }

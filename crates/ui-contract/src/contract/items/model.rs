@@ -289,19 +289,7 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         I: crate::contract::Component + Props + Show,
         I::Output: ItemOutput<E>,
     {
-        self.show_with::<I, E, ()>(item, |_, _| ()).0
-    }
-
-    /// [`show`](Self::show), then `after` with the item's output and the row's `Ui`: what the row's run shows beside
-    /// the item at the places its output reports (a list row's texture thumbnails, each a view of its own). Structure
-    /// is shown from a run, never from an item's paint.
-    pub fn show_with<I, E: 'static, R>(&mut self, item: I, after: impl FnOnce(&I::Output, &mut Ui<'a, 'c>) -> R) -> (Response, R)
-    where
-        I: crate::contract::Component + Props + Show,
-        I::Output: ItemOutput<E>,
-    {
         let out = Props::id(item, self.item).show_at(self.ui, self.rect);
-        let shown = after(&out, self.ui);
         let response = out.response().clone();
         if let Some(label) = out.label_rect() {
             self.label(label);
@@ -314,7 +302,7 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
             let report_item = typed.report;
             report_item(self.shared, self.ui.build_cx(), self.key, report);
         }
-        (response, shown)
+        response
     }
 }
 

@@ -50,7 +50,7 @@ mod tree;
 mod window;
 
 pub use access::{AccessCx, AccessEntry, Politeness as AnnouncePoliteness, access_sub_id};
-pub use build::{BuildCx, InlineState, KeyedChild, Peek, Tracking};
+pub use build::{BuildCx, InlineState, KeyedChild, Peek, SlotReader, Tracking};
 pub use cursor::PaintedPointer;
 pub use display::{
     Clip, Dash, DisplayList, Fill, FillRule, Filter, ImageChange, ImageKey, ImageOptions, ImageStore, Item, Look, LookOf, Media, Mesh, Pointed,

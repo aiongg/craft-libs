@@ -123,6 +123,9 @@ pub(crate) struct Node {
     /// The items of its paint slots by key, in local coordinates ([`crate::BuildCx::fill_slot`]): kept while its
     /// display lists reserve the slot, put in place of each [`crate::Item::Slot`] when it paints.
     pub(crate) slot_lists: Vec<(u64, std::sync::Arc<crate::display::DisplayList>)>,
+    /// The readers that fill its paint slots by key ([`crate::BuildCx::read_slot`]): kept while its display lists
+    /// reserve the slot.
+    pub(crate) slot_readers: Vec<(u64, crate::build::SlotReader)>,
     /// Recorded by the last paint, in local coordinates, in paint order.
     pub(crate) hits: Vec<HitRecord>,
     /// The cursor its last paint named for itself and its descendants.
@@ -187,6 +190,7 @@ impl Node {
             provider: std::cell::Cell::new((STALE, None)),
             outbox: None,
             slot_lists: Vec::new(),
+            slot_readers: Vec::new(),
             hits: Vec::new(),
             cursor: None,
             cursor_painted: None,

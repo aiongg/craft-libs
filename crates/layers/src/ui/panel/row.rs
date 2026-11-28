@@ -230,10 +230,10 @@ impl Fallback {
     }
 }
 
-/// A thumbnail showing `thumb`'s picture: read from the texture in a view of its own at the thumbnail's cell (the
-/// view runs again when the picture lands, and the row does not), then painted with `paint`, with `fallback` over or
-/// instead of it. The version covers what the picture shows besides the texture, so a row that did not change stays
-/// kept; a new pixel revision runs the row, which shows the view with it.
+/// A thumbnail showing `thumb`'s picture: read from the texture in a paint slot of the row at the thumbnail's cell
+/// (the slot is filled again when the picture lands, and no node runs), then painted with `paint`, with `fallback` over
+/// or instead of it. The version covers what the picture shows besides the texture, so a row that did not change stays
+/// kept; a new pixel revision runs the row, which reserves the slot with the new reader.
 fn picture<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
     host: Option<ThumbHost<'a, Id>>,
     thumb: LayerThumb<Id>,

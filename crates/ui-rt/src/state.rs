@@ -39,6 +39,9 @@ pub(crate) enum Reader {
     Node(NodeId, Phase),
     /// A memo by slot index and generation.
     Memo(u32, u32),
+    /// The reader of a node's paint slot by key ([`crate::BuildCx::read_slot`]): a write runs that reader alone and
+    /// fills the slot, so the node repaints and nothing builds.
+    PaintSlot(NodeId, u64),
 }
 
 /// The readers of one cell, each once, with the store clock at its last read. A cell every node reads (the scale,
@@ -166,6 +169,8 @@ pub struct Store {
     free: Vec<u32>,
     clock: u64,
     pub(crate) pending: Vec<(NodeId, Phase)>,
+    /// The paint slot readers writes marked, to run before the next build round ([`Reader::PaintSlot`]).
+    pub(crate) slot_reads: Vec<(NodeId, u64)>,
     /// The cells each reader read, each once.
     reads: Map<Reader, SmallVec<[(u32, u32); 8]>>,
     /// The slot of each app model value something reads.
@@ -192,6 +197,7 @@ impl Default for Store {
             free: Vec::new(),
             clock: 0,
             pending: Vec::new(),
+            slot_reads: Vec::new(),
             reads: Map::default(),
             sources: Map::default(),
             checks: BinaryHeap::new(),
@@ -451,7 +457,7 @@ impl Store {
                 continue;
             };
             let read = slot.readers.list().iter().any(|r| match r {
-                Reader::Node(node, _) => live(*node),
+                Reader::Node(node, _) | Reader::PaintSlot(node, _) => live(*node),
                 Reader::Memo(..) => true,
             });
             if read {
@@ -466,7 +472,7 @@ impl Store {
 
     /// Node marks, memos to settle or app model writes wait.
     pub(crate) fn has_pending(&self) -> bool {
-        !self.pending.is_empty() || !self.checks.is_empty() || !self.log.is_empty()
+        !self.pending.is_empty() || !self.slot_reads.is_empty() || !self.checks.is_empty() || !self.log.is_empty()
     }
 
     /// A reader starts a run: the clock its reads of this run are stamped at or after, for [`Store::end_run`].
@@ -510,11 +516,19 @@ impl Store {
         }
     }
 
-    /// `node` left the tree: its reads in every phase go.
-    pub(crate) fn forget_node(&mut self, node: NodeId) {
+    /// `node` left the tree: its reads in every phase and those of its paint slot readers (`slots`, by key) go.
+    pub(crate) fn forget_node(&mut self, node: NodeId, slots: impl IntoIterator<Item = u64>) {
         for phase in Phase::ALL {
             self.forget_reader(Reader::Node(node, phase));
         }
+        for key in slots {
+            self.forget_reader(Reader::PaintSlot(node, key));
+        }
+    }
+
+    /// The reader of `node`'s paint slot `key` is gone: the cells it read drop it.
+    pub(crate) fn forget_slot(&mut self, node: NodeId, key: u64) {
+        self.forget_reader(Reader::PaintSlot(node, key));
     }
 
     /// The log this store's app model reads go to, for the observer the runtime sets.
@@ -671,6 +685,11 @@ impl Store {
         for reader in readers {
             match reader {
                 Reader::Node(node, phase) => self.pending.push((node, phase)),
+                Reader::PaintSlot(node, key) => {
+                    if !self.slot_reads.contains(&(node, key)) {
+                        self.slot_reads.push((node, key));
+                    }
+                }
                 Reader::Memo(i, g) => {
                     if let Some(info) = self.slot_mut_opt(i, g).and_then(|s| s.memo.as_mut())
                         && !info.queued
@@ -820,6 +839,22 @@ mod tests {
     }
 
     #[test]
+    fn a_write_queues_the_paint_slot_reader_that_read_it_and_marks_no_node() {
+        let mut store = Store::default();
+        let picture = store.create(0u32);
+        let slot = Reader::PaintSlot(NodeId(7), 3);
+        store.read(picture.index, picture.generation, Some(slot));
+        picture.set(&mut store, 1);
+        picture.set(&mut store, 2);
+        assert_eq!(store.slot_reads, [(NodeId(7), 3)], "the reader is queued once");
+        assert!(store.pending.is_empty(), "no node is marked");
+        store.slot_reads.clear();
+        store.forget_node(NodeId(7), [3]);
+        picture.set(&mut store, 3);
+        assert!(store.slot_reads.is_empty(), "a gone node's slot readers read nothing");
+    }
+
+    #[test]
     fn a_memo_evaluates_on_a_write_and_marks_its_readers_only_when_its_value_changes() {
         let mut store = Store::default();
         let input = store.create(3u32);
@@ -851,7 +886,7 @@ mod tests {
         assert!(!store.has_readers(b), "b was not read again");
         b.set(&mut store, 3);
         assert!(store.pending.is_empty(), "its write marks nothing");
-        store.forget_node(NodeId(4));
+        store.forget_node(NodeId(4), []);
         assert_eq!(store.registrations(), 0);
     }
 }

@@ -2,8 +2,10 @@
 //! holds no painter (docs/contract-rt.md, "Decided (PaintSlot)"). The node's display list keeps an `Item::Slot`
 //! there; ui-rt keeps the slot's items beside the node's lists, so a fill repaints the node and builds nothing.
 //!
-//! Slots are for display items (pages, imaging previews, the canvas picture when its content is shapes). A picture
-//! that is a GPU texture is an `Item::Surface`.
+//! Slots are for display items (pages, imaging previews, the canvas picture when its content is shapes, a list row's
+//! texture thumbnail). A picture that is a GPU texture is an `Item::Surface`. A slot with a reader
+//! ([`PaintSlot::read`]) is filled by it: the reader reads what the slot shows, and a write to that runs the reader
+//! alone, so the node repaints and nothing builds.
 
 use std::cell::RefCell;
 
@@ -35,6 +37,17 @@ impl PaintSlot {
         };
         canvas.clipped(clip, || canvas.push(Item::Slot(key)));
         PaintSlot { node, key, origin: origin.to_vec2() }
+    }
+
+    /// `reader` fills the slot from now on ([`craft_ui_rt::BuildCx::read_slot`]): before the next build round, and
+    /// again whenever something it read changes. Called from a build (a paint); outside one it is dropped.
+    pub(crate) fn read(self, reader: craft_ui_rt::SlotReader) {
+        let (node, key) = (self.node, self.key);
+        crate::contract::context::log_build_read(move |cx| {
+            if let Some(node) = crate::contract::rt::ids::node_of(cx, node) {
+                cx.read_slot(node, key, reader);
+            }
+        });
     }
 
     /// Puts `items` (window coordinates) in the slot in place of what it held. The node repaints with them at the

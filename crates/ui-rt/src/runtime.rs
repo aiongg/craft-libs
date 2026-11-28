@@ -67,6 +67,8 @@ pub struct FrameReport {
     /// Looks nodes recorded alone, without a run, because a paint fact flipped to one they had not kept
     /// ([`crate::BuildCx::count_look`]).
     pub looks: u32,
+    /// Paint slots whose reader ran and filled them ([`crate::BuildCx::read_slot`]): a write it read, or a new reader.
+    pub slot_reads: u32,
     /// Access nodes contract runs built ([`crate::BuildCx::count_access_build`]).
     pub access_builds: u32,
     pub access_ms: f64,
@@ -109,6 +111,7 @@ pub(crate) struct Counters {
     pub(crate) measures: u32,
     pub(crate) paints: u32,
     pub(crate) looks: u32,
+    pub(crate) slot_reads: u32,
     pub(crate) access_builds: u32,
     pub(crate) kept: u32,
     pub(crate) band_rows: u32,
@@ -198,6 +201,9 @@ pub struct Runtime {
     /// Nodes that build again at a frame time (`BuildCx::request_build_at`,
     /// `EventCx::request_build_at`): (node, time), one entry per node.
     pub(crate) build_wakes: Vec<(NodeId, f64)>,
+    /// Paint slot readers that asked to read again at a frame time ([`crate::BuildCx::request_build_at`] from a
+    /// reader): node, slot key and time.
+    pub(crate) slot_wakes: Vec<(NodeId, u64, f64)>,
     /// Nodes showing each image or surface.
     pub(crate) media: HashMap<Media, SmallVec<[NodeId; 2]>>,
     pub(crate) window_commands: Vec<(WindowId, WindowCommand)>,
@@ -264,6 +270,7 @@ impl Runtime {
             wakes: Vec::new(),
             layout_wakes: Vec::new(),
             build_wakes: Vec::new(),
+            slot_wakes: Vec::new(),
             media: HashMap::new(),
             window_commands: Vec::new(),
             window_opens: Vec::new(),
@@ -506,6 +513,7 @@ impl Runtime {
         self.wakes.retain(|&(n, _)| self.tree.nodes.contains_key(&n));
         self.layout_wakes.retain(|&(n, _)| self.tree.nodes.contains_key(&n));
         self.build_wakes.retain(|&(n, _)| self.tree.nodes.contains_key(&n));
+        self.slot_wakes.retain(|&(n, _, _)| self.tree.nodes.contains_key(&n));
     }
 
     /// The open windows.
@@ -834,6 +842,14 @@ impl Runtime {
             }
             !due
         });
+        let slot_reads = &mut self.store.slot_reads;
+        self.slot_wakes.retain(|&(id, key, at)| {
+            let due = at <= now;
+            if due && !slot_reads.contains(&(id, key)) {
+                slot_reads.push((id, key));
+            }
+            !due
+        });
         self.wakes.retain(|&(id, at)| {
             let due = at <= now;
             if due {
@@ -852,7 +868,8 @@ impl Runtime {
 
     /// The earliest frame time a node asked to repaint, lay out or build at.
     pub fn next_wake(&self) -> Option<f64> {
-        self.wakes.iter().chain(&self.layout_wakes).chain(&self.build_wakes).map(|&(_, at)| at).reduce(f64::min)
+        let slots = self.slot_wakes.iter().map(|&(_, _, at)| at);
+        self.wakes.iter().chain(&self.layout_wakes).chain(&self.build_wakes).map(|&(_, at)| at).chain(slots).reduce(f64::min)
     }
 
     /// `node` builds at frame time `at` (an inline node: its owners take `PATH`); it keeps the
@@ -959,12 +976,14 @@ impl Runtime {
             self.dismiss_away(None);
         }
         let mut held = Vec::new();
+        let mut held_slots = Vec::new();
         let mut cache = std::mem::take(&mut self.text_cache);
         cache.begin(text);
         let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
         let mut looks_checked = 0;
         for _ in 0..MAX_ROUNDS {
             self.run_calls(&mut *app);
+            crate::build::read_slots(self, &mut *app, &mut held_slots, text);
             self.apply_marks();
             self.mark_unheld_looks(&mut looks_checked);
             let placing = self.windows.values().any(|w| w.relayout);
@@ -1026,6 +1045,7 @@ impl Runtime {
         report.measures = self.counters.measures;
         report.paints = self.counters.paints;
         report.looks = self.counters.looks;
+        report.slot_reads = self.counters.slot_reads;
         report.access_builds = self.counters.access_builds;
         report.kept = self.counters.kept;
         report.band_rows = self.counters.band_rows;
@@ -1037,6 +1057,7 @@ impl Runtime {
         report.restarts = self.counters.restarts;
         report.reached = self.counters.reached;
         self.tree.build_q.extend(held);
+        self.store.slot_reads.extend(held_slots);
         report
     }
 
@@ -1271,8 +1292,9 @@ impl Runtime {
                 self.end_hosted(id);
             }
             self.store.note_gone();
-            self.store.forget_node(id);
+            self.store.forget_node(id, node.slot_readers.iter().map(|(key, _)| *key));
             self.build_wakes.retain(|&(n, _)| n != id);
+            self.slot_wakes.retain(|&(n, _, _)| n != id);
             for (media, _) in &node.media {
                 if let Some(users) = self.media.get_mut(media) {
                     users.retain(|&mut u| u != id);
