@@ -17,10 +17,10 @@ use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
 use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
 use craft_ui_panels::list::ThumbSize;
-use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
+use craft_ui_panels::primitives::textures::{ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
 use craft_ui_platform_headless::{Contact, Input};
-use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
+use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, StepReport, Vec2};
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
@@ -28,22 +28,6 @@ const PANEL: Vec2 = Vec2::new(280.0, 480.0);
 const NEW_LAYER: &str = "Create a new layer";
 /// The one row of the host's row menu.
 const ROW_MENU_ITEM: &str = "Rename Layer…";
-
-/// Every layer's picture: one grey square at the requested side, ready at once.
-struct Grey;
-
-impl ThumbSource<LayerThumb<u32>> for Grey {
-    fn key_revision(&self, key: &LayerThumb<u32>) -> Revision {
-        Revision::of(&key.layer)
-    }
-
-    fn render(&self, _key: &LayerThumb<u32>, request: &ThumbRequest) -> ThumbRender {
-        let side = request.side.max(1);
-        let mut image = RgbaImage::new(SizeU::new(side, side));
-        image.pixels.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[0x80, 0x80, 0x80, 0xff]));
-        ThumbRender::Ready(image)
-    }
-}
 
 struct App {
     doc: Tracked<FakeLayers>,
@@ -69,7 +53,9 @@ impl View<App> for Layers {
         let thumbs = Thumbnails::<LayerThumb<u32>>::in_context(ui.ctx(), "rt-layer-thumbs", ThumbnailOptions::new());
         let _ = LayersPanel::new(|app: &App| &*app.doc)
             .settings(|app: &App| &app.settings)
-            .thumbnails(thumbs, |_: &App| -> &dyn ThumbSource<LayerThumb<u32>> { &Grey })
+            // The document is the thumbnail source, as an app's is: a row that read it in its body would run at every
+            // document write.
+            .thumbnails(thumbs, |app: &App| -> &dyn ThumbSource<LayerThumb<u32>> { &*app.doc })
             .lock_column(true)
             .blend_rows(false)
             .filter_bar(false)

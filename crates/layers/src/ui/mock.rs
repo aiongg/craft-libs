@@ -405,6 +405,25 @@ fn command(label: &str, command: &str) -> Entry<String> {
     Entry::new(command.to_owned(), label.to_owned())
 }
 
+/// Every layer's picture: one grey square at the requested side, ready at once, keyed by the layer. The document is its
+/// own thumbnail source, as an app's is, so a panel that reads its pictures reads them from the document.
+impl craft_ui::primitives::textures::ThumbSource<super::thumbs::LayerThumb<u32>> for FakeLayers {
+    fn key_revision(&self, key: &super::thumbs::LayerThumb<u32>) -> craft_ui::primitives::textures::Revision {
+        craft_ui::primitives::textures::Revision::of(&key.layer)
+    }
+
+    fn render(
+        &self,
+        _key: &super::thumbs::LayerThumb<u32>,
+        request: &craft_ui::primitives::textures::ThumbRequest,
+    ) -> craft_ui::primitives::textures::ThumbRender {
+        let side = request.side.max(1);
+        let mut image = craft_ui_rt::RgbaImage::new(craft_ui_rt::SizeU::new(side, side));
+        image.pixels.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[0x80, 0x80, 0x80, 0xff]));
+        craft_ui::primitives::textures::ThumbRender::Ready(image)
+    }
+}
+
 impl LayerTree for FakeLayers {
     type Id = u32;
 

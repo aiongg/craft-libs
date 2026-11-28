@@ -190,8 +190,10 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
     #[cfg(feature = "screen-testing")]
     super::note_row_run(&key);
     let held = row.ui().ctx().modifiers();
+    // The facts memo reads every picture's revision, so a picture change runs the row; the source itself is taken with
+    // no read, or every document write would run every band row.
     let thumbs = match (&input.thumbs, source) {
-        (Some(thumbnails), Some(source)) => Some(ThumbHost { thumbnails, source: source(app) }),
+        (Some(thumbnails), Some(source)) => Some(ThumbHost { thumbnails, source: craft_ui_rt::untracked(|| source(app)) }),
         _ => None,
     };
     let app_any: &dyn Any = app;

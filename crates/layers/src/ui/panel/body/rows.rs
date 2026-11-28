@@ -44,7 +44,7 @@ impl<Id: Clone + PartialEq> RowsModel<Id> {
             Walk { tree, filter, active, open_all: active && filter.lists_closed_contents(), holds: filter.keeps_holders(), opened, left_out: false };
         let mut rows = Vec::new();
         push_level(&mut walk, tree.children(None), Level { shown: 0, true_depth: 0 }, &mut rows);
-        for row in &mut rows {
+        for row in rows.iter_mut().filter(|row| row.text.is_none()) {
             row.text = row_text(tree, &row.key);
         }
         let keys = rows.iter().map(|row| row.key.clone()).collect();
@@ -211,6 +211,7 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
             let mut row = leaf(LayerRowKey::Layer(id.clone()), level);
             let info = tree.info(&id);
             row.thumbnail = !(info.kind == LayerKind::Artboard && info.masks.is_empty());
+            row.text = Some(info.name);
             row.has_children = !below.is_empty();
             let row_has_children = row.has_children;
             row.open = row.has_children && open;
