@@ -244,11 +244,16 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
     }
 
     /// The rows' keys in display order, read from the app the host lends: an `ItemSource` compared by value, so the
-    /// list reconciles its rows when the order changes and runs nothing when it holds. A list with keys is shown with
-    /// [`List::show`].
+    /// list reconciles its rows when the order changes and runs nothing when it holds. `keys` captures nothing that
+    /// changes: what it needs from the caller comes as `deps`, and a run with other `deps` evaluates it again. A list
+    /// with keys is shown with [`List::show`].
     #[must_use]
-    pub fn keys<A: 'static, O: ItemSource<K> + PartialEq + 'static>(mut self, keys: impl Fn(&A) -> std::sync::Arc<O> + 'static) -> Self {
-        self.model.get_or_insert_default().keys(keys);
+    pub fn keys<A: 'static, D: PartialEq + 'static, O: ItemSource<K> + PartialEq + 'static>(
+        mut self,
+        deps: D,
+        keys: impl Fn(&A, &D) -> std::sync::Arc<O> + 'static,
+    ) -> Self {
+        self.model.get_or_insert_default().keys(deps, keys);
         self
     }
 

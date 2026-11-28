@@ -435,7 +435,7 @@ impl Item {
 
     /// Whether the two items paint with the same colours, in order (the looks of an [`Item::Looks`] differ only there).
     pub fn same_colors(&self, other: &Item) -> bool {
-        let mut a = Vec::new();
+        let mut a: smallvec::SmallVec<[Rgba; 4]> = smallvec::SmallVec::new();
         self.each_color(&mut |c| a.push(c));
         let mut at = 0;
         let mut same = true;

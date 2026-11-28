@@ -19,8 +19,9 @@ pub(crate) enum Entry {
 pub(crate) struct Log(RefCell<Vec<Entry>>);
 
 impl Log {
-    pub(crate) fn take(&self) -> Vec<Entry> {
-        std::mem::take(&mut *self.0.borrow_mut())
+    /// Swaps the log's entries with `buffer`'s (an empty buffer whose capacity the log keeps).
+    pub(crate) fn swap(&self, buffer: &mut Vec<Entry>) {
+        std::mem::swap(&mut *self.0.borrow_mut(), buffer);
     }
 
     pub(crate) fn is_empty(&self) -> bool {

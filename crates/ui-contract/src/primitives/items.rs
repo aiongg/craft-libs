@@ -194,9 +194,10 @@ pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
 pub(crate) fn by_look(of: Option<(craft_ui_rt::LookOf, usize)>, mut emit: impl FnMut(Option<usize>) -> Vec<Item>) -> Vec<Item> {
     let Some((of, looks)) = of else { return emit(None) };
     let lists: Vec<Vec<Item>> = (0..looks).map(|look| emit(Some(look))).collect();
-    if let Some(joined) = join_looks(of, lists.clone()) {
-        return joined;
-    }
+    let lists = match join_looks(of, lists) {
+        Ok(joined) => return joined,
+        Err(lists) => lists,
+    };
     // The looks give items of other kinds or numbers (a border drawn only on a selected row): each fact combination's
     // items joined over its pointer looks, or each look's own items where those differ too, shown in those looks alone.
     if looks == 3 {
@@ -210,10 +211,10 @@ pub(crate) fn by_look(of: Option<(craft_ui_rt::LookOf, usize)>, mut emit: impl F
     };
     for (case, pointer) in lists.chunks(3).enumerate() {
         match join_looks(of, pointer.to_vec()) {
-            Some(items) => shown(items, 0b111 << (case * 3)),
-            None => {
-                for (at, items) in pointer.iter().enumerate() {
-                    shown(items.clone(), 1 << (case * 3 + at));
+            Ok(items) => shown(items, 0b111 << (case * 3)),
+            Err(pointer) => {
+                for (at, items) in pointer.into_iter().enumerate() {
+                    shown(items, 1 << (case * 3 + at));
                 }
             }
         }
@@ -221,14 +222,14 @@ pub(crate) fn by_look(of: Option<(craft_ui_rt::LookOf, usize)>, mut emit: impl F
     out
 }
 
-/// `lists` (one per look) joined item by item into `Item::Looks` of `of` where their colours differ; `None` when they
-/// hold items of other kinds or numbers.
-fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Option<Vec<Item>> {
+/// `lists` (one per look) joined item by item into `Item::Looks` of `of` where their colours differ; the lists, untouched,
+/// when they hold items of other kinds or numbers.
+fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Result<Vec<Item>, Vec<Vec<Item>>> {
     let kind = std::mem::discriminant::<Item>;
     let first = &lists[0];
     let matched = lists.iter().all(|list| list.len() == first.len() && list.iter().zip(first).all(|(a, b)| kind(a) == kind(b)));
     if !matched {
-        return None;
+        return Err(lists);
     }
     let mut columns: Vec<std::vec::IntoIter<Item>> = lists.into_iter().map(Vec::into_iter).collect();
     let joined = (0..first_len(&columns))
@@ -241,7 +242,7 @@ fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Option<Vec<Item
             }
         })
         .collect();
-    Some(joined)
+    Ok(joined)
 }
 
 fn first_len(columns: &[std::vec::IntoIter<Item>]) -> usize {

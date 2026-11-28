@@ -446,7 +446,10 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
             assert_eq!((next.frame.restarts, next.frame.runs), (1, 1), "N={n}: the frame after click {k} runs the new thumbnail alone: {next:?}");
             let reached = take_row_runs();
             assert!(reached.is_empty(), "N={n}: the frame after click {k} runs no row's view: {reached:?}");
-            clicks.push((added.frame.runs, added.frame.restarts, added.frame.rounds, added.frame.access_rebuilds));
+            // The rows the new one pushes down send their own moved nodes alone, not their sub-nodes: what the update
+            // holds besides those is the same at any length.
+            let sent = added.frame.access_nodes - added.frame.access_patches;
+            clicks.push((added.frame.runs, added.frame.restarts, added.frame.rounds, added.frame.access_rebuilds, sent));
         }
         counts.push(clicks);
     }

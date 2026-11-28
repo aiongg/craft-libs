@@ -175,6 +175,8 @@ pub struct Store {
     /// Memo evaluations since the counter was last taken.
     pub(crate) memo_evals: u32,
     log: Rc<Log>,
+    /// The buffer the log is drained through, swapped with the log's so neither allocates again once grown.
+    drained: Vec<track::Entry>,
     /// Cells watched for their last reader leaving ([`Store::on_unread`]).
     unread: Vec<Unread>,
     /// A node left the tree since the watches were last checked.
@@ -195,6 +197,7 @@ impl Default for Store {
             checks: BinaryHeap::new(),
             memo_evals: 0,
             log: track::new_log(),
+            drained: Vec::new(),
             unread: Vec::new(),
             gone: false,
             pass: Vec::new(),
@@ -498,7 +501,9 @@ impl Store {
         if self.log.is_empty() {
             return;
         }
-        for entry in self.log.take() {
+        let mut entries = std::mem::take(&mut self.drained);
+        self.log.swap(&mut entries);
+        for entry in entries.drain(..) {
             match entry {
                 Entry::Read(reader, source) => {
                     let (index, generation) = match self.sources.get(&source) {
@@ -518,6 +523,7 @@ impl Store {
                 }
             }
         }
+        self.drained = entries;
     }
 
     /// Evaluates the queued memos with `app`, lower levels first. A memo whose value is unchanged marks nothing; one

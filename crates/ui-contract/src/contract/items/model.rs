@@ -354,7 +354,38 @@ impl<T: PartialEq + 'static> RowInput for T {
     }
 }
 
-type KeysFn<K> = Rc<dyn Fn(&dyn Any) -> Arc<dyn RowOrder<K>>>;
+/// What a collection's `keys` closure reads besides the app (`ListModel::keys`), compared by value.
+trait KeysDeps {
+    fn same(&self, other: &dyn KeysDeps) -> bool;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<D: PartialEq + 'static> KeysDeps for D {
+    fn same(&self, other: &dyn KeysDeps) -> bool {
+        other.as_any().downcast_ref::<D>().is_some_and(|other| other == self)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+type OrderFn<K> = Rc<dyn Fn(&dyn Any) -> Arc<dyn RowOrder<K>>>;
+
+/// A collection's `keys`: the closure over the app and the deps it captured.
+pub(crate) struct KeysFn<K> {
+    order: OrderFn<K>,
+    deps: Rc<dyn KeysDeps>,
+}
+
+impl<K> Clone for KeysFn<K> {
+    fn clone(&self) -> Self {
+        KeysFn { order: Rc::clone(&self.order), deps: Rc::clone(&self.deps) }
+    }
+}
+
+/// The order memo a collection's node holds, with the deps its closure captured.
+type HeldOrder<K> = Option<(Rc<dyn KeysDeps>, MemoCell<Order<K>>)>;
 type SelectedFn<K> = Rc<dyn Fn(&dyn Any, &K, &mut Reader<'_>) -> bool>;
 type RowFn<K> = Rc<dyn for<'u, 'a, 'c> Fn(&dyn Any, &mut RowUi<'u, 'a, 'c, K>)>;
 type LeadFn<K> = Rc<dyn Fn(&dyn Any, &mut Reader<'_>) -> Option<K>>;
@@ -393,7 +424,7 @@ impl<K> Default for ModelFns<K> {
 /// The app's type, as the typed setters saw it: the row views and the order memo are typed over it.
 struct Lent<K> {
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
-    order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, KeysFn<K>) -> MemoCell<Order<K>>,
+    order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, OrderFn<K>) -> MemoCell<Order<K>>,
     follow: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Option<K>>>, LeadFn<K>) -> MemoCell<Option<K>>,
 }
 
@@ -456,10 +487,19 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     }
 
     /// The rows' keys in display order (an `ItemSource`, compared by value): the collection reconciles its rows when
-    /// the order changes.
-    pub fn keys<A: 'static, O: ItemSource<K> + PartialEq + 'static>(&mut self, keys: impl Fn(&A) -> Arc<O> + 'static) {
+    /// the order changes. `keys` is the closure of a memo of the collection's node, as [`Ui::memo`]'s is: it captures
+    /// nothing that changes, and what it needs from the caller comes as `deps`, so a run of the collection with equal
+    /// `deps` evaluates nothing and one with other `deps` evaluates it again with them.
+    pub fn keys<A: 'static, D: PartialEq + 'static, O: ItemSource<K> + PartialEq + 'static>(
+        &mut self,
+        deps: D,
+        keys: impl Fn(&A, &D) -> Arc<O> + 'static,
+    ) {
         self.lend::<A>();
-        self.fns.keys = Some(Rc::new(move |app: &dyn Any| -> Arc<dyn RowOrder<K>> { keys(lent::<A>(app)) }));
+        let deps = Rc::new(deps);
+        let held = Rc::clone(&deps);
+        let order: OrderFn<K> = Rc::new(move |app: &dyn Any| -> Arc<dyn RowOrder<K>> { keys(lent::<A>(app), &held) });
+        self.fns.keys = Some(KeysFn { order, deps });
     }
 
     /// Whether the row of a key is selected: read by each band row's memo, and at a press to resolve the pick. It reads
@@ -778,12 +818,18 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 if shared.state.rename_asks_seen.replace(asks) != asks {
                     rename_ask = shared.state.rename_ask.borrow_mut().take();
                 }
-                let holder = cx.slot(ORDER_SLOT, || None::<MemoCell<Order<K>>>);
-                let held = *cx.peek_state(holder);
-                let cell = (lent.order)(cx, app, held, keys);
-                if held.is_none() {
-                    holder.set(&mut *cx, Some(cell));
-                }
+                // The order memo takes this run's closure only when its deps changed: a run with equal deps (the
+                // collection marked by its order, or an owner's run for other reasons) evaluates no order.
+                let holder = cx.slot(ORDER_SLOT, || -> HeldOrder<K> { None });
+                let held = cx.peek_state(holder).as_ref().map(|(deps, cell)| (deps.same(&*keys.deps), *cell));
+                let cell = match held {
+                    Some((true, cell)) => cell,
+                    held => {
+                        let cell = (lent.order)(cx, app, held.map(|(_, cell)| cell), keys.order);
+                        holder.set(&mut *cx, Some((keys.deps, cell)));
+                        cell
+                    }
+                };
                 shared.order.set(Some(cell));
                 let order = cell.get(&mut *cx).0;
                 // The row the input moved the lead to left the order: the app's lead takes over, as the bridge's lead
@@ -795,13 +841,14 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 (Some(shared), order)
             }
             RunAt::Measuring(cx, node) => {
-                let held =
-                    node.and_then(|node| cx.find_slot_of::<Option<MemoCell<Order<K>>>>(node, ORDER_SLOT)).and_then(|slot| *cx.peek_state(slot));
+                let held = node
+                    .and_then(|node| cx.find_slot_of::<HeldOrder<K>>(node, ORDER_SLOT))
+                    .and_then(|slot| cx.peek_state(slot).as_ref().map(|(_, cell)| *cell));
                 // A measuring run reads no order: the node's memo, peeked, or the keys taken once before the node exists.
                 // An order change runs the node, whose restart path measures it again.
                 match held {
                     Some(cell) => (None, cx.peek_state(cell.state()).0.clone()),
-                    None => (None, craft_ui_rt::untracked(|| keys(app))),
+                    None => (None, craft_ui_rt::untracked(|| (keys.order)(app))),
                 }
             }
         };
@@ -882,7 +929,7 @@ fn lead_memo<A: 'static, K: Clone + PartialEq + 'static>(
     }
 }
 
-fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held: Option<MemoCell<Order<K>>>, keys: KeysFn<K>) -> MemoCell<Order<K>> {
+fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held: Option<MemoCell<Order<K>>>, keys: OrderFn<K>) -> MemoCell<Order<K>> {
     let evaluate = move |app: &A, _: &mut craft_ui_rt::MemoCx<'_>| Order(keys(app));
     match held {
         Some(cell) => {

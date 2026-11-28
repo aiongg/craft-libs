@@ -425,10 +425,11 @@ impl Runtime {
             None => parent_clip,
         };
         let placed = walk.deep.contains(&id);
-        let mut changed = false;
+        // A patch changes the node's own bounds or state, never its sub-nodes, which lie in its space.
+        let (mut changed, mut subs_changed) = (false, false);
         if included {
             if walk.full || !was || walk.dirty.contains(&id) || n.access.node.is_none() {
-                changed = self.rebuild_access(walk.window, id);
+                (changed, subs_changed) = self.rebuild_access(walk.window, id);
                 walk.count.rebuilds += 1;
             } else if placed || walk.patch.contains(&id) {
                 match self.patch_access(id, walk.patch.contains(&id)) {
@@ -437,7 +438,7 @@ impl Runtime {
                         walk.count.patches += u32::from(patched);
                     }
                     None => {
-                        changed = self.rebuild_access(walk.window, id);
+                        (changed, subs_changed) = self.rebuild_access(walk.window, id);
                         walk.count.rebuilds += 1;
                     }
                 }
@@ -469,7 +470,9 @@ impl Runtime {
             let mut node = data.node.clone().unwrap_or_else(|| Node::new(Role::GenericContainer));
             node.set_children(children.to_vec());
             walk.out.push((id.access_id(), node));
-            for s in &data.subs {
+            // The tree keeps the sub-nodes it was sent: they go again only when they changed.
+            let subs = if walk.full || !was || subs_changed { data.subs.as_slice() } else { &[] };
+            for s in subs {
                 let mut sub = s.node.clone();
                 let under: Vec<accesskit::NodeId> = data.subs.iter().filter(|c| c.parent == Some(s.key)).map(|c| sub_id(id, c.key)).collect();
                 if !under.is_empty() {
@@ -517,12 +520,13 @@ impl Runtime {
         Some(changed)
     }
 
-    /// Asks the element for its access node; returns whether it differs from the last one.
-    fn rebuild_access(&mut self, window: WindowId, id: NodeId) -> bool {
+    /// Asks the element for its access node; returns whether it or its sub-nodes differ from the last ones, and
+    /// whether the sub-nodes do.
+    fn rebuild_access(&mut self, window: WindowId, id: NodeId) -> (bool, bool) {
         let Runtime { tree, store, windows, .. } = self;
-        let Some(access) = windows.get_mut(&window).map(|w| &mut w.access) else { return false };
+        let Some(access) = windows.get_mut(&window).map(|w| &mut w.access) else { return (false, false) };
         let Some(n) = tree.nodes.get(&id) else {
-            return false;
+            return (false, false);
         };
         let reader = Reader::Node(id, Phase::Access);
         let since = store.begin_run();
@@ -554,12 +558,13 @@ impl Runtime {
             None => access.active.retain(|_, item| *item != id),
         }
         let Some(n) = tree.nodes.get_mut(&id) else {
-            return false;
+            return (false, false);
         };
-        let changed = n.access.node.as_ref() != Some(&node) || n.access.subs != subs;
+        let subs_changed = n.access.subs != subs;
+        let changed = subs_changed || n.access.node.as_ref() != Some(&node);
         n.access.node = Some(node);
         n.access.subs = subs;
-        changed
+        (changed, subs_changed)
     }
 
     /// The nodes of `window`'s last sent tree in tree order (a node, its sub-nodes, then its

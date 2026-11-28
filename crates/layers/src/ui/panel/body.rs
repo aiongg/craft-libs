@@ -11,7 +11,7 @@ use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
 use craft_ui::contract::{ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, PendingDrop, Props as _, ReorderRule, RowUi, ToggleColumn};
 use craft_ui::contract::{Memo, PaintFact, Reader, Ui};
-use craft_ui::list::{List, ListRowUi as _, RowEvent};
+use craft_ui::list::{List, ListRowUi as _, RowEvent, ThumbSize};
 use craft_ui::runtime::env::Label;
 use std::any::Any;
 use std::rc::Rc;
@@ -123,7 +123,9 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .rename(true)
         .rename_column(NAME)
         .columns(columns)
-        .keys(move |app: &A| Arc::new(RowsModel::walk(keys_tree(app), &filter, &opened, thumbs)))
+        .keys((filter, opened, thumbs), move |app: &A, (filter, opened, thumbs): &(LayerFilter, Vec<T::Id>, ThumbSize)| {
+            Arc::new(RowsModel::walk(keys_tree(app), filter, opened, *thumbs))
+        })
         .selected(move |_: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| reader.with(selection, |selection| selected_in(selection, key)))
         .lead(move |_: &A, reader: &mut Reader<'_>| reader.with(selection, lead_in))
         .toggled(move |app: &A, key: &LayerRowKey<T::Id>, column: &craft_behavior::ColumnKey| toggled(toggled_tree(app), key, column))

@@ -160,6 +160,8 @@ struct App {
     selected: Tracked<Vec<usize>>,
     /// The keys the `row` closure ran for, in order.
     built: RefCell<Vec<usize>>,
+    /// How many times the `keys` closure ran.
+    orders: Cell<u32>,
     rect: Cell<Rect>,
     props: CollectionProps,
     /// The events the `on_event` handler got, by kind.
@@ -214,7 +216,10 @@ fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
 fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     let mut list =
         ModelList { common: Common::new(), props: ContainerProps::new().sizing(sizing), items: app.props.clone(), model: ListModel::default() };
-    list.model.keys(|app: &App| Arc::new(app.order.to_vec()));
+    list.model.keys((), |app: &App, _: &()| {
+        app.orders.set(app.orders.get() + 1);
+        Arc::new(app.order.to_vec())
+    });
     list.model.selected(|app: &App, key: &usize, _: &mut Reader<'_>| app.selected.contains(key));
     list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
@@ -256,6 +261,7 @@ fn app_of(n: usize, props: CollectionProps, parts: bool) -> App {
         order: Tracked::new((0..n).collect()),
         selected: Tracked::new(Vec::new()),
         built: RefCell::new(Vec::new()),
+        orders: Cell::new(0),
         rect: Cell::new(Rect::NOTHING),
         props,
         calls: RefCell::new(Vec::new()),
@@ -326,10 +332,13 @@ fn a_key_added_above_the_rows_builds_that_row_alone() {
     for n in SIZES {
         let mut h = harness(n, Vec2::new(300.0, 300.0));
         h.state().built.borrow_mut().clear();
+        h.state().orders.set(0);
         h.state_mut_quiet().order.insert(0, 10_000);
         let report = h.step_now().frame;
         let built = std::mem::take(&mut *h.state().built.borrow_mut());
         assert_eq!(built, vec![10_000], "only the new row is built; the rows below it move (n = {n}): {report:?}");
+        // The write evaluates the order memo at the settle; the list's run it marks takes that order, with equal deps.
+        assert_eq!(h.state().orders.get(), 1, "the insertion takes the keys once (n = {n})");
         assert!(report.band_rows <= 30, "the reconcile visits at most the band (n = {n}): {report:?}");
     }
 }

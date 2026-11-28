@@ -496,7 +496,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     facts.put_cells(ui.build_cx(), item_id, self.cell_flag_list(&placed, at, &columns, focused));
                 }
                 let column_keys: Vec<craft_behavior::ColumnKey> = cells.iter().map(|(key, _)| key.clone()).collect();
-                let shown_cells = cells.clone();
                 let toggle_keys: Vec<craft_behavior::ColumnKey> = self.header.toggle_columns().map(|(key, _)| key).collect();
                 // On the model the toggle cells' state is the band row's memo's: the run reads none of it.
                 let closed_toggles: Vec<craft_behavior::ColumnKey> =
@@ -504,7 +503,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A band row reports the toggles of the collection's toggle columns under its own cells; a member
                 // has no node to report them under.
                 let toggle_nodes = match facts {
-                    Some(_) => self.toggle_cell_nodes(&ctx, id, (at, &key), (shown_cells.as_slice(), cx.core.resolved.enabled), &cx.core.env),
+                    Some(_) => self.toggle_cell_nodes(&ctx, id, (at, &key), (cells.as_slice(), cx.core.resolved.enabled), &cx.core.env),
                     None => Vec::new(),
                 };
                 let row_facts = ItemFacts {
@@ -530,16 +529,17 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     // The row declares the band of the edge line at its top: the run reads the order for it, never the
                     // modifiers or the cursor.
                     let edge = self.edge_above(&*layout, at);
-                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, tree, edge);
+                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &cells, tree, edge);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the
                     // run's event.
                     if renaming {
                         let label = model.label(item_id, row);
                         self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
                     }
-                    shown_rows.push(ShownRow::new(key, item_id, row, shown_cells));
+                    shown_rows.push(ShownRow::new(key, item_id, row, cells));
                     continue;
                 }
+                let shown_cells = cells.clone();
                 // The row's facts reach it before it is built: a change marks the row, and a marked row is built. Its
                 // place in the set goes to its access node alone, kept or built: an insertion above it runs nothing in it.
                 if let Some(facts) = facts {
