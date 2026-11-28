@@ -383,17 +383,25 @@ pub(crate) struct MemberLooks {
     pub(crate) parts: Vec<super::node::KeptPart>,
 }
 
-/// The member rows' lists to paint for the pointer's place, each with its pointer look: `Rest` except for the row
-/// whose part `hovered` names (`Hover`, or `Press` when `pressed`) where its values vary by it. The collection node's
-/// paint calls this with the hovered part of its node from ui-rt's hit record.
-pub(crate) fn member_lists(rows: &[MemberLooks], hovered: Option<u64>, pressed: bool) -> impl Iterator<Item = (&DisplayList, Pointer)> {
+/// The member rows' lists to paint for the pointer's place, each with its pointer facts: the row's look `Rest` except
+/// for the row whose part `hovered` names (`Hover`, or `Press` when `pressed`) where its values vary by it, and the
+/// collection node's hovered part and the part holding the press (`pressed_part`) for the looks of its members'
+/// parts. The collection node's paint calls this with the hovered part of its node from ui-rt's hit record.
+pub(crate) fn member_lists(
+    rows: &[MemberLooks],
+    hovered: Option<u64>,
+    pressed: bool,
+    pressed_part: Option<u64>,
+) -> impl Iterator<Item = (&DisplayList, craft_ui_rt::Pointed)> {
     rows.iter().map(move |row| {
         let over = hovered.is_some_and(|part| super::run::member_part_of(row.part, part));
-        let look = match () {
+        let node = match () {
             _ if over && pressed && row.varies.press => Pointer::Press,
             _ if over && (row.varies.hover || row.varies.press) => Pointer::Hover,
             _ => Pointer::Rest,
         };
-        (&row.list, look)
+        let parts = over && (row.varies.part_hover || row.varies.part_press);
+        let at = craft_ui_rt::Pointed { node, hovered: hovered.filter(|_| parts), pressed: pressed_part.filter(|_| parts) };
+        (&row.list, at)
     })
 }

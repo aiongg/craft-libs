@@ -248,7 +248,7 @@ impl TextRun<'_> {
     /// the text once per look in that look's colour. A run with spans in other colours or decorations reads the look
     /// shown now ([`StyleColor::egui`]), and its node reruns when the pointer state flips.
     fn looks(&self) -> Option<StyleColor> {
-        let color = self.color.filter(|color| color.by_pointer())?;
+        let color = self.color.filter(|color| color.looks_of().is_some())?;
         let plain =
             self.spans.iter().all(|s| !s.muted && !s.shortcut && !s.link && !s.highlight && !s.underline && !s.strikethrough && s.flag.is_none());
         if plain {

@@ -29,6 +29,10 @@ pub struct PartResult {
     pub inactive: bool,
     /// The component holds a press on the part that the part does not sense itself: it paints pressed.
     pub held: bool,
+    /// The part's ui-rt part id on its node and the pointer look it shows now, read without a read: a paint records
+    /// the part's values in each of its looks (`StateSet` of the part), and the node's paint resolves them from its
+    /// hovered-part and pressed-part cells. `None` for a part with no node.
+    pub(crate) on_node: Option<(u64, craft_ui_rt::Look)>,
 }
 
 impl PartResult {
@@ -42,6 +46,7 @@ impl PartResult {
         sense: Sense::empty(),
         inactive: false,
         held: false,
+        on_node: None,
     };
 
     /// The part paints pressed: its own press, or one its component holds on it.

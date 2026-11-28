@@ -88,7 +88,7 @@ impl ItemOutput<Never> for RowOut {
     }
 }
 
-/// A row whose paint reads its own `Hovered` fact and fills its rect while hovered.
+/// A row that fills its rect while hovered: a part of its paint shown in that state alone.
 #[derive(craft_ui::contract::Component)]
 struct Row {
     #[common]
@@ -105,10 +105,11 @@ impl Component for Row {
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
-        if cx.response.hovered() {
+        let rect = cx.rect;
+        ui.while_hovered(None, |ui| {
             let draw = ui.draw();
-            draw.fill(&PaintShape::Rect(cx.rect, UiTokens::corner(0.0)), draw.role(|colors| colors.text.faint));
-        }
+            draw.fill(&PaintShape::Rect(rect, UiTokens::corner(0.0)), draw.role(|colors| colors.text.faint));
+        });
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOut {

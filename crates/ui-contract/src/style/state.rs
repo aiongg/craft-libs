@@ -19,18 +19,37 @@ pub struct StateSet {
     /// now: a paint records a look's value per pointer look from them (contract-rt 8).
     looks: [(State, StateMix); 3],
     now: Look,
+    /// The ui-rt id of the part whose pointer looks `looks` are, `None` for the component's own.
+    part: Option<u64>,
 }
 
 impl StateSet {
     /// A state set, the same in every pointer look.
     pub const fn new(state: State, flags: Flags, t: StateMix) -> Self {
-        StateSet { state, flags, t, looks: [(state, t); 3], now: Look::Rest }
+        StateSet { state, flags, t, looks: [(state, t); 3], now: Look::Rest, part: None }
     }
 
     /// The state set with the state and blend of each pointer look (rest, hover, press) and the look shown now.
     pub(crate) const fn with_looks(mut self, looks: [(State, StateMix); 3], now: Look) -> Self {
         self.looks = looks;
         self.now = now;
+        self
+    }
+
+    /// The state set with its pointer looks those of the part with ui-rt part id `part` (`Item::Looks` of
+    /// `LookOf::Part`): the node's paint resolves them from its hovered-part and pressed-part cells.
+    pub(crate) const fn of_part(mut self, part: Option<u64>) -> Self {
+        self.part = part;
+        self
+    }
+
+    /// The state set with `flags` in place of its value flags, its `on` blend following them in every look: a part's
+    /// look read with its component's flags.
+    pub fn with_flags(mut self, flags: Flags) -> Self {
+        let on = f32::from(u8::from(flags.intersects(Flags::ON)));
+        self.flags = flags;
+        self.t = StateMix::new(self.t.hover, self.t.press, on);
+        self.looks = self.looks.map(|(state, t)| (state, StateMix::new(t.hover, t.press, on)));
         self
     }
 
@@ -74,9 +93,12 @@ impl StateSet {
             // paint from its interaction state; any other value is the one shown now, and the node reruns when a
             // pointer fact it varies by flips.
             let looks = self.looks.map(|(state, t)| look.resolve(state, self.flags, t));
-            let (value, kept) = T::by_look(looks, self.now as usize);
+            let (value, kept) = T::by_look(looks, self.now as usize, self.part);
             if !kept {
-                note_pointer_read(reads.hover, reads.press);
+                match self.part {
+                    None => note_pointer_read(reads.hover, reads.press),
+                    Some(_) => note_part_read(),
+                }
             }
             return value;
         }
@@ -106,6 +128,8 @@ pub(crate) struct PointerReads {
     pub hover: bool,
     pub press: bool,
     pub focus: bool,
+    /// The hovered and pressed parts of the node, read by a part's look that a value could not hold.
+    pub part: bool,
 }
 
 thread_local! {
@@ -136,6 +160,25 @@ pub(crate) fn note_pointer_read(hover: bool, press: bool) {
             reads.set(Some(read));
         }
     });
+}
+
+/// Notes a read of the node's hovered and pressed parts by the look being recorded (a part's look a value could not
+/// hold). Outside a recording it does nothing.
+pub(crate) fn note_part_read() {
+    POINTER_READS.with(|reads| {
+        if let Some(mut read) = reads.get() {
+            read.part = true;
+            reads.set(Some(read));
+        }
+    });
+}
+
+/// Notes the read of the facts a look of `of` varies by: the node's hover and press, or its parts'.
+pub(crate) fn note_look_read(of: craft_ui_rt::LookOf, hover: bool, press: bool) {
+    match of {
+        craft_ui_rt::LookOf::Node => note_pointer_read(hover, press),
+        craft_ui_rt::LookOf::Part(_) => note_part_read(),
+    }
 }
 
 /// Notes a read of the focus facts by the look being recorded. Outside a recording it does nothing.

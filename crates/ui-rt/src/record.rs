@@ -188,7 +188,8 @@ impl RecordingRenderer {
                     | Item::Shadow { .. }
                     | Item::Surface { .. }
                     | Item::Slot(_)
-                    | Item::Looks(_)
+                    | Item::Looks { .. }
+                    | Item::Shown { .. }
                     | Item::VGradient { .. }
                     | Item::PushOpacity { .. }
                     | Item::PopOpacity => {}

@@ -256,10 +256,22 @@ pub enum Item {
     /// node keeps slot `key`'s items beside its display lists and paints them here. ui-rt puts them in place
     /// before a list reaches a renderer, so renderers never see a slot.
     Slot(u64),
-    /// One item in each pointer look of its node, indexed by [`Look`]: the same item with the colours of that look.
-    /// The node's paint resolves it for the node's interaction state ([`DisplayList::at`],
+    /// One item in each pointer look of the node or of one of its parts (`of`), indexed by [`Look`]: the same item
+    /// with the colours of that look. The node's paint resolves it from its interaction cells ([`DisplayList::at`],
     /// [`crate::PaintCx::extend_at`]), so a hover or press repaints the node and runs nothing. Renderers never see one.
-    Looks(Arc<[Item; 3]>),
+    Looks {
+        of: LookOf,
+        looks: Arc<[Item; 3]>,
+    },
+    /// Items shown only in the pointer looks of the node or of one of its parts (`of`) that `shown` marks, indexed by
+    /// [`Look`]: a part that exists in one interaction state (a trailing button shown while its row is hovered). The
+    /// node's paint resolves it as it resolves [`Item::Looks`], so the part appears and goes with no run. Renderers
+    /// never see one.
+    Shown {
+        of: LookOf,
+        shown: [bool; 3],
+        items: Arc<[Item]>,
+    },
     PushClip(Clip),
     PopClip,
     /// Items up to the matching [`Item::PopOpacity`] composite as one group at `opacity`. Nothing
@@ -323,7 +335,8 @@ impl Item {
                     Rect::from_points(&corners).expand(reach)
                 }
             }
-            Item::Looks(looks) => return looks.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
+            Item::Looks { looks, .. } => return looks.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
+            Item::Shown { items, .. } => return items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b)),
             Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => return None,
         };
         // Rects built from flipped corners are normalised before the margin goes on.
@@ -336,7 +349,7 @@ impl Item {
             Item::Image { key, rect, .. } | Item::ImageMask { key, rect, .. } => Some((Media::Image(*key), *rect)),
             Item::Mesh(mesh) => Some((Media::Image(mesh.texture?), mesh.bounds()?)),
             Item::Surface { key, rect } => Some((Media::Surface(*key), *rect)),
-            Item::Looks(looks) => looks[0].media(),
+            Item::Looks { looks, .. } => looks[0].media(),
             _ => None,
         }
     }
@@ -364,31 +377,54 @@ impl DisplayList {
         self.items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b))
     }
 
-    /// The pointer facts the list's [`Item::Looks`] vary by: hover when an item's hover look differs from its rest
-    /// look, press when its press look differs from its hover look.
+    /// The pointer facts the list's [`Item::Looks`] and [`Item::Shown`] vary by: hover when an item's hover look
+    /// differs from its rest look, press when its press look differs from its hover look, each for the node or for
+    /// its parts.
     pub fn varies(&self) -> Varies {
         let mut varies = Varies::default();
         for item in &self.items {
-            if let Item::Looks(looks) = item {
-                varies.hover |= !looks[0].same_colors(&looks[1]);
-                varies.press |= !looks[1].same_colors(&looks[2]);
+            let (of, hover, press) = match item {
+                Item::Looks { of, looks } => (of, !looks[0].same_colors(&looks[1]), !looks[1].same_colors(&looks[2])),
+                Item::Shown { of, shown, .. } => (of, shown[0] != shown[1], shown[1] != shown[2]),
+                _ => continue,
+            };
+            match of {
+                LookOf::Node => {
+                    varies.hover |= hover;
+                    varies.press |= press;
+                }
+                LookOf::Part(_) => {
+                    varies.part_hover |= hover;
+                    varies.part_press |= press;
+                }
             }
         }
         varies
     }
 
-    /// The list in pointer look `look`: each [`Item::Looks`] replaced by its item for `look`.
-    pub fn at(&self, look: Look) -> DisplayList {
-        DisplayList { items: self.items.iter().map(|item| item.at(look).clone()).collect() }
+    /// The list for the pointer facts `at`: each [`Item::Looks`] replaced by its item for the look it follows, each
+    /// [`Item::Shown`] by its items where that look shows them.
+    pub fn at(&self, at: Pointed) -> DisplayList {
+        let mut items = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            item.resolve_into(at, &mut items);
+        }
+        DisplayList { items }
     }
 }
 
 impl Item {
-    /// The item shown in pointer look `look`: an [`Item::Looks`]'s item for it, any other item itself.
-    pub fn at(&self, look: Look) -> &Item {
+    /// Appends what the item shows for the pointer facts `at` to `out`: an [`Item::Looks`]'s item for the look it
+    /// follows, an [`Item::Shown`]'s items where that look shows them, any other item itself.
+    pub fn resolve_into(&self, at: Pointed, out: &mut Vec<Item>) {
         match self {
-            Item::Looks(looks) => &looks[look as usize],
-            item => item,
+            Item::Looks { of, looks } => looks[at.look_of(*of) as usize].resolve_into(at, out),
+            Item::Shown { of, shown, items } => {
+                if shown[at.look_of(*of) as usize] {
+                    items.iter().for_each(|item| item.resolve_into(at, out));
+                }
+            }
+            item => out.push(item.clone()),
         }
     }
 
@@ -406,7 +442,7 @@ impl Item {
     }
 
     fn each_color(&self, f: &mut impl FnMut(Rgba)) {
-        let mut line = |s: &Option<Stroke>, f: &mut dyn FnMut(Rgba)| {
+        let line = |s: &Option<Stroke>, f: &mut dyn FnMut(Rgba)| {
             if let Some(s) = s {
                 f(s.color);
             }
@@ -438,7 +474,8 @@ impl Item {
                     f(highlight.fill);
                 }
             }
-            Item::Looks(looks) => looks.iter().for_each(|item| item.each_color(f)),
+            Item::Looks { looks, .. } => looks.iter().for_each(|item| item.each_color(f)),
+            Item::Shown { items, .. } => items.iter().for_each(|item| item.each_color(f)),
             Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
         }
     }
@@ -453,17 +490,63 @@ pub enum Look {
     Press = 2,
 }
 
-/// The pointer facts a display list's looks vary by ([`DisplayList::varies`]).
+/// Whose pointer look an [`Item::Looks`] or [`Item::Shown`] follows: the node's own (its interaction cell's hover
+/// and press), or the part of the node with this ui-rt part id (its hovered-part and pressed-part cells).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LookOf {
+    Node,
+    Part(u64),
+}
+
+/// The pointer facts a node's paint resolves its state-keyed items with ([`DisplayList::at`]): the node's own look,
+/// the part the pointer hovers and the part that holds the press. A fact the paint did not read is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pointed {
+    pub node: Look,
+    pub hovered: Option<u64>,
+    pub pressed: Option<u64>,
+}
+
+impl Pointed {
+    /// The node's look `node` with no part facts.
+    pub fn node(node: Look) -> Self {
+        Pointed { node, hovered: None, pressed: None }
+    }
+
+    /// The look `of` follows: the node's, or the part's (press while it holds the press, hover while hovered).
+    pub fn look_of(&self, of: LookOf) -> Look {
+        match of {
+            LookOf::Node => self.node,
+            LookOf::Part(part) if self.pressed == Some(part) => Look::Press,
+            LookOf::Part(part) if self.hovered == Some(part) => Look::Hover,
+            LookOf::Part(_) => Look::Rest,
+        }
+    }
+}
+
+/// The pointer facts a display list's looks vary by ([`DisplayList::varies`]), the node's and its parts'.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Varies {
     pub hover: bool,
     pub press: bool,
+    pub part_hover: bool,
+    pub part_press: bool,
 }
 
 impl Varies {
     /// Either list varies by the fact.
     pub fn or(self, other: Varies) -> Varies {
-        Varies { hover: self.hover || other.hover, press: self.press || other.press }
+        Varies {
+            hover: self.hover || other.hover,
+            press: self.press || other.press,
+            part_hover: self.part_hover || other.part_hover,
+            part_press: self.part_press || other.part_press,
+        }
+    }
+
+    /// The list varies by any pointer fact.
+    pub fn any(self) -> bool {
+        self.hover || self.press || self.part_hover || self.part_press
     }
 }
 

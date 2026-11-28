@@ -333,14 +333,30 @@ impl<'a> Canvas<'a> {
         taken
     }
 
-    /// Records what `emit` records, once per pointer look when `keyed`, joined item by item into `Item::Looks`
-    /// ([`super::items::by_look`]).
-    pub(crate) fn by_look(&self, keyed: bool, mut emit: impl FnMut(Option<craft_ui_rt::Look>)) {
-        if !keyed {
+    /// Records what `f` records at the current level as items shown only in the pointer looks of `of` that `shown`
+    /// marks (`Item::Shown`), resolved by the node's paint.
+    pub(crate) fn shown_in(&self, of: craft_ui_rt::LookOf, shown: [bool; 3], f: impl FnOnce()) {
+        let mark = self.mark();
+        f();
+        let items = {
+            let list = if mark.over { &self.overlay } else { &self.content };
+            let mut list = list.borrow_mut();
+            let at = mark.at.min(list.items.len());
+            list.items.split_off(at)
+        };
+        if !items.is_empty() {
+            self.push(Item::Shown { of, shown, items: items.into() });
+        }
+    }
+
+    /// Records what `emit` records, once per pointer look of `of` when its colours differ between looks, joined item by
+    /// item into `Item::Looks` ([`super::items::by_look`]).
+    pub(crate) fn by_look(&self, of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<craft_ui_rt::Look>)) {
+        if of.is_none() {
             return emit(None);
         }
         let mark = self.mark();
-        let items = super::items::by_look(true, |look| {
+        let items = super::items::by_look(of, |look| {
             emit(look);
             let list = if mark.over { &self.overlay } else { &self.content };
             let mut list = list.borrow_mut();

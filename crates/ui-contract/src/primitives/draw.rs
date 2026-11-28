@@ -499,7 +499,9 @@ impl<'a> Draw<'a> {
         }
         // A one-colour run whose colour differs between pointer looks paints in each look's colour.
         match layout.looks {
-            Some(color) => self.canvas.by_look(true, |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look)))),
+            Some(color) => {
+                self.canvas.by_look(color.looks_of(), |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look))))
+            }
             None => self.canvas.text_turned(layout.rt(), pos, layout.rotation),
         }
     }
@@ -507,9 +509,11 @@ impl<'a> Draw<'a> {
     /// Paints `icon` centred in `rect`, in the colour or ink the spec names, mirrored under right-to-left when it is
     /// directional, with its badge at the bottom-trailing corner.
     pub fn icon(&self, rect: Rect, icon: &super::IconSpec<'_>) {
-        match icon.color.filter(|color| color.by_pointer()) {
+        match icon.color.filter(|color| color.looks_of().is_some()) {
             // An icon whose colour differs between pointer looks paints once per look in that look's colour.
-            Some(color) => self.canvas.by_look(true, |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look))))),
+            Some(color) => {
+                self.canvas.by_look(color.looks_of(), |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look)))))
+            }
             None => self.icon_in(rect, icon),
         }
     }
@@ -687,7 +691,7 @@ impl<'a> Draw<'a> {
 
     /// Fills `shape`.
     pub fn fill(&self, shape: &PaintShape, color: StyleColor) {
-        self.canvas.by_look(color.by_pointer(), |look| self.paint(shape, Some(color.in_look(look)), None));
+        self.canvas.by_look(color.looks_of(), |look| self.paint(shape, Some(color.in_look(look)), None));
     }
 
     /// Strokes `shape` at a theme width or a width from the document, in a theme colour or a colour from data (a
@@ -701,8 +705,11 @@ impl<'a> Draw<'a> {
     /// around a selected item that must not cover it strokes `Outside`.
     pub fn stroke_placed(&self, shape: &PaintShape, place: StrokePlace, width: impl Into<DataStrokeWidth>, color: impl Into<StrokeColor>) {
         let (width, color) = (width.into(), color.into());
-        let keyed = matches!(color, StrokeColor::Theme(color) if color.by_pointer());
-        self.canvas.by_look(keyed, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
+        let of = match color {
+            StrokeColor::Theme(color) => color.looks_of(),
+            _ => None,
+        };
+        self.canvas.by_look(of, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
     }
 
     /// Fills `shape` with a colour from data (a swatch well, a layer label dot, an avatar). A component that paints its
@@ -993,7 +1000,7 @@ pub(crate) fn surface_look_items(
     let fill = state.resolve(&look.fill);
     let border = look.border.as_ref().map(|border| state.resolve(border));
     let inner = look.inner.as_ref().map(|inner| state.resolve(inner));
-    let keyed = [Some(fill), border, inner].into_iter().flatten().any(StyleColor::by_pointer);
+    let keyed = crate::style::shared_looks([Some(fill), border, inner].into_iter().flatten());
     let kind = look.kind_in(state);
     // Each pointer look's items in that look's colours (contract-rt 8).
     super::items::by_look(keyed, |at| {

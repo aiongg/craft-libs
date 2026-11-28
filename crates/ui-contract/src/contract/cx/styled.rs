@@ -40,6 +40,13 @@ impl CxCore<'_> {
         self.active
     }
 
+    /// The component's merged value flags from step 12, without the pointer facts [`Styled::state`] reads: a part's
+    /// look read with them ([`StateSet::with_flags`]). Reading them notes the focus read, as `StateSet::flags` does.
+    pub fn state_flags(&self) -> Flags {
+        self.assert_stated();
+        self.state.flags()
+    }
+
     /// The state set of `part`: its press and hover, its own flags, and the focus flags only when it is the
     /// active part of the focused component.
     pub fn part_state(&self, part: PartRef) -> StateSet {
@@ -60,7 +67,6 @@ impl CxCore<'_> {
     #[doc(hidden)]
     pub fn part_state_lit(&self, part: PartRef, lit: bool) -> StateSet {
         let result = self.part_if_declared(part).unwrap_or(&PartResult::IDLE);
-        let hovered = result.hovered || lit;
         let mut flags = result.flags;
         if self.active_now() == Some(part) && self.focus.focused {
             flags |= Flags::FOCUSED;
@@ -68,21 +74,20 @@ impl CxCore<'_> {
                 flags |= Flags::FOCUS_VISIBLE;
             }
         }
-        let pressed = result.pressed();
-        let state = if !self.looks_enabled() || result.inactive {
-            craft_theme::State::Disabled
-        } else if !self.resolved.enabled {
-            craft_theme::State::Rest
-        } else if pressed {
-            craft_theme::State::Pressed
-        } else if hovered {
-            craft_theme::State::Hover
-        } else {
-            craft_theme::State::Rest
-        };
-        let on = flags.intersects(Flags::ON);
-        let t = craft_theme::StateMix::new(f32::from(u8::from(hovered)), f32::from(u8::from(pressed)), f32::from(u8::from(on)));
-        StateSet::new(state, flags, t)
+        let (looks_enabled, enabled, inactive) = (self.looks_enabled(), self.resolved.enabled, result.inactive);
+        crate::contract::steps::part_looks(result, flags, true, lit, |_, pressed, hovered| {
+            if !looks_enabled || inactive {
+                craft_theme::State::Disabled
+            } else if !enabled {
+                craft_theme::State::Rest
+            } else if pressed {
+                craft_theme::State::Pressed
+            } else if hovered {
+                craft_theme::State::Hover
+            } else {
+                craft_theme::State::Rest
+            }
+        })
     }
 }
 

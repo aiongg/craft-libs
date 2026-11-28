@@ -470,7 +470,7 @@ fn settled_core<'a>(
 ) -> CxCore<'a> {
     let rect = response.rect;
     let mut core = core_for(begun_env, resolved, memory, popups, response, begun.command.clone(), run);
-    core.results = part_results(parts, Sense::empty(), &[], (rect.min, rect), false).1;
+    core.results = part_results(parts, Sense::empty(), &[], (rect.min, rect), false, (None, None)).1;
     core
 }
 
@@ -669,7 +669,8 @@ pub(crate) fn run_shaped<C: Component>(
     kept.sweep = sweep;
     kept.toggle = component.sweep_value();
     kept.cursor = component.cursor();
-    let results = part_results(&kept.parts, own, cxx.core.run.input, (rect.min, rect), interact.hovered);
+    let parts_now = (build.borrow().hovered_part(node), build.borrow().pressed_part(node));
+    let results = part_results(&kept.parts, own, cxx.core.run.input, (rect.min, rect), interact.hovered, parts_now);
     cxx.core.results = results.1;
     cxx.core.press = results.0.press;
     cxx.core.toggles = steps::toggles(&parts);
@@ -774,6 +775,10 @@ pub(crate) fn run_shaped<C: Component>(
     }
     if read.press {
         cx.read_interaction(node, InteractFact::Pressed);
+    }
+    if read.part {
+        cx.read_hovered_part(node);
+        cx.read_pressed_part(node);
     }
     drop(cx);
     kept.painted = Some(painted);
@@ -1030,7 +1035,8 @@ pub(crate) fn run_member<I: Component>(
         kept.id = member_part(row, kept.part);
     }
     // 8 sense
-    let results = part_results(&member_parts, own, &local, (origin, run.rect), now.hovered);
+    let parts_now = (hovered, ui.cx.pressed_part(node));
+    let results = part_results(&member_parts, own, &local, (origin, run.rect), now.hovered, parts_now);
     cxx.core.results = results.1;
     cxx.core.press = results.0.press;
     cxx.core.toggles = steps::toggles(&parts);
@@ -1049,11 +1055,14 @@ pub(crate) fn run_member<I: Component>(
     // Pointer reads the row's state-keyed values could not hold: the collection reruns when the row's pointer state
     // flips.
     let mut cx = host.cx();
-    if read.hover {
+    if read.hover || read.part {
         cx.read_hovered_part(node);
     }
     if read.press {
         cx.read_interaction(node, InteractFact::Pressed);
+    }
+    if read.part {
+        cx.read_pressed_part(node);
     }
     drop(cx);
     drop(host);
@@ -1494,7 +1503,7 @@ fn record_paint<C: Component>(
         cxx.core.read_focus_visible();
     }
     if faded {
-        (read.hover, read.press) = (false, false);
+        (read.hover, read.press, read.part) = (false, false, false);
     }
     read.press &= takes_press;
     Recorded { painted: Painted::new(content, overlay, takes_press), values, read, children }
@@ -1582,6 +1591,7 @@ fn part_results(
     input: &[NodeInput],
     (origin, rect): (Pos2, Rect),
     hovered: bool,
+    (hovered_part, pressed_part): (Option<u64>, Option<u64>),
 ) -> (PartResult, crate::primitives::sensing::PartResults) {
     let press_of = |id: u64| {
         let mut state = PressState::IDLE;
@@ -1614,12 +1624,18 @@ fn part_results(
                 press: press_of(p.id),
                 sense: p.sense,
                 inactive: p.inactive,
+                on_node: Some((p.id, look_now(p.id, hovered_part, pressed_part))),
                 ..PartResult::IDLE
             };
             ((p.part.key, p.part.index), result)
         })
         .collect();
     (own, results)
+}
+
+/// The pointer look the part with ui-rt id `id` shows now, given its node's hovered and pressed parts.
+fn look_now(id: u64, hovered: Option<u64>, pressed: Option<u64>) -> Pointer {
+    craft_ui_rt::Pointed { node: Pointer::Rest, hovered, pressed }.look_of(craft_ui_rt::LookOf::Part(id))
 }
 
 fn drag_delta(phase: PressPhase) -> Vec2 {

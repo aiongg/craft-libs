@@ -3,19 +3,21 @@
 use craft_behavior::Metrics;
 use craft_i18n::Direction;
 use craft_theme::{Mix, Stateful, TypeRole, Variant};
+use craft_ui_rt::LookOf;
 use egui::{Color32, CornerRadius, Stroke};
 
 /// A colour a style builder picked from tokens. `Draw` accepts only this or `DataColor`. It has no
 /// `From<Color32>`: the one constructor is `StyleCx::color`.
 ///
 /// While a paint records, a colour resolved from a look that varies by pointer state keeps its value in each pointer
-/// look (rest, hover, press), and what `Draw` records with it is one item per look (`Item::Looks`), which the node's
-/// paint resolves from its interaction state (contract-rt 8). Arithmetic through [`StyleColor::egui`] sees only the
-/// look shown now, so the node then reruns when the pointer state it varies by flips.
+/// look (rest, hover, press) of the component or of the part whose state it was resolved in, and what `Draw` records
+/// with it is one item per look (`Item::Looks`), which the node's paint resolves from its interaction cells
+/// (contract-rt 8). Arithmetic through [`StyleColor::egui`] sees only the look shown now, so the node then reruns
+/// when the pointer state it varies by flips.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StyleColor {
     color: Color32,
-    looks: Option<[Color32; 3]>,
+    looks: Option<([Color32; 3], LookOf)>,
 }
 
 impl StyleColor {
@@ -29,15 +31,15 @@ impl StyleColor {
     /// a raw channel array. A colour kept per pointer look gives the look shown now, and the paint recording it reruns
     /// when the pointer state flips.
     pub fn egui(self) -> Color32 {
-        if let Some(looks) = self.looks {
-            super::note_pointer_read(looks[0] != looks[1], looks[1] != looks[2]);
+        if let Some((looks, of)) = self.looks {
+            super::state::note_look_read(of, looks[0] != looks[1], looks[1] != looks[2]);
         }
         self.color
     }
 
     /// The colour in pointer look `look`.
     pub(crate) fn at(self, look: craft_ui_rt::Look) -> Color32 {
-        self.looks.map_or(self.color, |looks| looks[look as usize])
+        self.looks.map_or(self.color, |(looks, _)| looks[look as usize])
     }
 
     /// The colour in the look shown now, without reading the pointer state: for code that hands the looks on.
@@ -45,9 +47,9 @@ impl StyleColor {
         self.color
     }
 
-    /// Whether the colour differs between pointer looks.
-    pub(crate) fn by_pointer(self) -> bool {
-        self.looks.is_some()
+    /// Whose pointer looks the colour differs between, if it does.
+    pub(crate) fn looks_of(self) -> Option<LookOf> {
+        self.looks.map(|(_, of)| of)
     }
 
     /// The colour in pointer look `look`, or with `None` as [`StyleColor::egui`] gives it: the code recording items per
@@ -58,38 +60,68 @@ impl StyleColor {
 
     /// The colour with `f` applied in each pointer look.
     pub(crate) fn map(self, f: impl Fn(Color32) -> Color32) -> Self {
-        StyleColor { color: f(self.color), looks: self.looks.map(|looks| looks.map(&f)) }
+        StyleColor { color: f(self.color), looks: self.looks.map(|(looks, of)| (looks.map(&f), of)) }
     }
+}
+
+/// What the looks of several colours drawn together follow: `None` when none differs between looks, the one owner
+/// they share, and otherwise `None` after noting the reads, so the items record in the look shown now and the node
+/// reruns when a fact they vary by flips.
+pub(crate) fn shared_looks(colors: impl IntoIterator<Item = StyleColor>) -> Option<LookOf> {
+    let mut colors = colors.into_iter().filter(|color| color.looks.is_some()).peekable();
+    let of = colors.peek()?.looks_of()?;
+    let rest: Vec<StyleColor> = colors.collect();
+    if rest.iter().all(|color| color.looks_of() == Some(of)) {
+        return Some(of);
+    }
+    rest.iter().for_each(|color| {
+        color.egui();
+    });
+    None
 }
 
 impl Mix for StyleColor {
     fn mix(self, to: StyleColor, t: f32) -> StyleColor {
         let color = self.color.mix(to.color, t);
-        match (self.looks, to.looks) {
-            (None, None) => StyleColor { color, looks: None },
-            _ => {
-                let at = |c: StyleColor, i: usize| c.looks.map_or(c.color, |looks| looks[i]);
-                StyleColor { color, looks: Some([0, 1, 2].map(|i| at(self, i).mix(at(to, i), t))) }
+        let of = match (self.looks_of(), to.looks_of()) {
+            (None, None) => return StyleColor { color, looks: None },
+            (Some(a), Some(b)) if a != b => {
+                // Looks of two owners cannot be one value per look: the blend is the look shown now.
+                self.egui();
+                to.egui();
+                return StyleColor { color, looks: None };
             }
-        }
+            (Some(of), _) | (_, Some(of)) => of,
+        };
+        StyleColor { color, looks: Some(([0, 1, 2].map(|i| self.at_index(i).mix(to.at_index(i), t)), of)) }
     }
 
     fn same(self, other: StyleColor) -> bool {
         self.color.same(other.color) && self.looks == other.looks
     }
 
-    fn by_look(looks: [StyleColor; 3], now: usize) -> (StyleColor, bool) {
+    fn by_look(looks: [StyleColor; 3], now: usize, part: Option<u64>) -> (StyleColor, bool) {
         let looks = looks.map(|look| look.color);
         let varies = looks[0] != looks[1] || looks[1] != looks[2];
-        (StyleColor { color: looks[now], looks: varies.then_some(looks) }, true)
+        let of = part.map_or(LookOf::Node, LookOf::Part);
+        (StyleColor { color: looks[now], looks: varies.then_some((looks, of)) }, true)
+    }
+}
+
+impl StyleColor {
+    fn at_index(self, i: usize) -> Color32 {
+        self.looks.map_or(self.color, |(looks, _)| looks[i])
     }
 }
 
 impl crate::contract::MemoProps for StyleColor {
     fn key(&self, key: &mut crate::contract::MemoKey) {
         self.color.key(key);
-        if let Some(looks) = self.looks {
+        if let Some((looks, of)) = self.looks {
             looks.iter().for_each(|look| look.key(key));
+            if let LookOf::Part(part) = of {
+                part.key(key);
+            }
         }
     }
 }

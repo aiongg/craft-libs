@@ -135,6 +135,8 @@ pub struct Runtime {
     pub(crate) interact_facts: IdMap<[Option<State<bool>>; InteractFact::COUNT]>,
     /// Per-node cells of the part of the node the pointer hovers, created when paint first reads one.
     pub(crate) hovered_parts: IdMap<State<Option<u64>>>,
+    /// Per-node cells of the part of the node that holds the press, created when paint first reads one.
+    pub(crate) pressed_parts: IdMap<State<Option<u64>>>,
     /// Per-node cells of whether one part of the node is hovered, created when a build first reads
     /// one: each flips only when its own part's hover does.
     pub(crate) part_hovers: IdMap<smallvec::SmallVec<[(u64, State<bool>); 2]>>,
@@ -205,6 +207,7 @@ impl Runtime {
             interact: IdMap::default(),
             interact_facts: IdMap::default(),
             hovered_parts: IdMap::default(),
+            pressed_parts: IdMap::default(),
             part_hovers: IdMap::default(),
             hover_points: IdMap::default(),
             clipboard: Vec::new(),

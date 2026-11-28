@@ -277,6 +277,35 @@ impl PaintUi<'_> {
         host_ui(self.host, |ui| kids.show(ui, id, rect, child, tip, None))
     }
 
+    /// Paints what `f` paints only while the pointer hovers or presses the component, or `part` of it when given: a
+    /// part that shows in that state alone (a trailing button revealed on a hovered row). It is recorded once, and the
+    /// node's paint shows or hides it from its interaction cells, so the hover runs nothing (contract-rt 8). Only what
+    /// `f` paints and its faces go with it; children it shows stay.
+    pub fn while_hovered(&mut self, part: Option<PartRef>, f: impl FnOnce(&mut Self)) {
+        let result = part.map(|part| self.results.get(&(part.key, part.index)).cloned().unwrap_or(crate::primitives::PartResult::IDLE));
+        let of = match &result {
+            None => Some(craft_ui_rt::LookOf::Node),
+            Some(result) => result.on_node.map(|(id, _)| craft_ui_rt::LookOf::Part(id)),
+        };
+        match of.filter(|_| crate::style::recording_look()) {
+            Some(of) => {
+                let canvas = self.canvas;
+                let mut f = Some(f);
+                canvas.shown_in(of, [false, true, true], || (f.take().expect("runs once"))(self));
+            }
+            // No paint recording, or a part with no node: the state now decides.
+            None => {
+                let now = match result {
+                    None => self.pointer != Pointer::Rest,
+                    Some(result) => result.hovered || result.pressed(),
+                };
+                if now {
+                    f(self);
+                }
+            }
+        }
+    }
+
     /// Paints `face` as the look of `part`: its style, surface and state fill from the part's state merged with the
     /// instance's `flags()` and the host's validity flags, then its own `paint`. The face reads the host's text
     /// colour through `StyleCx::host_ink` and its muted colour through `StyleCx::host_muted_ink`. It registers no id, senses nothing, opens no memory stage and

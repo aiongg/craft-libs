@@ -832,23 +832,28 @@ impl Element for ComponentNode {
         // Each fact is read only when the paint's values vary by it, so a press does not repaint a node
         // whose values have no press look, and a paint with no state-keyed value reads nothing.
         let varies = kept.painted.as_ref().map(|painted| painted.varies).unwrap_or_default();
-        let look = if varies.press && cx.interaction_fact(InteractFact::Pressed) {
+        let node = if varies.press && cx.interaction_fact(InteractFact::Pressed) {
             Pointer::Press
         } else if (varies.hover || varies.press) && cx.interaction_fact(InteractFact::Hovered) {
             Pointer::Hover
         } else {
             Pointer::Rest
         };
+        // A part's look reads the node's hovered part and the part that holds the press, each only when a value or a
+        // shown part follows it.
+        let hovered = if varies.part_hover || varies.part_press { cx.hovered_part() } else { None };
+        let pressed = if varies.part_press { cx.pressed_part() } else { None };
         super::motion::paint_level(kept, cx);
-        super::motion::paint_looks(kept, cx, look);
+        super::motion::paint_looks(kept, cx, craft_ui_rt::Pointed { node, hovered, pressed });
         paint_drawn(kept, cx);
         if !kept.members.is_empty() {
             // Member rows: each row's sub-list for the pointer's place; the read flips only when the
-            // hovered row changes, and the press is read only while a row is hovered.
+            // hovered row or part changes, and the press is read only while a row is hovered.
             let hovered = cx.hovered_part();
             let pressed = hovered.is_some() && cx.interaction_fact(InteractFact::Pressed);
-            for (list, look) in super::items::member_lists(&kept.members, hovered, pressed) {
-                cx.extend_at(list, look);
+            let pressed_part = if pressed && kept.members.iter().any(|row| row.varies.part_press) { cx.pressed_part() } else { None };
+            for (list, at) in super::items::member_lists(&kept.members, hovered, pressed, pressed_part) {
+                cx.extend_at(list, at);
             }
         }
         if let Some(edit) = &kept.ime.edit {

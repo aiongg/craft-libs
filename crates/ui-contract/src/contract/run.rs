@@ -529,8 +529,7 @@ pub(crate) fn paint_face<C: Show>(
     };
     // A face shows its own inputs as the state step reads them for a component.
     let flags = part_state.flags_unread() | source.flags | steps::value_flags(&face, &cx);
-    let on = f32::from(u8::from(flags.intersects(crate::style::Flags::ON)));
-    let state = StateSet::new(part_state.state, flags, crate::style::StateMix::new(part_state.t.hover, part_state.t.press, on));
+    let state = part_state.with_flags(flags);
     cx.core.state = state;
     cx.core.stated = true;
     cx.core.ink = steps::surface_ink(StyleView::surface(&*style), &state, env.ink);

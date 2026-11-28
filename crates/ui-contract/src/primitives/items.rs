@@ -130,7 +130,8 @@ pub fn translate(item: &mut Item, by: Vec2) {
         Item::Text { origin, .. } => *origin += by,
         Item::PushClip(clip) => clip.rect = clip.rect.translate(by),
         Item::PushOpacity { bounds, .. } => *bounds = bounds.translate(by),
-        Item::Looks(looks) => Arc::make_mut(looks).iter_mut().for_each(|item| translate(item, by)),
+        Item::Looks { looks, .. } => Arc::make_mut(looks).iter_mut().for_each(|item| translate(item, by)),
+        Item::Shown { items, .. } => Arc::make_mut(items).iter_mut().for_each(|item| translate(item, by)),
         Item::Slot(_) | Item::PopClip | Item::PopOpacity => {}
     }
 }
@@ -173,7 +174,8 @@ fn map_each(item: &mut Item, map: &dyn Fn(Rgba) -> Rgba) {
                 highlight.fill = map(highlight.fill);
             }
         }
-        Item::Looks(looks) => Arc::make_mut(looks).iter_mut().for_each(|item| map_each(item, map)),
+        Item::Looks { looks, .. } => Arc::make_mut(looks).iter_mut().for_each(|item| map_each(item, map)),
+        Item::Shown { items, .. } => Arc::make_mut(items).iter_mut().for_each(|item| map_each(item, map)),
         Item::Surface { .. } | Item::Slot(_) | Item::PushClip(_) | Item::PopClip | Item::PushOpacity { .. } | Item::PopOpacity => {}
     }
 }
@@ -184,15 +186,13 @@ pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
     rgba(Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
 }
 
-/// The items `emit` gives in each pointer look, joined item by item into `Item::Looks` (contract-rt 8), when `keyed`
+/// The items `emit` gives in each pointer look, joined item by item into `Item::Looks` of `of` (contract-rt 8), when given
 /// (a colour it draws with differs between looks); once, with `None`, otherwise. When the looks give items of other
 /// kinds or numbers, the items it gives with `None`, which reads the look shown now through `StyleColor::egui`, so
 /// the node reruns when the pointer state flips.
-pub(crate) fn by_look(keyed: bool, mut emit: impl FnMut(Option<craft_ui_rt::Look>) -> Vec<Item>) -> Vec<Item> {
+pub(crate) fn by_look(of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<craft_ui_rt::Look>) -> Vec<Item>) -> Vec<Item> {
     use craft_ui_rt::Look;
-    if !keyed {
-        return emit(None);
-    }
+    let Some(of) = of else { return emit(None) };
     let [rest, hover, press] = [Look::Rest, Look::Hover, Look::Press].map(|look| emit(Some(look)));
     let kind = std::mem::discriminant::<Item>;
     let matched = rest.len() == hover.len()
@@ -204,6 +204,6 @@ pub(crate) fn by_look(keyed: bool, mut emit: impl FnMut(Option<craft_ui_rt::Look
     rest.into_iter()
         .zip(hover)
         .zip(press)
-        .map(|((r, h), p)| if r.same_colors(&h) && h.same_colors(&p) { r } else { Item::Looks(Arc::new([r, h, p])) })
+        .map(|((r, h), p)| if r.same_colors(&h) && h.same_colors(&p) { r } else { Item::Looks { of, looks: Arc::new([r, h, p]) } })
         .collect()
 }
