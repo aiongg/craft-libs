@@ -936,6 +936,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         self.outputs(comp, cx);
     }
 
+    fn keep(&mut self, comp: &C, cx: &mut craft_ui_rt::BuildCx<'_>, handlers: &crate::contract::Handlers) {
+        if let Some(model) = comp.model() {
+            super::model::refresh_kept(model, cx, handlers);
+        }
+    }
+
     fn take_kept(&mut self) -> Option<Box<dyn std::any::Any>> {
         self.reported.take().map(|reported| Box::new(reported) as Box<dyn std::any::Any>)
     }

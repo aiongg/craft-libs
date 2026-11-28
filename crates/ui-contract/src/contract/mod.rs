@@ -946,16 +946,17 @@ pub trait ShowContainer: Container + sealed::ShowContainer {
 pub trait ShowCollection: Collection + sealed::ShowCollection {
     /// Shows the visible items of `source`, one `item` call each.
     fn show_items<'r>(self, ui: &mut Ui, source: &dyn ItemSource<Self::Key>, item: &mut ItemFn<'r, Self>) -> Self::Output {
-        run::show_items(&mut Some(self), ui, source, item, None)
+        run::show_items(&mut Some(self), ui, source, item)
     }
 
     /// Shows the collection on the model (`Collection::model`) with the app the host lends: its rows are views keyed
-    /// by the model's keys, built from its `row` closure.
-    fn show_model<A: 'static>(self, ui: &mut Ui, app: &A) -> Self::Output {
-        let mut item = |_: &Self::Key, _: &mut ItemCx<'_, '_, Self::Key>| -> Self::Item<'_> {
-            unreachable!("a collection on the model builds its rows as views, never through an item fn")
-        };
-        run::show_items(&mut Some(self), ui, &items::NoRows, &mut item, Some(app))
+    /// by the model's keys, built from its `row` closure. The collection is a restart root: its node keeps this
+    /// instance and restarts alone on it, and its output is its collection response (`finish` is not called).
+    fn show_model<A: 'static>(self, ui: &mut Ui, app: &A) -> CollectionResponse<Self::Key, Self::ItemEvent>
+    where
+        Self: Component<Output = CollectionResponse<Self::Key, Self::ItemEvent>> + 'static,
+    {
+        run::show_model(self, ui, app)
     }
 }
 

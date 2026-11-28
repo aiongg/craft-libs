@@ -843,6 +843,28 @@ impl<K: Clone + 'static> ListState<K> {
     }
 }
 
+impl<K> ListModel<K> {
+    /// Whether this model gives its collection the inputs `other` gives: equal keys deps and row inputs. The closures
+    /// are not compared: a show that keeps the collection hands its node this model's (`refresh_kept`).
+    pub(crate) fn same_inputs(&self, other: &ListModel<K>) -> bool {
+        let deps = match (&self.fns.keys, &other.fns.keys) {
+            (Some(a), Some(b)) => Rc::ptr_eq(&a.deps, &b.deps) || a.deps.same(&*b.deps),
+            (None, None) => true,
+            _ => false,
+        };
+        deps && self.inputs == other.inputs
+    }
+}
+
+/// A kept visit of a collection on the model (its owner's show keeps it unrun): its node's model takes this show's
+/// closures and handlers, which its input calls and band rows use until its next run.
+pub(crate) fn refresh_kept<K: 'static>(model: &ListModel<K>, cx: &mut BuildCx<'_>, handlers: &Handlers) {
+    let Some(slot) = cx.find_slot_of::<Rc<ModelShared<K>>>(cx.node(), "craft-list-model") else { return };
+    let shared = Rc::clone(cx.peek_state(slot));
+    *shared.fns.borrow_mut() = model.fns.clone();
+    *shared.handlers.borrow_mut() = handlers.clone();
+}
+
 /// What a collection on the model keeps on its node: its closures (replaced in place at each run) and its state.
 pub(crate) struct ModelShared<K> {
     pub(crate) fns: RefCell<ModelFns<K>>,

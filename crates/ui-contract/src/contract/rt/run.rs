@@ -280,11 +280,54 @@ pub(crate) fn show_leaf<C: Component>(slot: &mut Option<C>, ui: &mut Ui<'_, '_>,
 
 /// Shows a component with the shape `hooks` add to a leaf's run (a collection, 15.5).
 pub(crate) fn show_shaped<C: Component>(
-    mut component: C,
+    component: C,
     ui: &mut Ui<'_, '_>,
     (at, place): (ShowAt, Env),
     tip: Option<TipFn<'_>>,
     hooks: &mut dyn ShapeHooks<C>,
+) -> C::Output {
+    show_node(component, ui, (at, place), tip, hooks, |component, kept, state, cx, show, hooks| {
+        node_body(component, kept, state, cx, show, hooks, C::finish)
+    })
+}
+
+/// What the build of a component's node takes from the show that reaches it, or from the entry a collection on the
+/// model restarts from (`contract::run::ModelEntry`).
+pub(crate) struct NodeShow<'a, 't> {
+    pub(crate) id: Id,
+    pub(crate) key: Option<u128>,
+    pub(crate) at: ShowAt,
+    /// The env the parent places the node in.
+    pub(crate) place: Env,
+    pub(crate) room: Vec2,
+    /// The component's common props, its handlers taken out.
+    pub(crate) common: Common,
+    /// The show's handlers; `None` for a restart, which keeps the ones the last show gave the node.
+    pub(crate) handlers: Option<crate::contract::Handlers>,
+    /// The env of the cursor the node is shown from, whose command chain its command resolves in.
+    pub(crate) shown_in: &'a Env,
+    /// The window's styles generation.
+    pub(crate) styles: u64,
+    pub(crate) element: (u64, Option<craft_ui_rt::ImePurpose>),
+    pub(crate) tip: Option<TipFn<'t>>,
+    pub(crate) context: Context,
+    /// The flow the node is placed in: its caller's, or a restart's own at the node's laid-out place.
+    pub(crate) flow: &'a mut Flow,
+    /// A collection on the model: whether its model's inputs and its env key equal its last show's (its owner's show
+    /// keeps it when they do, docs/contract-rt.md 2.5). `None` elsewhere: a kept shape's content holds only while its
+    /// owner runs to reach a marked node elsewhere (`content_holds`).
+    pub(crate) inputs_hold: Option<bool>,
+}
+
+/// [`show_shaped`] with the node's build given to `node`, which gets the component, the node, its marks and what the
+/// show hands it: a collection on the model keeps its instance and its entry on the node there.
+pub(crate) fn show_node<'t, C: Component>(
+    mut component: C,
+    ui: &mut Ui<'_, '_>,
+    (at, place): (ShowAt, Env),
+    tip: Option<TipFn<'t>>,
+    hooks: &mut dyn ShapeHooks<C>,
+    node: impl FnOnce(C, &mut Kept, InlineState, &mut BuildCx<'_>, NodeShow<'_, 't>, &mut dyn ShapeHooks<C>) -> C::Output,
 ) -> C::Output {
     let mut common = std::mem::take(component.common_mut(Internal::new()));
     // The handlers go to the node this show reaches (a measuring run reaches none).
@@ -351,145 +394,180 @@ pub(crate) fn show_shaped<C: Component>(
     }
     let context = ui.ctx.clone();
     let Ui { cx, flow, env: shown_in, .. } = ui;
-    let node = ComponentNode { key: key.map_or(0, fold), tag, text: element.1 };
+    let element_node = ComponentNode { key: key.map_or(0, fold), tag, text: element.1 };
     cx.keyed(child, |cx| {
-        cx.inline(node, |kept, state, cx| {
-            handlers.check(cx.runtime());
-            kept.handlers = handlers;
-            let inputs = (!shaped).then(|| steps::StepInputs::of::<C>(&place, &common, shown_in.view().command_chain(), styles));
-            let mut begun = begin_node(&component, common, cx, &context, (place, shown_in.view().command_chain()));
-            begun.enter_instance(id);
-            let command = begun.step1.command.clone();
-            // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
-            // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
-            let row = super::items::row_facts(cx, id);
-            // Facts a band row view gave in this build run the row when they moved: no cell write marks it.
-            let given = row.as_ref().filter(|(_, given)| *given).map(|(facts, _)| Arc::clone(facts));
-            let given_moved = given.is_some() && kept.given_facts != given;
-            if given.is_some() && kept.band_of.is_none() {
-                kept.band_of = cx.provided::<super::items::RowFacts>();
-            }
-            kept.given_facts = given;
-            let row = row.map(|(facts, _)| facts);
-            let banded = row.is_some();
-            kept.press_to = row.as_ref().and_then(|_| super::node::DescendantWatch::press_owner(cx));
-            kept.on_lead = row.as_ref().is_some_and(|row| row.flags.contains(crate::style::Flags::LEAD));
-            if let Some(row) = row {
-                begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
-            }
-            // A shape records a look by running: its paint draws from what its run's steps 4 to 11 set up (a
-            // collection's rows and marquee), which a look recorded alone on the kept node would not have.
-            let kept_outputs = holds(kept, key, state) && !given_moved && !(shaped && state.look);
-            if kept_outputs {
-                cx.count_kept();
-            }
-            // The kept stage runs in this window for this node, and answers `appeared` for the run that created the
-            // node; its session and saved slots go back to the runtime's store when the run ends.
-            kept.memory = std::mem::take(&mut kept.memory).within(&context, id).appearing(state.new);
-            // What a kept visit of a leaf outside a collection's band showed, for the thin keep of its next visits.
-            let mut settled_leaf = None;
-            let out = (|| {
-                let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
-                // A kept shape whose content holds keeps its children and reports what its last pass reported: no
-                // step 4, no step 5, no content (15.5).
-                if shaped
-                    && kept_outputs
-                    && content_holds(state, cx.reaching())
-                    && let Some(size) = kept.cached(shown_proposal(&begun.env), room).filter(|size| *size == kept.size)
-                {
-                    let rect = place_in(flow, Some(cx.node()), at, size);
-                    crate::layout::replay(&context, &kept.column_reports);
-                    cx.keep_children();
-                    return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
-                }
-                hooks.begin(&mut component, crate::contract::run::RunAt::Node(&mut *cx, &kept.handlers));
-                hooks.read(&mut component, &mut kept.memory, id, &begun.env);
-                // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
-                // collection's rows) lays out from what step 5 found (15.4).
-                let cached = kept.cached(shown_proposal(&begun.env), room).filter(|_| kept_outputs && !shaped);
-                // A band row that is not a shape takes the rect its collection gives as its size: the collection's
-                // measure sized it and made its column reports, so it runs no step 5 of its own (15.5).
-                let given = match at {
-                    ShowAt::Rect(rect) if banded && !shaped => Some(rect.size()),
-                    _ => None,
-                };
-                let size = match given.or(cached) {
-                    Some(size) => size,
-                    None => {
-                        let node = Some(cx.node());
-                        measure(&mut component, &begun, id, room, &value, cx, node, &context, (&kept.memory, hooks))
-                    }
-                };
-                let rect = place_in(flow, Some(cx.node()), at, size);
-                if kept_outputs && size == kept.size {
-                    kept.cache(shown_proposal(&begun.env), room, size);
-                    // Kept, it reports nothing: the column reports its last run captured join the open groups.
-                    crate::layout::replay(&context, &kept.column_reports);
-                    if state.look {
-                        let shown = (value.value.clone(), value.mixed);
-                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
-                    }
-                    if shaped {
-                        // The shape's content reconciles its children itself; its kept hooks stay.
-                        let tokens = flow.tokens.clone();
-                        return settle_shaped(component, kept, cx, rect, &begun, value, context, &tokens, hooks);
-                    }
-                    if state.path {
-                        // A node in one of its children is marked: reach the ones its paint showed (the look just
-                        // recorded reached them), then its layer children.
-                        if !state.look {
-                            let shown = (value.value.clone(), value.mixed);
-                            reach_painted(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
-                        }
-                        reach_layers(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone());
-                    } else if state.look {
-                        // The look's paint reconciled the children it shows; the layer children stay.
-                        cx.keep_unreached();
-                    } else {
-                        cx.keep_children();
-                    }
-                    if !banded {
-                        settled_leaf = Some((value.value.clone(), value.mixed));
-                    }
-                    return settle(component, kept, cx, rect, &begun, value, context);
-                }
-                let tokens = super::env::tokens(cx);
-                let capture = context.clone();
-                crate::layout::begin_capture(&capture);
-                let out = run_shaped(
-                    component,
-                    kept,
-                    cx,
-                    Ran {
-                        id,
-                        key,
-                        place: Place { room },
-                        size,
-                        rect,
-                        tokens: &tokens,
-                        sweep: flow.sweep,
-                        begun: &begun,
-                        value,
-                        tip,
-                        context,
-                        flow_reveal: &mut flow.reveal,
-                    },
-                    hooks,
-                );
-                kept.column_reports = crate::layout::end_capture(&capture);
-                out
-            })();
-            kept.memory.flush();
-            kept.steps = settled_leaf.zip(inputs).map(|((shown, mixed), inputs)| KeptSteps {
-                inputs,
-                step1: begun.step1,
-                style: begun.style,
-                shown: (shown.map(|shown| -> Arc<dyn std::any::Any + Send + Sync> { shown }), mixed),
+        cx.inline(element_node, |kept, state, cx| {
+            let show = NodeShow {
+                id,
+                key,
+                at,
+                place,
+                room,
+                common,
+                handlers: Some(handlers),
+                shown_in,
+                styles,
                 element,
-            });
-            out
+                tip,
+                context,
+                flow,
+                inputs_hold: None,
+            };
+            node(component, kept, state, cx, show, hooks)
         })
     })
+}
+
+/// The build of a component's node (steps 1 to 17 or a keep): `finish` makes the show's output from the component and
+/// its settled or run `Cx`; a collection on the model's exit gives the instance back with its response.
+pub(crate) fn node_body<C: Component, R>(
+    mut component: C,
+    kept: &mut Kept,
+    state: InlineState,
+    cx: &mut BuildCx<'_>,
+    show: NodeShow<'_, '_>,
+    hooks: &mut dyn ShapeHooks<C>,
+    finish: impl FnOnce(C, Cx<'_, C>) -> R,
+) -> R {
+    let NodeShow { id, key, at, place, room, common, handlers, shown_in, styles, element, tip, context, flow, inputs_hold } = show;
+    let shaped = hooks.shaped();
+    if let Some(handlers) = handlers {
+        handlers.check(cx.runtime());
+        kept.handlers = handlers;
+    }
+    let inputs = (!shaped).then(|| steps::StepInputs::of::<C>(&place, &common, shown_in.view().command_chain(), styles));
+    let mut begun = begin_node(&component, common, cx, &context, (place, shown_in.view().command_chain()));
+    begun.enter_instance(id);
+    let command = begun.step1.command.clone();
+    // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
+    // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
+    let row = super::items::row_facts(cx, id);
+    // Facts a band row view gave in this build run the row when they moved: no cell write marks it.
+    let given = row.as_ref().filter(|(_, given)| *given).map(|(facts, _)| Arc::clone(facts));
+    let given_moved = given.is_some() && kept.given_facts != given;
+    if given.is_some() && kept.band_of.is_none() {
+        kept.band_of = cx.provided::<super::items::RowFacts>();
+    }
+    kept.given_facts = given;
+    let row = row.map(|(facts, _)| facts);
+    let banded = row.is_some();
+    kept.press_to = row.as_ref().and_then(|_| super::node::DescendantWatch::press_owner(cx));
+    kept.on_lead = row.as_ref().is_some_and(|row| row.flags.contains(crate::style::Flags::LEAD));
+    if let Some(row) = row {
+        begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
+    }
+    // A shape records a look by running: its paint draws from what its run's steps 4 to 11 set up (a
+    // collection's rows and marquee), which a look recorded alone on the kept node would not have.
+    let kept_outputs = holds(kept, key, state) && !given_moved && !(shaped && state.look);
+    if kept_outputs {
+        cx.count_kept();
+    }
+    // The kept stage runs in this window for this node, and answers `appeared` for the run that created the
+    // node; its session and saved slots go back to the runtime's store when the run ends.
+    kept.memory = std::mem::take(&mut kept.memory).within(&context, id).appearing(state.new);
+    // What a kept visit of a leaf outside a collection's band showed, for the thin keep of its next visits.
+    let mut settled_leaf = None;
+    let out = (|| {
+        let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
+        // A kept shape whose content holds keeps its children and reports what its last pass reported: no
+        // step 4, no step 5, no content (15.5).
+        if shaped
+            && kept_outputs
+            && content_holds(state, inputs_hold.unwrap_or(cx.reaching()))
+            && let Some(size) = kept.cached(shown_proposal(&begun.env), room).filter(|size| *size == kept.size)
+        {
+            let rect = place_in(flow, Some(cx.node()), at, size);
+            crate::layout::replay(&context, &kept.column_reports);
+            cx.keep_children();
+            return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks, finish);
+        }
+        hooks.begin(&mut component, crate::contract::run::RunAt::Node(&mut *cx, &kept.handlers));
+        hooks.read(&mut component, &mut kept.memory, id, &begun.env);
+        // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
+        // collection's rows) lays out from what step 5 found (15.4).
+        let cached = kept.cached(shown_proposal(&begun.env), room).filter(|_| kept_outputs && !shaped);
+        // A band row that is not a shape takes the rect its collection gives as its size: the collection's
+        // measure sized it and made its column reports, so it runs no step 5 of its own (15.5).
+        let given = match at {
+            ShowAt::Rect(rect) if banded && !shaped => Some(rect.size()),
+            _ => None,
+        };
+        let size = match given.or(cached) {
+            Some(size) => size,
+            None => {
+                let node = Some(cx.node());
+                measure(&mut component, &begun, id, room, &value, cx, node, &context, (&kept.memory, hooks))
+            }
+        };
+        let rect = place_in(flow, Some(cx.node()), at, size);
+        if kept_outputs && size == kept.size {
+            kept.cache(shown_proposal(&begun.env), room, size);
+            // Kept, it reports nothing: the column reports its last run captured join the open groups.
+            crate::layout::replay(&context, &kept.column_reports);
+            if state.look {
+                let shown = (value.value.clone(), value.mixed);
+                record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
+            }
+            if shaped {
+                // The shape's content reconciles its children itself; its kept hooks stay.
+                let tokens = flow.tokens.clone();
+                return settle_shaped(component, kept, cx, rect, &begun, value, context, &tokens, hooks, finish);
+            }
+            if state.path {
+                // A node in one of its children is marked: reach the ones its paint showed (the look just
+                // recorded reached them), then its layer children.
+                if !state.look {
+                    let shown = (value.value.clone(), value.mixed);
+                    reach_painted(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
+                }
+                reach_layers(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone());
+            } else if state.look {
+                // The look's paint reconciled the children it shows; the layer children stay.
+                cx.keep_unreached();
+            } else {
+                cx.keep_children();
+            }
+            if !banded {
+                settled_leaf = Some((value.value.clone(), value.mixed));
+            }
+            return settle(component, kept, cx, rect, &begun, value, context, finish);
+        }
+        let tokens = super::env::tokens(cx);
+        let capture = context.clone();
+        crate::layout::begin_capture(&capture);
+        let out = run_shaped(
+            component,
+            kept,
+            cx,
+            Ran {
+                id,
+                key,
+                place: Place { room },
+                size,
+                rect,
+                tokens: &tokens,
+                sweep: flow.sweep,
+                begun: &begun,
+                value,
+                tip,
+                context,
+                flow_reveal: &mut flow.reveal,
+            },
+            hooks,
+            finish,
+        );
+        kept.column_reports = crate::layout::end_capture(&capture);
+        out
+    })();
+    kept.memory.flush();
+    kept.steps = settled_leaf.zip(inputs).map(|((shown, mixed), inputs)| KeptSteps {
+        inputs,
+        step1: begun.step1,
+        style: begun.style,
+        shown: (shown.map(|shown| -> Arc<dyn std::any::Any + Send + Sync> { shown }), mixed),
+        element,
+    });
+    out
 }
 
 /// The steps a kept leaf's last kept visit recorded, when this show may take them instead of running steps 1, 2 and 4
@@ -566,7 +644,7 @@ fn content_holds(state: InlineState, reaching: bool) -> bool {
 /// The output of a kept shaped node whose content holds (`content_holds`): `finish` on the settled `Cx` with what its
 /// last pass reported (`ShapeHooks::report_kept`). Its children are kept by the caller; nothing below it is reached.
 #[allow(clippy::too_many_arguments)]
-fn keep_shaped<C: Component>(
+fn keep_shaped<C: Component, R>(
     component: C,
     kept: &mut Kept,
     cx: &mut BuildCx<'_>,
@@ -575,7 +653,9 @@ fn keep_shaped<C: Component>(
     value: ValueStep<ValueOf<C>>,
     context: Context,
     hooks: &mut dyn ShapeHooks<C>,
-) -> C::Output {
+    finish: impl FnOnce(C, Cx<'_, C>) -> R,
+) -> R {
+    hooks.keep(&component, cx, &kept.handlers);
     let node = cx.node();
     let response = Response::new(kept.id, rect, Some(node), cx.interaction(node), kept.dragging, InputFacts::default());
     let resolved = begun.resolved(kept.id);
@@ -587,7 +667,7 @@ fn keep_shaped<C: Component>(
     if let Some(held) = kept.value.as_deref() {
         hooks.report_kept(&component, &mut cxx, held);
     }
-    component.finish(cxx)
+    finish(component, cxx)
 }
 
 /// Step 6: the rect the node takes: the next place in the flow, or the rect it is shown at.
@@ -711,7 +791,8 @@ fn settled_core<'a>(
 }
 
 /// The output of a kept node: `finish` on a settled `Cx` with the kept facts and no input.
-pub(crate) fn settle<C: Component>(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settle<C: Component, R>(
     component: C,
     kept: &mut Kept,
     cx: &mut BuildCx<'_>,
@@ -719,7 +800,8 @@ pub(crate) fn settle<C: Component>(
     begun: &Begun<C>,
     value: ValueStep<ValueOf<C>>,
     context: Context,
-) -> C::Output {
+    finish: impl FnOnce(C, Cx<'_, C>) -> R,
+) -> R {
     let node = cx.node();
     let interact = cx.interaction(node);
     let delivery = std::mem::take(&mut kept.delivery);
@@ -747,7 +829,7 @@ pub(crate) fn settle<C: Component>(
         }
         fire_delivery(&component, &mut cxx, cx, (resolved.enabled, &mut kept.focus));
     }
-    let out = component.finish(cxx);
+    let out = finish(component, cxx);
     crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     // A request the body made while the node was kept: the node runs in this frame to take it.
     super::node::DescendantWatch::after_build(kept, cx);
@@ -901,18 +983,19 @@ fn place_core<C: Component>(core: &mut CxCore<'_>, component: &C, style: &C::Sty
 
 /// Steps 7 to 17 of a leaf (no shape hooks).
 pub(crate) fn run<C: Component>(component: C, kept: &mut Kept, cx: &mut BuildCx<'_>, ran: Ran<'_, C>) -> C::Output {
-    run_shaped(component, kept, cx, ran, &mut NoShape)
+    run_shaped(component, kept, cx, ran, &mut NoShape, C::finish)
 }
 
 /// Steps 7 to 17 after `measure` and the place, with the shape's hooks at steps 7, 8, 9, 11, 13 and
 /// 15. The node's layout, paint and access run in this frame.
-pub(crate) fn run_shaped<C: Component>(
+pub(crate) fn run_shaped<C: Component, R>(
     mut component: C,
     kept: &mut Kept,
     cx: &mut BuildCx<'_>,
     ran: Ran<'_, C>,
     hooks: &mut dyn ShapeHooks<C>,
-) -> C::Output {
+    finish: impl FnOnce(C, Cx<'_, C>) -> R,
+) -> R {
     cx.count_run();
     cx.runs();
     cx.mark_changed();
@@ -1332,7 +1415,7 @@ pub(crate) fn run_shaped<C: Component>(
     let layer_asks = cxx.core.run.layer_asks.take();
     // The instance the run made or refreshed stays with the node; `finish` does not reach it.
     kept.instance = cxx.core.instance.take();
-    let out = component.finish(cxx);
+    let out = finish(component, cxx);
     let cx = build.into_inner();
     crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     instance_child(kept, cx, size, true);
@@ -1614,7 +1697,7 @@ fn toggle_rects(core: &CxCore<'_>) -> Vec<(PartRef, Rect)> {
 /// collection's rows reconcile, each keeping its node when its key and facts hold), and its layer
 /// children are reached; its own hooks stay kept.
 #[allow(clippy::too_many_arguments)]
-fn settle_shaped<C: Component>(
+fn settle_shaped<C: Component, R>(
     mut component: C,
     kept: &mut Kept,
     cx: &mut BuildCx<'_>,
@@ -1624,7 +1707,8 @@ fn settle_shaped<C: Component>(
     context: Context,
     tokens: &Arc<Tokens>,
     hooks: &mut dyn ShapeHooks<C>,
-) -> C::Output {
+    finish: impl FnOnce(C, Cx<'_, C>) -> R,
+) -> R {
     reach_layers(&mut component, kept, cx, rect, begun, tokens, context.clone());
     super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses(&component));
     let node = cx.node();
@@ -1674,7 +1758,7 @@ fn settle_shaped<C: Component>(
     if wrote {
         kept.key = component_key(&component, &begun.common);
     }
-    let out = component.finish(cxx);
+    let out = finish(component, cxx);
     crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     super::node::set_drawn(&mut kept.drawn, cx, drawn);
     kept.placed = flow.placed;

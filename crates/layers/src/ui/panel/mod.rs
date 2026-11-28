@@ -159,6 +159,22 @@ fn note_footer_run() {
 
 #[cfg(feature = "screen-testing")]
 thread_local! {
+    static ROWS_VIEW_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "screen-testing")]
+fn note_rows_view_run() {
+    ROWS_VIEW_RUNS.with(|runs| runs.set(runs.get() + 1));
+}
+
+/// The runs of the body of the view that shows the panel's list since the last call.
+#[cfg(feature = "screen-testing")]
+pub fn take_rows_view_runs() -> u32 {
+    ROWS_VIEW_RUNS.with(|runs| runs.replace(0))
+}
+
+#[cfg(feature = "screen-testing")]
+thread_local! {
     static WALKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -644,9 +660,10 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
     }
 }
 
-/// The rows' list as a view of its own: a mark the list takes (a new order, a reveal, a rename asked for) restarts
-/// this view, not the panel's. Its data are compared; its accessors and handlers are the panel's latest run's, in one
-/// cell of the panel's node, as the footer view takes them.
+/// The view that shows the rows' list and turns its pending drop into the panel's drop preview. The list on the model
+/// restarts alone (a new order, a reveal, a rename asked for); this view runs when its data change or when the list's
+/// output does (a new drop result), not for the panel's runs. Its data are compared; its accessors and handlers are the
+/// panel's latest run's, in one cell of the panel's node, as the footer view takes them.
 struct RowsView<A, T: LayerTree> {
     data: RowsData<T::Id>,
     cell: Rc<RefCell<RowsCell<A, T>>>,
@@ -692,6 +709,8 @@ struct RowsFns<A, T: LayerTree> {
 
 impl<A: 'static, T: LayerTree + 'static> craft_ui::contract::View<A> for RowsView<A, T> {
     fn body(&self, app: &A, ui: &mut Ui<'_, '_>) {
+        #[cfg(feature = "screen-testing")]
+        note_rows_view_run();
         let RowsData { visibility_key, deletable, filter, opened, row_input, reveal, unlock_label } = &self.data;
         let RowsFns { tree: tree_of, selection, source, trailing, handlers, sweeps, menu, drops } =
             self.cell.borrow().fns.as_ref().map(RowsFns::clone).expect("the panel's run gives the rows' view its accessors");

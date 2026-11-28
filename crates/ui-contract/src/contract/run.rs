@@ -6,6 +6,7 @@ use super::cx::RunIo;
 use super::steps;
 use super::{Component, CxCore, Internal, PaintUi, Resolved, Show, Validity};
 use crate::contract::Id;
+use crate::contract::collection::CollectionResponse;
 use crate::contract::rt::Pointer;
 use crate::contract::rt::node::ComponentNode;
 use crate::primitives::{Canvas, FaceRecord, PaintRecord, PartResult};
@@ -159,6 +160,10 @@ pub(crate) trait ShapeHooks<C: Component> {
         None
     }
 
+    /// A kept visit that reaches nothing below the node (its content holds: `report_kept` follows): what the show
+    /// hands the node beyond its handlers (a collection on the model's closures) goes to it here.
+    fn keep(&mut self, _comp: &C, _cx: &mut craft_ui_rt::BuildCx<'_>, _handlers: &crate::contract::Handlers) {}
+
     /// A kept visit that reaches nothing below the node (its content holds: docs/contract-rt.md 15.5): no step 4, no
     /// step 5 and no `content` ran. Reports on the settled `Cx` what the node's last pass reported, `held` as
     /// `take_kept` gave it.
@@ -208,25 +213,92 @@ pub(crate) fn show_items<'r, C: crate::contract::Collection>(
     ui: &mut super::Ui,
     source: &dyn craft_behavior::ItemSource<C::Key>,
     item: &mut super::ItemFn<'r, C>,
-    app: Option<&dyn std::any::Any>,
 ) -> C::Output {
-    let mut component = slot.take().expect("a collection is shown once");
-    // The collection is an instance of its command scope as a container is (`Begun::enter_instance`).
+    let component = slot.take().expect("a collection is shown once");
+    let mut hooks = crate::contract::items::ItemsHooks::<C>::new(source, item);
+    hooks.lend(None);
+    in_theme(component, ui, |component, ui, place| crate::contract::rt::run::show_shaped(component, ui, (ShowAt::Flow, place), None, &mut hooks))
+}
+
+/// Shows a collection on the model with the app the host lends (`ShowCollection::show_model`): a restart root. Its
+/// node keeps the instance and the entry it was shown at (`ModelEntry`) and restarts alone on them; its owner's show
+/// keeps it unrun while its model's inputs and env hold. Its output is its collection response: `finish` is not
+/// called, so every show and restart leaves the instance on the node (docs/contract-rt.md 2.5).
+pub(crate) fn show_model<C, A: 'static>(component: C, ui: &mut super::Ui, app: &A) -> CollectionResponse<C::Key, C::ItemEvent>
+where
+    C: crate::contract::Collection
+        + Component<Output = CollectionResponse<<C as crate::contract::Collection>::Key, <C as crate::contract::Collection>::ItemEvent>>
+        + 'static,
+{
+    let mut item = no_item::<C>;
+    let mut hooks = crate::contract::items::ItemsHooks::<C>::new(&crate::contract::items::NoRows, &mut item);
+    hooks.lend(Some(app));
+    in_theme(component, ui, |component, ui, place| {
+        let (env, env_key) = (Env::inherited(), ui.env.scope_key());
+        crate::contract::rt::run::show_node(component, ui, (ShowAt::Flow, place), None, &mut hooks, |component, kept, state, cx, mut show, hooks| {
+            if state.new {
+                cx.restartable(std::any::TypeId::of::<A>());
+            }
+            let held = kept.collection.take().and_then(|entry| entry.into_any().downcast::<ModelEntry<C>>().ok());
+            show.inputs_hold = Some(held.as_ref().is_some_and(|held| held.parts.env_key == env_key && same_model(&held.instance, &component)));
+            // A reveal a restart found goes to the flow around the collection at its owner's next visit.
+            if let Some(reveal) = held.and_then(|held| held.reveal) {
+                show.flow.reveal.get_or_insert(reveal);
+            }
+            let parts = EntryParts {
+                place: show.place.clone(),
+                shown_in: show.shown_in.clone(),
+                common: show.common.clone(),
+                room: show.room,
+                tag: show.element.0,
+                context: show.context.clone(),
+                env,
+                env_key,
+            };
+            let (instance, out) = crate::contract::rt::run::node_body(component, kept, state, cx, show, hooks, keep_instance::<C>);
+            kept.collection = Some(Box::new(ModelEntry { instance, parts, output: ModelOutput::of(&out), reveal: None }));
+            out
+        })
+    })
+}
+
+/// A collection on the model builds its rows as views, never through an item fn.
+fn no_item<'r, C: crate::contract::Collection>(_: &C::Key, _: &mut super::ItemCx<'_, 'r, C::Key>) -> C::Item<'r> {
+    unreachable!("a collection on the model builds its rows as views, never through an item fn")
+}
+
+/// The exit of a collection on the model: the instance back for its node, and its collection response.
+fn keep_instance<C: crate::contract::Collection>(component: C, mut cx: super::Cx<'_, C>) -> (C, CollectionResponse<C::Key, C::ItemEvent>) {
+    (component, cx.collection_response())
+}
+
+/// Whether the model of `held` and that of `now` give the collection the same inputs: equal keys deps and row inputs.
+fn same_model<C: crate::contract::Collection>(held: &C, now: &C) -> bool {
+    match (held.model(), now.model()) {
+        (Some(held), Some(now)) => held.same_inputs(now),
+        _ => false,
+    }
+}
+
+/// Shows `component` under the theme its props give, if any: a collection with a theme is shown inside a scope that
+/// gives it and its rows that theme, as a container is (`rt::container::show_container`); the scope always runs its
+/// content. The collection is an instance of its command scope as a container is (`Begun::enter_instance`).
+fn in_theme<C: crate::contract::Collection>(
+    mut component: C,
+    ui: &mut super::Ui,
+    show: impl FnOnce(C, &mut super::Ui, Env) -> C::Output,
+) -> C::Output {
     if let Some(scope) = component.props(Internal::new()).command_scope {
         component.common_mut(Internal::new()).command_scope = Some(scope);
     }
     let theme = component.props(Internal::new()).theme.clone();
-    let mut hooks = crate::contract::items::ItemsHooks::<C>::new(source, item);
-    hooks.lend(app);
     let place = Env::of(ui);
     let Some(theme) = theme else {
-        return crate::contract::rt::run::show_shaped(component, ui, (ShowAt::Flow, place), None, &mut hooks);
+        return show(component, ui, place);
     };
-    // A collection with a theme is shown inside a scope that gives it and its rows that theme, as a container is
-    // (`rt::container::show_container`); the scope always runs its content.
     use crate::contract::rt::scope::{ScopeShow, show_scope};
     let scope = crate::runtime::env::EnvScope::new().theme(theme);
-    let show = ScopeShow {
+    let shown = ScopeShow {
         id: crate::contract::IdSource::Auto,
         type_key: crate::contract::rt::key::type_key::<crate::runtime::env::EnvScope>(),
         memo: None,
@@ -234,16 +306,127 @@ pub(crate) fn show_items<'r, C: crate::contract::Collection>(
         reveal: false,
         lazy: false,
     };
-    let (mut slot, mut out) = (Some(component), None);
-    let _ = show_scope(ui, show, None, &mut |ui| {
+    let (mut slot, mut out, mut show) = (Some(component), None, Some(show));
+    let _ = show_scope(ui, shown, None, &mut |ui| {
         scope.enter(ui);
         let themed = Env::of(ui);
         let place = place.derive(|scoped| scoped.inherited_mut().tokens = themed.tokens.clone());
-        if let Some(component) = slot.take() {
-            out = Some(crate::contract::rt::run::show_shaped(component, ui, (ShowAt::Flow, place), None, &mut hooks));
+        if let (Some(component), Some(show)) = (slot.take(), show.take()) {
+            out = Some(show(component, ui, place));
         }
     });
     out.expect("a theme scope with no out-of-view rule always runs its content")
+}
+
+/// What a collection's node on the model was shown with, besides its instance: what its restart builds from.
+struct EntryParts {
+    /// The env its parent placed it in (a themed collection's carries the theme's tokens).
+    place: Env,
+    /// The env of the cursor it was shown from.
+    shown_in: Env,
+    /// Its common props, the handlers taken out: the node keeps the last show's handlers.
+    common: super::Common,
+    room: Vec2,
+    /// The node's sweep tag.
+    tag: u64,
+    context: super::Context,
+    /// The env the body around it gave (`Env::run_in`), which a restart builds in.
+    env: Option<Env>,
+    /// What the scope around it handed down beyond its style inputs (`Scoped::scope_key`).
+    env_key: u128,
+}
+
+/// What the owner of a collection on the model reads of its output, compared after each restart: a change runs the
+/// owner (`BuildCx::rebuild_owner`), whose show then keeps the collection and takes this output from the node. The
+/// input facts are left out (a kept collection's response carries none), and so are the visible positions: on the
+/// model the rows are named by the order and the layout, and an insertion above the view moves every position.
+#[derive(PartialEq)]
+struct ModelOutput<K> {
+    rect: Rect,
+    dragged: bool,
+    pending_drop: Option<crate::contract::collection::PendingDrop<K>>,
+    menu: Option<crate::contract::collection::ContextMenuRequest<K>>,
+    auto_scrolling: bool,
+}
+
+impl<K: Clone> ModelOutput<K> {
+    fn of<E>(out: &CollectionResponse<K, E>) -> Self {
+        ModelOutput {
+            rect: out.response.rect,
+            dragged: out.response.dragged(),
+            pending_drop: out.pending_drop.clone(),
+            menu: out.menu.clone(),
+            auto_scrolling: out.auto_scrolling,
+        }
+    }
+}
+
+/// A collection's node on the model: its instance from the last show or restart and what it restarts from.
+struct ModelEntry<C: crate::contract::Collection> {
+    instance: C,
+    parts: EntryParts,
+    /// What the last show or restart gave its owner.
+    output: ModelOutput<C::Key>,
+    /// A reveal a restart found, for the flow around the collection at its owner's next visit.
+    reveal: Option<craft_ui_rt::Pos2>,
+}
+
+impl<C> crate::contract::rt::node::RestartCollection for ModelEntry<C>
+where
+    C: crate::contract::Collection
+        + Component<Output = CollectionResponse<<C as crate::contract::Collection>::Key, <C as crate::contract::Collection>::ItemEvent>>
+        + 'static,
+{
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+
+    fn restart(
+        self: Box<Self>,
+        kept: &mut crate::contract::rt::node::Kept,
+        app: &mut dyn std::any::Any,
+        cx: &mut craft_ui_rt::BuildCx<'_>,
+        state: craft_ui_rt::InlineState,
+    ) {
+        let ModelEntry { instance, parts, output, reveal } = *self;
+        let app: &dyn std::any::Any = app;
+        let mut item = no_item::<C>;
+        let mut hooks = crate::contract::items::ItemsHooks::<C>::new(&crate::contract::items::NoRows, &mut item);
+        hooks.lend(Some(app));
+        // Layout moves content (a scroll) without a build: the place a build would use now is the laid-out one.
+        let origin = cx.laid_out_origin().unwrap_or(output.rect.min);
+        let tokens = crate::contract::rt::env::tokens(cx);
+        let mut flow = crate::contract::rt::ui::Flow::new(kept.id, origin, Rect::from_min_size(origin, parts.room), 0.0, tokens);
+        flow.sweep = kept.sweep;
+        let size = kept.size;
+        let show = crate::contract::rt::run::NodeShow {
+            id: kept.id,
+            key: crate::contract::rt::key::component_key(&instance, &parts.common),
+            at: ShowAt::Flow,
+            place: parts.place.clone(),
+            room: parts.room,
+            common: parts.common.clone(),
+            handlers: None,
+            shown_in: &parts.shown_in,
+            styles: parts.context.styles().generation(),
+            element: (parts.tag, instance.text_input()),
+            tip: None,
+            context: parts.context.clone(),
+            flow: &mut flow,
+            inputs_hold: Some(false),
+        };
+        let run = || crate::contract::rt::run::node_body(instance, kept, state, cx, show, &mut hooks, keep_instance::<C>);
+        let (instance, out) = match parts.env.clone() {
+            Some(env) => Env::entered(env, run),
+            None => run(),
+        };
+        let now = ModelOutput::of(&out);
+        let reveal = flow.reveal.take().or(reveal);
+        if kept.size != size || now != output || reveal.is_some() {
+            cx.rebuild_owner();
+        }
+        kept.collection = Some(Box::new(ModelEntry { instance, parts, output: now, reveal }));
+    }
 }
 
 /// Where a component is placed.

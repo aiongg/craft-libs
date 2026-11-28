@@ -365,14 +365,6 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
-    /// Shows the list on the model (`keys`, `selected`, `row`) with the app the host lends: each band row is a view
-    /// keyed by its key, dressed by the list's row settings (`ListDress`).
-    pub fn show<A: 'static>(mut self, app: &A, ui: &mut Ui) -> CollectionResponse<K, RowEvent> {
-        let dress = self.list_dress();
-        self.model.as_mut().expect("`List::show` shows a list on the model: set its `keys`, `selected` and `row`").list_input(dress);
-        self.show_model(ui, app)
-    }
-
     fn list_dress(&self) -> ListDress {
         ListDress {
             row_height: self.items.row_height,
@@ -443,6 +435,17 @@ impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
             }
         });
         response
+    }
+}
+
+impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> List<'static, K> {
+    /// Shows the list on the model (`keys`, `selected`, `row`) with the app the host lends: each band row is a view
+    /// keyed by its key, dressed by the list's row settings (`ListDress`). The list is a restart root that keeps this
+    /// instance, so it borrows nothing: its tests read the app (`app_can_rename`, `app_accepts`, ...).
+    pub fn show<A: 'static>(mut self, app: &A, ui: &mut Ui) -> CollectionResponse<K, RowEvent> {
+        let dress = self.list_dress();
+        self.model.as_mut().expect("`List::show` shows a list on the model: set its `keys`, `selected` and `row`").list_input(dress);
+        self.show_model(ui, app)
     }
 }
 

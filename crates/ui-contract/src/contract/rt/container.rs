@@ -1305,7 +1305,7 @@ fn show_plain<C: Container, R>(
                 kept.cache(craft_behavior::Proposal::Ideal, room, size);
                 // The body reconciled the children; the layer children are reached the same way.
                 reach_layers(&mut component, kept, cx, rect, &begun, &tokens, ctx.clone());
-                let output = settle(component, kept, cx, rect, &begun, value, ctx.clone());
+                let output = settle(component, kept, cx, rect, &begun, value, ctx.clone(), C::finish);
                 kept.memory.flush();
                 return output;
             }
@@ -1328,7 +1328,7 @@ fn show_plain<C: Container, R>(
             // the container: the regions `lay_out` placed stay, with whatever the run's paint showed after them.
             let mut hooks = ContainerShape::new(&props, frame.geometry, &tokens).opened(frame.open);
             let placed = std::mem::take(&mut kept.placed);
-            let output = run_shaped(component, kept, cx, ran, &mut hooks);
+            let output = run_shaped(component, kept, cx, ran, &mut hooks, C::finish);
             let shown = std::mem::replace(&mut kept.placed, placed);
             kept.placed.extend(shown);
             if hooks.moved {

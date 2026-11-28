@@ -737,6 +737,9 @@ pub(crate) struct Kept {
     /// A view's props and the place it was entered at, which it restarts from (`rt/view.rs`); `None` for every other
     /// node.
     pub(crate) view: Option<Box<super::view::ViewEntry>>,
+    /// A collection shown on the model: its instance and the entry it restarts from (`contract::run::ModelEntry`);
+    /// `None` for every other node.
+    pub(crate) collection: Option<Box<dyn RestartCollection>>,
     /// The node size cache: the size the node takes for each proposal and room it was measured or
     /// shown in since its last run. It holds while the node keeps its key and carries no mark: a
     /// measuring run asks a kept node for its size here instead of running it. A measure fills it
@@ -879,6 +882,7 @@ impl Kept {
             press_part: 0,
             key: None,
             view: None,
+            collection: None,
             place: Place::default(),
             size: Vec2::ZERO,
             sense: Sense::empty(),
@@ -1059,6 +1063,14 @@ impl Element for ComponentNode {
 
     fn init(&self, _: &mut craft_ui_rt::BuildCx<'_>) -> Kept {
         Kept::new()
+    }
+
+    /// A collection shown on the model restarts alone on its kept instance (`RestartCollection`).
+    fn restart(&self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+        match kept.collection.take() {
+            Some(entry) => entry.restart(kept, app, cx, state),
+            None => cx.keep_children(),
+        }
     }
 
     /// A kept look covers the paint facts now, peeked: a flip to a combination none covers records that look in the
@@ -1543,6 +1555,16 @@ impl ComponentNode {
         };
         kept.take_input(cx, NodeInput::Pointer { gesture: p.gesture, pos, button: p.button, mods: p.mods, part, start }, marks);
     }
+}
+
+/// A collection's node shown on the model keeps its instance and the entry it was shown at, and restarts alone from
+/// them (docs/contract-rt.md 2.5).
+pub(crate) trait RestartCollection {
+    /// The entry as `Any`: the next show takes it back as its own type, to compare the model's inputs and replace it.
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
+    /// Runs the collection alone on its kept instance with the lent `app`, at the node's laid-out place, and puts the
+    /// entry back on `kept`.
+    fn restart(self: Box<Self>, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState);
 }
 
 /// A scope: the window root's content, a `MemoView`, a container's region. It keeps its returned value and its

@@ -13,7 +13,9 @@ use craft_behavior::IconId;
 use craft_behavior::{EditEvent, SelectionChange};
 use craft_layers::ui::mock::{FakeLayers, take_selection_builds};
 use craft_layers::ui::options::LayersSettings;
-use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs, take_walks};
+use craft_layers::ui::panel::{
+    LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs, take_rows_view_runs, take_walks,
+};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, SubRowGroup, SubRows};
 use craft_ui::contract::PlainData;
@@ -53,6 +55,15 @@ thread_local! {
 /// The runs of the panel's view since the last call.
 fn take_panel_runs() -> u32 {
     PANEL_RUNS.with(|runs| runs.replace(0))
+}
+
+thread_local! {
+    static PREVIEWS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The drop previews the panel sent since the last call.
+fn take_previews() -> u32 {
+    PREVIEWS.with(|previews| previews.replace(0))
 }
 
 impl View<App> for Layers {
@@ -153,6 +164,7 @@ fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
         LayersEvent::Rename { layer, text, .. } => doc.edit(|tree| tree.layer_mut(layer).info.name = text),
         LayersEvent::ClipLine { upper, release, .. } => doc.edit(|tree| tree.layer_mut(upper).info.clipped = !release),
         LayersEvent::Footer(LayersFooterAction::NewLayer { .. }) => add_layer(doc),
+        LayersEvent::DropPreview(_) => PREVIEWS.with(|previews| previews.set(previews.get() + 1)),
         _ => {}
     }
 }
@@ -413,10 +425,12 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert_eq!(place(&h, top), Some(0), "N={n}: {top} is the first row");
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
         let target = h.get_by_label(NEW_LAYER);
-        let _ = take_row_runs();
+        let _ = (take_row_runs(), take_rows_view_runs());
         let added = click(&mut h, target);
         let mut built = take_row_runs();
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        // The list on the model restarts alone on its new order: the view that shows it does not run.
+        assert_eq!(take_rows_view_runs(), 0, "N={n}: the add runs the list, not the body of the view that shows it");
         // The rows that stay keep their facts and selection; the old top row's new edge line is a repaint.
         let new = layer(u32::try_from(n + 1).expect("few layers"));
         built.sort_unstable();
@@ -732,16 +746,21 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
         h.drag_hold_at(from.center(), Vec2::new(0.0, 12.0));
         // Into the top half of the row: the drop lands before it. Moves that stay in that half keep the result.
         h.hover(&at(0.2));
+        let _ = (take_previews(), take_rows_view_runs());
         let mut held = Vec::new();
         for share in [0.25, 0.3, 0.35, 0.4] {
             h.hover(&at(share));
             held.push(h.last_report().frame.runs);
         }
         assert!(held.iter().all(|&runs| runs == 0), "N={n}: a drag move that keeps the drop result runs nothing: {held:?}");
-        // Into the bottom half: the drop lands after the row, and the list runs.
+        assert_eq!((take_previews(), take_rows_view_runs()), (0, 0), "N={n}: a drop result that holds sends no preview");
+        // Into the bottom half: the drop lands after the row, and the list runs. Its pending drop changed, so the view
+        // that shows it runs in the same frame and sends the panel's drop preview.
         h.hover(&at(0.8));
         let moved = h.last_report();
         assert!(moved.frame.runs > 0, "N={n}: a move that changes the drop result runs the list: {moved:?}");
+        assert_eq!(take_previews(), 1, "N={n}: the changed drop result reaches the panel as a preview in its frame");
+        assert_eq!(take_rows_view_runs(), 1, "N={n}: the changed drop result runs the view that shows the list once");
         changed.push(moved.frame.runs);
         h.release_at(at(0.8).center());
     }
@@ -2041,10 +2060,12 @@ fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place
         let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
         let patches = || take_place_patches().len();
         let mut step = |h: &mut Harness<App>, edit: &dyn Fn(&mut App)| {
-            let _ = patches();
+            let _ = (patches(), take_rows_view_runs());
             edit(h.state_mut());
             let report = h.step().last_report();
             h.settle();
+            // The list on the model restarts alone on its new order: the view that shows it does not run.
+            assert_eq!(take_rows_view_runs(), 0, "N={n}: an insert, a delete or a move runs the list, not the view that shows it");
             report.frame.band_rows
         };
         let top = |name: &'static str| {
