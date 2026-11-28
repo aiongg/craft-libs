@@ -405,6 +405,7 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // and builds no access node of another, and each moved row sends one access node.
     let mut runs = Vec::new();
     let mut access = Vec::new();
+    let mut visits = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
@@ -430,11 +431,17 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         // A band row's view places the row and has no access node of its own: each moved row of the band (the rows in
         // view and the overscan, twice as many) sends its row's node alone.
         assert!(added.frame.access_nodes <= 2 * rows + 6, "N={n}: one access node per moved band row: {added:?}");
+        // The update visits the path to the rows and each moved band row's nodes (its view, the row, its thumbnail's
+        // view and the thumbnail) while the row is in view; a band row out of view is left out at its view.
+        assert!(added.frame.access_visits <= 5 * rows + 16, "N={n}: the add visits the access nodes of the rows in view: {added:?}");
         runs.push(added.frame.runs);
         access.push((added.frame.access_rebuilds, added.frame.access_patches));
+        visits.push(added.frame.access_visits);
     }
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
     assert_eq!(access[0], access[1], "a footer click builds and patches the same access nodes at 20 and 600 layers");
+    // The band is one row longer at 600 layers than the 21 rows there are at 20.
+    assert!(visits[0].abs_diff(visits[1]) <= 1, "a footer click visits the same access nodes at 20 and 600 layers: {visits:?}");
 }
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
@@ -450,9 +457,16 @@ fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
         let mut clicks = Vec::new();
         for k in 0..3 {
             let _ = take_row_runs();
-            let added = click(&mut h, target.clone());
+            h.press(&target);
+            let pressed = h.last_report();
+            h.release(&target);
+            let added = h.last_report();
             let mut built = take_row_runs();
             let next = h.step_dt(FRAME);
+            // The press changes nothing an access node shows; neither does the thumbnail that lands next, in a row above
+            // the view.
+            assert_eq!(pressed.frame.access_visits, 0, "N={n}: the press of click {k} visits no access node: {pressed:?}");
+            assert_eq!(next.frame.access_visits, 0, "N={n}: the frame after click {k} visits no access node: {next:?}");
             assert_eq!(h.state().doc.layers.len() as u32, n + 1 + k, "N={n}: click {k} adds one layer");
             // The row under the new one (the old top row, then the last new layer) was the top row, with no edge line
             // above it: the line that now lies under the new layer and its deselect are repaints.

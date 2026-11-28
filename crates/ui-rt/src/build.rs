@@ -913,8 +913,8 @@ impl BuildCx<'_> {
     }
 
     /// This node has no access node of its own: its children join its parent's access node, placed with its offset, and
-    /// a move of it moves their access nodes. For a node that only places what it shows (a collection's band row
-    /// view), so a move sends one access node per row.
+    /// a move of it moves their access nodes. Out of view it is left out with them. For a node that only places what
+    /// it shows (a collection's band row view), so a move sends no container node per row.
     pub fn access_transparent(&mut self) {
         if let Some(node) = self.rt.tree.nodes.get_mut(&self.node) {
             node.access_transparent = true;

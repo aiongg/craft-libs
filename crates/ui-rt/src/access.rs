@@ -411,23 +411,6 @@ impl Runtime {
             }
             return;
         }
-        if n.access_transparent {
-            // Its children join its access parent's, placed with its offset: a move of it moves their access nodes.
-            let placed = lift.moved || walk.deep.contains(&id);
-            let lift = Lift { by: lift.by + n.frame.offset, moved: placed };
-            let clip = match n.frame.clip {
-                Some(c) => parent_clip.intersect(c.rect.translate(origin)),
-                None => parent_clip,
-            };
-            let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
-            for child in children {
-                self.walk_access(child, origin, clip, parent_included, (deep || placed, lift), walk, kids);
-            }
-            if let Some(n) = self.tree.nodes.get_mut(&id) {
-                n.access.below = false;
-            }
-            return;
-        }
         let rect = Rect::from_min_size(origin.to_pos2(), n.frame.size);
         let top = n.role == NodeRole::WindowRoot;
         let visible = top || crate::geom::is_empty(rect) || !crate::geom::is_empty(rect.intersect(parent_clip));
@@ -436,6 +419,26 @@ impl Runtime {
         if !included && !was {
             if let Some(n) = self.tree.nodes.get_mut(&id) {
                 n.access.below = false;
+            }
+            return;
+        }
+        if n.access_transparent {
+            // Its children join its access parent's, placed with its offset: a move of it moves their access nodes.
+            // Out of view it is left out with them, as a node with its own access node is.
+            let placed = lift.moved || walk.deep.contains(&id);
+            let lift = Lift { by: lift.by + n.frame.offset, moved: placed };
+            let clip = match n.frame.clip {
+                Some(c) => parent_clip.intersect(c.rect.translate(origin)),
+                None => parent_clip,
+            };
+            let deep = deep || placed || included != was;
+            let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
+            for child in children {
+                self.walk_access(child, origin, clip, included, (deep, lift), walk, kids);
+            }
+            if let Some(n) = self.tree.nodes.get_mut(&id) {
+                n.access.below = false;
+                n.access.included = included;
             }
             return;
         }
@@ -671,11 +674,15 @@ impl Lift {
 fn place_access(node: &mut Node, size: Vec2, offset: Vec2) -> bool {
     let bounds = to_ak(Rect::from_min_size(Pos2::ZERO, size));
     let transform = (offset != Vec2::ZERO).then(|| Affine::translate((f64::from(offset.x), f64::from(offset.y))));
-    let changed = node.bounds() != Some(bounds) || node.transform() != transform.as_ref();
+    let moved = node.transform() != transform.as_ref();
+    let changed = moved || node.bounds() != Some(bounds);
     node.set_bounds(bounds);
-    match transform {
-        Some(t) => node.set_transform(t),
-        None => node.clear_transform(),
+    // A transform is held boxed: setting one allocates, so an unchanged one stays.
+    if moved {
+        match transform {
+            Some(t) => node.set_transform(t),
+            None => node.clear_transform(),
+        }
     }
     changed
 }
