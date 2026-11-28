@@ -7,7 +7,7 @@ use crate::access::AccessCx;
 use crate::build::BuildCx;
 use crate::event::{Event, EventCx, Handled};
 use crate::geom::Constraints;
-use crate::id::hash_key;
+use crate::id::{NodeId, hash_key};
 use crate::layout::LayoutCx;
 use crate::paint::PaintCx;
 use crate::platform::ImePurpose;
@@ -112,6 +112,14 @@ pub trait Element: 'static {
         false
     }
 
+    /// The node a primary press on this node's shape `part` focuses in this node's place: a band row's own shape hands
+    /// its presses on to its collection, which takes the focus. `None`: the press focuses the nearest stop from this
+    /// node.
+    fn press_focus(&self, local: &Self::Local, part: u64) -> Option<NodeId> {
+        let _ = (local, part);
+        None
+    }
+
     /// A value ancestors read with [`EventCx::tag_below`] to tell which child a bubbled event
     /// came from (a row's item key). Zero is no tag.
     fn tag(&self) -> u64 {
@@ -161,6 +169,7 @@ pub(crate) trait AnyElement {
     fn focusable(&self) -> bool;
     fn holds_drafts(&self) -> bool;
     fn releases_focus(&self) -> bool;
+    fn press_focus(&self, part: u64) -> Option<NodeId>;
     fn tag(&self) -> u64;
     fn text_input(&self) -> Option<ImePurpose>;
     fn ime_cursor(&self) -> Option<Rect>;
@@ -237,6 +246,10 @@ impl<E: Element> AnyElement for ElementBox<E> {
 
     fn releases_focus(&self) -> bool {
         self.local.as_ref().is_some_and(|local| self.el.releases_focus(local))
+    }
+
+    fn press_focus(&self, part: u64) -> Option<NodeId> {
+        self.local.as_ref().and_then(|local| self.el.press_focus(local, part))
     }
 
     fn tag(&self) -> u64 {

@@ -11,6 +11,7 @@ use super::drag::Drags;
 use super::header::HeaderMemory;
 use super::measure::{KeptRow, RowSizes, collect_cells};
 use super::members::Member;
+use super::press::ItemsInstance;
 use super::{Anchor, Held, ItemsHooks, LastLayout, LayoutStamp, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
@@ -248,7 +249,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let at = Placement { rect, offset, rtl };
         // A press lands on the rows the user saw: the rows view's kept offset, which only layout moves.
         self.edge_step(cx);
-        self.press_step(comp, cx, &props, &layout, at);
+        self.presses_in_order(comp, cx, &props, &layout, at);
         if props.select_under_drag {
             self.drag_select(comp, cx, &layout, at);
         }
@@ -283,7 +284,25 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         if let Some(at) = self.page_reveal.take().filter(|&at| layout.shown(at)) {
             cx.core.reveal = Some(self.screen(&layout, rect, at, ScrollPos::default(), rtl));
         }
+        self.refresh_instance(&props, &layout, at, cx);
         self.layout = Some(layout);
+    }
+
+    /// A delivery visit runs step 9 on the presses the collection's instance delivered (a run takes them in its own
+    /// step 9), with the layout the rows were shown in, and keeps what it changed: the lead, the press state and the
+    /// rename. The selection goes through the apply step after it; the rows show the change when the content runs.
+    fn delivered(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
+        if !cx.core.run.settled {
+            return;
+        }
+        if self.layout.is_none() {
+            self.layout.clone_from(&self.previous);
+        }
+        self.updated(comp, cx);
+        let id = cx.core.id;
+        *cx.core.memory.session::<Lead<C::Key>>(sub(id, "lead")) = self.lead.clone();
+        *cx.core.memory.session::<Drags<C::Key>>(sub(id, "drags")) = self.drags.clone();
+        *cx.core.memory.session::<Renaming<C::Key>>(sub(id, "rename")) = self.renaming.clone();
     }
 
     fn apply(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) -> bool {
@@ -426,7 +445,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // Hover is the row's own `Hovered` fact, read in its paint: never a row fact, so a hover runs nothing.
                 let state = RowState {
                     dragging: self.drags.grabbed.as_ref() == Some(&key),
-                    pressed: self.pressed.as_ref().filter(|(held, _)| *held == at).map(|(_, pressed)| pressed.clone()),
                     menu_open: self.drags.menu.as_ref().is_some_and(|request| request.key == key) && menu_open,
                     activated_by_key: self.keyed_activation.as_ref() == Some(&key),
                     ..known_state
@@ -462,7 +480,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     toggle_keys: self.header.toggle_keys(),
                     closed_toggles,
                     aligns: aligns.clone(),
-                    pressed: state.pressed.clone(),
                     menu_open: state.menu_open,
                     toggle_nodes,
                 };
@@ -745,9 +762,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// A kept collection reports what its last run left (the drop preview, the latch, the menu request) with the rows
     /// this build reached; it has no events of its own.
     fn settled(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
-        // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back.
+        // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back. The
+        // content took the rename editor's input, which may have ended the rename.
         self.keep_layout(cx, cx.core.id);
-        // The content hosts the rename editor, which a kept visit reaches when it holds input: what it typed stays.
         *cx.core.memory.session::<Renaming<C::Key>>(sub(cx.core.id, "rename")) = self.renaming.clone();
         self.outputs(comp, cx);
     }
@@ -895,7 +912,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                     self.ended_rename = true;
                     self.refocus = true;
                 }
-                Some(EditEvent::Commit { after, .. }) => {
+                Some(EditEvent::Commit { after, .. } | EditEvent::Set { after, .. }) => {
                     let after = Rename { key: key.clone(), name: after };
                     let applied = after.name.clone();
                     self.events.push(CollectionEvent::Rename(EditEvent::commit(gesture, before, after)));
@@ -960,7 +977,13 @@ fn rename_input(
         ui.request_focus(focus::FocusTarget::Id(id));
         *focused = true;
     }
-    let end = editor.events.iter().rev().find(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Cancel { .. })).cloned();
+    // The rename field applies its name on commit, so a commit in the pass that began the edit reports one `Set`.
+    let end = editor
+        .events
+        .iter()
+        .rev()
+        .find(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. } | EditEvent::Cancel { .. }))
+        .cloned();
     let escaped = matches!(end, Some(EditEvent::Cancel { reason: CancelReason::Escape, .. }));
     if end.is_some() {
         *refocus = ui.is_focused(id);

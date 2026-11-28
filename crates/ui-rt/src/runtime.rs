@@ -916,8 +916,6 @@ impl Runtime {
             place_layers(self, text);
             report.layout_ms += ms(t);
         }
-        report.text_layouts = cache.end();
-        self.text_cache = cache;
         for run in self.store.take_unread(|node| self.tree.nodes.contains_key(&node)) {
             run();
         }
@@ -927,7 +925,7 @@ impl Runtime {
         }
         self.apply_marks();
         let t = Instant::now();
-        paint_pass(self);
+        paint_pass(self, text);
         // Content that moved or appeared under a still pointer changes the hover; the nodes it
         // reaches repaint in this frame.
         for &w in &windows {
@@ -935,9 +933,12 @@ impl Runtime {
         }
         self.apply_marks();
         if !self.tree.paint_q.is_empty() {
-            paint_pass(self);
+            paint_pass(self, text);
         }
         report.paint_ms = ms(t);
+        // The paint pass lays out text too (an instance's paint): its layouts go through the same cache.
+        report.text_layouts = cache.end();
+        self.text_cache = cache;
         self.damage_touched_images();
         let t = Instant::now();
         self.settle_drag();

@@ -14,6 +14,7 @@ pub mod ghost;
 mod group;
 mod held;
 mod hosted;
+pub(crate) mod instance;
 pub(crate) mod items;
 pub(crate) mod label;
 mod lazy;
@@ -61,7 +62,7 @@ pub use collection::{
     ActivateOn, CollectionEvent, CollectionProps, CollectionResponse, ColumnAlign, ColumnEvent, ColumnKind, ColumnLayout, ColumnRemove,
     ColumnRequest, ColumnSort, ColumnSpec, ContextMenuRequest, DeleteTarget, DragPayload, DropAt, DropKind, DropPayload, DropPlace, EdgePress,
     HeaderMenuRequest, HoverLead, ItemKeys, LeadOnOpen, LeadSource, ListDrag, OpenChange, PendingDrop, Rename, ReorderMove, ReorderRule, RowExtent,
-    RowHeight, RowPressed, RowPreview, RowState, SelectMode, ShownRow, SpaceAction, ToggleColumn, ToggleEdit,
+    RowHeight, RowPreview, RowState, SelectMode, ShownRow, SpaceAction, ToggleColumn, ToggleEdit,
 };
 #[doc(hidden)]
 pub use container::InBar;
@@ -79,7 +80,8 @@ pub use craft_ui_macros::{CommandSet, Component, Pattern, PlainData, Props, regi
 #[doc(hidden)]
 pub use cx::THUMB;
 pub use cx::{
-    Accessible, Activation, BodyCx, Cx, CxCore, Edit, Focus, ItemCx, ItemOpener, MeasureCx, PartBuilder, PartsCx, Pointer, Styled, WordSetCx,
+    Accessible, Activation, ActivationRule, BodyCx, ButtonInstance, Cx, CxCore, Edit, Focus, ItemCx, ItemOpener, MeasureCx, PartBuilder, PartsCx,
+    Pointer, Styled, WordSetCx,
 };
 pub use entry::{Entry, step_stop, step_stops};
 #[doc(hidden)]
@@ -124,9 +126,10 @@ pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoVa
 
 pub use crate::primitives::{Id, IdSalt};
 pub use craft_ui_rt::ImePurpose;
+#[doc(hidden)]
+pub use instance::{HandleCx, Instance, InstancePaint, Took};
 pub use rt::access::AccessAction;
 pub use rt::drag::{DragSource, DropRule};
-#[doc(hidden)]
 pub use rt::node::NodeInput;
 pub use rt::ui::{Ui, UiBuilder};
 
@@ -512,6 +515,11 @@ pub trait Component: Meta + ComponentKey + Sized {
 
     /// After sensing, before paint: value maths, memory, popup triggers.
     fn update(&mut self, _cx: &mut Cx<'_, Self>) {}
+
+    /// The outputs the node's instance delivered (`CxCore::delivered`) become edits and events: in a delivery
+    /// visit, where nothing else of the run runs before the apply step, and in a run that holds a delivery, after
+    /// `update`.
+    fn delivered(&mut self, _cx: &mut Cx<'_, Self>) {}
 
     /// Anchored popups. Runs before flags and paint.
     fn overlay(&mut self, _ui: &mut OverlayUi<'_>, _cx: &mut Cx<'_, Self>) {}

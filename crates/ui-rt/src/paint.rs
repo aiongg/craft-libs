@@ -15,13 +15,14 @@ use crate::id::{NodeId, WindowId};
 use crate::platform::Cursor;
 use crate::runtime::Runtime;
 use crate::state::{Access, Phase, Reader, Reads};
-use crate::text::TextLayout;
+use crate::text::{TextEngine, TextLayout};
 use crate::tree::Dirty;
 use crate::window::Env;
 
 /// Records one node's display lists: `content` under its children, `overlay` over them.
 pub struct PaintCx<'a> {
     rt: &'a mut Runtime,
+    text: &'a mut dyn TextEngine,
     node: NodeId,
     window: WindowId,
     size: Vec2,
@@ -209,6 +210,15 @@ impl PaintCx<'_> {
         scale.get(self)
     }
 
+    /// The text engine and the image store, for a paint that lays text out itself (a retained instance's own
+    /// content, such as an editor's text placed again after an edit taken in the event phase). Lending the engine
+    /// records a read of the font stack's generation, as `BuildCx::paint_services` does.
+    pub fn paint_services(&mut self) -> (&mut dyn TextEngine, &mut crate::display::ImageStore) {
+        let stack = self.env().text_stack;
+        stack.get(self);
+        (&mut *self.text, &mut self.rt.images)
+    }
+
     /// The frame time in seconds. Reading it records the read, so the node repaints every frame
     /// while it keeps reading, and the run loop asks the platform for frames until it stops.
     pub fn time(&mut self) -> f64 {
@@ -381,7 +391,7 @@ fn fill_slots(list: &mut DisplayList, kept: &[(u64, Arc<DisplayList>)], reserved
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
 
 /// Re-records the display lists of the queued nodes. Nodes that did not change are not visited.
-pub(crate) fn paint_pass(rt: &mut Runtime) {
+pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
     let queue = std::mem::take(&mut rt.tree.paint_q);
     for id in queue {
         let Some(node) = rt.tree.nodes.get_mut(&id) else {
@@ -398,6 +408,7 @@ pub(crate) fn paint_pass(rt: &mut Runtime) {
         rt.wakes.retain(|&(n, _)| n != id);
         let mut cx = PaintCx {
             rt: &mut *rt,
+            text: &mut *text,
             node: id,
             window,
             size,

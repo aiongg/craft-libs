@@ -305,8 +305,6 @@ pub(super) struct Drags<K> {
     pub(super) marquee: Option<MarqueeDrag<K>>,
     /// A plain press on the only selected item of a `slow_click_rename` collection, waiting to become a rename.
     pub(super) slow: Option<SlowClick<K>>,
-    /// The row a press an item part won landed on, and whether the row held the lead when the press began.
-    pub(super) part_press: Option<(K, bool)>,
     /// The request the collection last made for a row's menu: the row shows as the menu's row, and the response
     /// reports the request (`CollectionResponse::menu`), while a menu hung from the collection is open.
     pub(super) menu: Option<ContextMenuRequest<K>>,
@@ -319,6 +317,23 @@ pub(super) struct Drags<K> {
     middle_held: bool,
     /// The last run left drop zones for the drag over the collection (`Kept::drop_map`).
     zoned: bool,
+}
+
+impl<K> Drags<K> {
+    /// Something a press left waits for the release: a pick, narrowing, rename, activation or command on click, a
+    /// slow click, a toggle sweep, a marquee or a row drag. A release with none of them resolves nothing.
+    pub(super) fn waits_for_release(&self) -> bool {
+        self.pick.is_some()
+            || self.collapse.is_some()
+            || self.rename.is_some()
+            || self.activate.is_some()
+            || self.command.is_some()
+            || self.slow.is_some()
+            || self.sweep.is_some()
+            || self.marquee.is_some()
+            || self.grabbed.is_some()
+            || self.moving.is_some()
+    }
 }
 
 /// A press that opens a rename when it ends as a click on the item's label and no second press follows within the
@@ -349,7 +364,6 @@ impl<K> Default for Drags<K> {
             command: None,
             marquee: None,
             slow: None,
-            part_press: None,
             menu: None,
             middle: craft_behavior::MiddleScroll::default(),
             middle_rate: Vec2::ZERO,
@@ -562,15 +576,19 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// A press on a toggle cell flips it. On a sweepable column it also starts a sweep of the new value; on an
     /// exclusive column, turning a cell on turns the column's other cells off. A cell that is not open to toggling
     /// does nothing and starts no sweep.
-    pub(super) fn begin_toggle(&mut self, cx: &mut Cx<'_, C>, at: usize, (column, toggle, cell): (ColumnKey, ToggleColumn, Rect)) {
-        if toggle.sweepable
-            && let Some(start) = cx.core.press.phase.start()
-        {
-            let mods = super::press_mods(cx.core.input());
+    /// `mods` are the keys held at the press.
+    pub(super) fn begin_toggle(
+        &mut self,
+        cx: &mut Cx<'_, C>,
+        at: usize,
+        (column, toggle, cell): (ColumnKey, ToggleColumn, Rect),
+        mods: craft_keymap::Mods,
+    ) {
+        if toggle.sweepable {
             self.drags.sweep =
                 Some(Sweep { column: column.clone(), on: false, mods, crossed: vec![at], last: None, span: cell.x_range(), open: Vec::new() });
         }
-        match self.flip_toggle(cx, at, column, toggle) {
+        match self.flip_toggle(cx, at, column, toggle, mods) {
             Some(on) => {
                 if let Some(sweep) = &mut self.drags.sweep {
                     sweep.on = on;
@@ -581,13 +599,20 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     }
 
     /// Flips the toggle cell of row `at` in `column` and returns its new value. On an exclusive column, turning a
-    /// cell on turns the column's other cells off. `None` when the cell is not open to toggling.
-    pub(super) fn flip_toggle(&mut self, cx: &mut Cx<'_, C>, at: usize, column: ColumnKey, toggle: ToggleColumn) -> Option<bool> {
+    /// cell on turns the column's other cells off. `None` when the cell is not open to toggling. `mods` are the keys
+    /// held at the press or key that flips it.
+    pub(super) fn flip_toggle(
+        &mut self,
+        cx: &mut Cx<'_, C>,
+        at: usize,
+        column: ColumnKey,
+        toggle: ToggleColumn,
+        mods: craft_keymap::Mods,
+    ) -> Option<bool> {
         if !self.toggle_open(at, &column) {
             return None;
         }
         let on = !self.source.toggled(at, &column);
-        let mods = super::press_mods(cx.core.input());
         self.emit_toggle(cx, at, &column, on, mods);
         if toggle.exclusive && on {
             // Collected first: emitting needs `self` mutably while the source is read through it.

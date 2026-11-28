@@ -14,7 +14,7 @@ use crate::primitives::{TextKey, TextOptions, TextOutcome, TextRun, Wrap};
 use crate::runtime::access::text as text_access;
 use crate::runtime::focus::FocusTarget;
 use crate::runtime::focus::{EditSet, KeepKeys, KeyUse};
-use crate::runtime::memory::{MemoryStage, sub};
+use crate::runtime::memory::sub;
 use craft_behavior::PointerButton;
 use craft_behavior::Sense;
 use craft_behavior::{
@@ -24,31 +24,12 @@ use craft_keymap::Mods;
 use craft_ui_rt::text_edit::{EditConfig, TextEdit};
 use craft_ui_rt::{Gesture as PointerGesture, Pos2, Rect};
 use std::any::Any;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// The popup name of a text part's edit menu: step 8b registers it for every text part, and the text control opens
 /// and shows it from its `overlay` hook.
 pub const EDIT_MENU: &str = "edit";
-
-/// The id of the text adapter's state in the component's memory.
-fn state_id(id: Id) -> Id {
-    sub(id, "text_state")
-}
-
-/// The selection the text part of the component `id` held when its edit menu took the focus, while the menu is open.
-pub(crate) fn held_selection(memory: &mut MemoryStage, id: Id) -> Option<(usize, usize)> {
-    memory.shown::<TextState>(state_id(id)).held_selection
-}
-
-/// Whether the text part of the component `id` has a typing run open, as its last pass left it.
-pub(crate) fn run_open(memory: &MemoryStage, id: Id) -> bool {
-    memory.recall::<TextState>(state_id(id)).start.is_some()
-}
-
-/// The draft the text part of the component `id` holds while a typing run is open.
-pub(crate) fn draft(memory: &mut MemoryStage, id: Id) -> Option<String> {
-    memory.shown::<TextState>(state_id(id)).draft.clone()
-}
 
 /// What `PartsCx::text` leaves for step 8b.
 #[derive(Default)]
@@ -281,7 +262,8 @@ type Resolve<V> = Box<dyn FnOnce(&mut TextState, Option<&V>, bool, bool) -> Reso
 /// this pass: the option alone is not enough, since a part that went read-only or disabled mid-run takes Escape as a
 /// plain field does.
 fn resolver<K: Codec + Clone + 'static>(codec: K, options: &TextOptions, rect: Rect, fallback: K::Value) -> Resolve<K::Value> {
-    let (live, limit, clear_on_escape) = (options.live, options.limit, options.clear_on_escape);
+    let (live, limit, clear_on_escape) = (options.live && !options.applies_on_commit, options.limit, options.clear_on_escape);
+    let on_commit = options.applies_on_commit;
     Box::new(move |state, value, commit_now, keep_on_escape| {
         let value = value.unwrap_or(&fallback);
         let mut typing = TypingRun::new(codec).live(live);
@@ -305,7 +287,9 @@ fn resolver<K: Codec + Clone + 'static>(codec: K, options: &TextOptions, rect: R
             let start = run.start.clone();
             let (typed, dropped) = typing.edit(&mut run, &start, &draft);
             refused |= dropped;
-            if let Typed::Apply(applied) = typed {
+            if let Typed::Apply(applied) = typed
+                && !on_commit
+            {
                 events.push(TextEvent::Propose(applied));
             }
         }
@@ -492,7 +476,7 @@ fn drive_completions<C: Component>(cx: &mut Cx<'_, C>, state: &mut TextState) {
 
 /// Applies the typing run's events to the component's value: a parsed draft reaches the binding in the run it is
 /// typed, and a commit proposes and commits in one run. Returns whether a commit changed the value.
-fn apply_events<C: Component>(cx: &mut Cx<'_, C>, events: Vec<TextEvent<ValueOf<C>>>) -> bool {
+fn apply_events<C: Component>(cx: &mut Cx<'_, C>, events: Vec<TextEvent<ValueOf<C>>>, on_commit: bool) -> bool {
     let id = cx.core.id;
     let mut committed = false;
     for event in events {
@@ -501,7 +485,9 @@ fn apply_events<C: Component>(cx: &mut Cx<'_, C>, events: Vec<TextEvent<ValueOf<
             TextEvent::Propose(value) => cx.propose(value),
             TextEvent::Commit(value) => {
                 committed |= cx.value() != Some(&value);
-                if running {
+                // A part that applies on commit proposed nothing while typing: its commit is the whole gesture, so the
+                // host sees one edit that begins and commits.
+                if running || (on_commit && cx.value() != Some(&value)) {
                     cx.propose(value);
                     cx.commit();
                 } else if cx.value() != Some(&value) {
@@ -547,6 +533,8 @@ struct PreparedText {
     menu_open: bool,
     /// Focus moved from the text part to another part of its component in this run.
     left_for_part: bool,
+    /// What the editor instance keeps of this run for its event-time edits and its paint.
+    editor: EditorFacts,
 }
 
 /// Runs the text adapter and adjusts focus before the component's typed resolver handles its value.
@@ -606,6 +594,32 @@ fn prepare(core: &mut CxCore<'_>, decl: &TextPart, state: &mut TextState, text_i
     if arrived {
         arrive(core, decl, state, by_pointer, select_all);
     }
+    let editor = EditorFacts {
+        part_id: crate::contract::rt::node::part_id(PartRef::from(decl.key)),
+        rect: decl.rect,
+        origin: core.rect.min,
+        shown: decl.shown.clone(),
+        options: decl.options.clone(),
+        config: craft_ui_rt::text_edit::EditConfig {
+            multiline: decl.options.multiline(),
+            mask: decl.options.mask,
+            limit: decl.options.limit,
+            read_only,
+            os: core.context().os(),
+        },
+        editable: !read_only && pointer && decl.options.caret.is_none() && decl.options.complete.is_none(),
+        holds_typing: decl.options.applies_on_commit,
+        draft_read: false,
+        env: env.clone(),
+        rtl: text_in.rtl,
+        ink,
+        enabled,
+        underline: env.tokens.stroke.thin,
+        blinks: crate::runtime::motion::blinks(&core.env.motion()),
+        scale: text_in.services.scale(),
+        fonts: text_in.services.fonts(),
+        ctx: core.context().clone(),
+    };
     let out = adapter::run(
         core,
         state,
@@ -655,7 +669,7 @@ fn prepare(core: &mut CxCore<'_>, decl: &TextPart, state: &mut TextState, text_i
         }
     }
     let list_open = core.popups.any_open();
-    PreparedText { out, read_only, list_open, commit_now, was_focused, window_blur, menu_open: held, left_for_part }
+    PreparedText { out, read_only, list_open, commit_now, was_focused, window_blur, menu_open: held, left_for_part, editor }
 }
 
 /// Places the caret as focus arrives on the text part: where the codec puts it, or over the whole text for
@@ -696,9 +710,7 @@ fn run_part<C: Component>(cx: &mut Cx<'_, C>, step: &mut TextStep, text_in: Text
     };
     let resolve = *resolve;
     let part = &decl.part;
-    let id = cx.core.id;
-    let state_id = state_id(id);
-    let mut state = std::mem::take(cx.core.memory.shown::<TextState>(state_id));
+    let mut state = cx.core.instance(EditorInstance::default).take_state();
     // A part whose node is new (not shown last frame) lost its focus, and its typing run with it: the part starts
     // afresh from its value.
     if crate::runtime::memory::Remember::appeared(cx) {
@@ -708,7 +720,7 @@ fn run_part<C: Component>(cx: &mut Cx<'_, C>, step: &mut TextStep, text_in: Text
     let keys = text_in.keys;
     let held = cx.core.input().iter().any(|input| matches!(input, crate::contract::rt::node::NodeInput::HeldPress));
     let text = prepare(cx.core, part, &mut state, &text_in, press_left(cx.core.input()));
-    let PreparedText { out, read_only, list_open, commit_now, was_focused, window_blur, menu_open, left_for_part } = text;
+    let PreparedText { out, read_only, list_open, commit_now, was_focused, window_blur, menu_open, left_for_part, editor } = text;
     for command in out.unhandled.iter().copied().filter_map(crate::runtime::commands::EditCommands::of) {
         use crate::runtime::commands::Commands as _;
         cx.fire(command, crate::runtime::commands::FireSource::Key);
@@ -758,10 +770,8 @@ fn run_part<C: Component>(cx: &mut Cx<'_, C>, step: &mut TextStep, text_in: Text
     // The caret after every move of this run, which a bound caret is written back from.
     let caret = Some(state.edit.caret());
     let composing = state.edit.preedit().is_some();
-    cx.core.edit_paint = Some(out.paint.clone());
     // The keys the part's stop registers, as this run's edits left them.
     let stop_keys = adapter::with_idle(&state, adapter::keys_of(keys, &part.options, state.draft.is_some()));
-    *cx.core.memory.shown::<TextState>(state_id) = state;
     let mut outcome = resolved.outcome;
     outcome.layout = Some(out.layout);
     // The caret shows while the part holds focus; its blink is the node's paint.
@@ -776,8 +786,9 @@ fn run_part<C: Component>(cx: &mut Cx<'_, C>, step: &mut TextStep, text_in: Text
     let text_lost_focus = was_focused && !menu_open && (!out.focused || left_for_part);
     cx.core.texts =
         Some((part.key, Box::new(RecordedText { outcome, submit_mods: resolved.submit_mods, left_by_tab, tab: out.tab, caret, text_lost_focus })));
-    apply_events(cx, resolved.events);
-    cx.core.memory.shown::<TextState>(state_id).seen = shown_copy(cx);
+    apply_events(cx, resolved.events, part.options.applies_on_commit);
+    state.seen = shown_copy(cx);
+    cx.core.instance(EditorInstance::default).keep(state, editor, out.paint, out.caret);
     cx.core.submitted |= resolved.submitted;
     // A read-only multi-line part makes no line break, so its Enter goes on to the default button.
     if keys.submits && !(read_only && part.options.multiline()) {
@@ -820,7 +831,7 @@ impl<C: Component> Cx<'_, C> {
     /// before it, without the run's Escape reaching the host. A combo box's keys in its open list put the active
     /// option's text in, and its list's Escape puts the typed text back.
     pub fn set_draft(&mut self, text: Option<String>) {
-        self.core.memory.shown::<TextState>(state_id(self.core.id)).change =
+        self.core.instance(EditorInstance::default).state.get_mut().change =
             Some(text.map_or(adapter::DraftChange::Revert, adapter::DraftChange::Text));
         self.core.run.wake.set(true);
     }
@@ -828,14 +839,14 @@ impl<C: Component> Cx<'_, C> {
     /// Selects the whole text of the text part at the start of the next run, as a field that takes focus with
     /// `select_on_focus` does: a font field's click that opens its list selects the name, so typing replaces it.
     pub fn select_all_text(&mut self) {
-        self.core.memory.shown::<TextState>(state_id(self.core.id)).select_all = true;
+        self.core.instance(EditorInstance::default).state.get_mut().select_all = true;
         self.core.run.wake.set(true);
     }
 
     /// Accepts candidate `at` of the text part's completion list in the next run: a click on a row of the list.
     #[doc(hidden)]
     pub fn pick_completion(&mut self, at: usize) {
-        self.core.memory.shown::<TextState>(state_id(self.core.id)).completions.picked = Some(at);
+        self.core.instance(EditorInstance::default).state.get_mut().completions.picked = Some(at);
         self.core.run.wake.set(true);
     }
 
@@ -848,10 +859,210 @@ impl<C: Component> Cx<'_, C> {
     /// the text service has not produced one (a part first registered this run), and for a key `parts` never
     /// registered, which is a debug assertion.
     pub fn text<V: 'static>(&self, key: &TextKey<V>) -> Option<&TextOutcome<V>> {
+        self.core.text_read.set(true);
         let outcome =
             self.core.texts.as_ref().filter(|(part, _)| *part == key.key()).and_then(|(_, text)| text.as_any().downcast_ref::<RecordedText<V>>());
         let outcome = outcome.map(|recorded| &recorded.outcome);
         debug_assert!(outcome.is_some() || self.core.texts.is_none(), "the text part {:?} was never registered by `parts`", key.key());
         outcome
+    }
+}
+
+/// What the editor instance keeps of its part's last run: where the part lies, how it edits and how it looks.
+pub(crate) struct EditorFacts {
+    /// The text part's ui-rt part id, which its presses carry.
+    part_id: u64,
+    /// The part's rect, window coordinates.
+    rect: Rect,
+    /// The node's origin, window coordinates: the pointer comes in the node's own.
+    origin: craft_ui_rt::Pos2,
+    /// The value's text, which an edit with no draft open starts from.
+    shown: String,
+    options: TextOptions,
+    config: craft_ui_rt::text_edit::EditConfig,
+    /// The part edits on its own: editable, takes the pointer, and nothing else in its component takes its keys (no
+    /// bound caret, no completion list, no list it drives).
+    editable: bool,
+    /// Typed text stays in the editor until the typing run ends (`TextOptions::applies_on_commit`).
+    holds_typing: bool,
+    /// The component's run read the part's result (`Cx::text`): every edit goes to the run, which reads the draft.
+    draft_read: bool,
+    env: crate::runtime::env::Env,
+    rtl: bool,
+    ink: crate::primitives::Color32,
+    enabled: bool,
+    underline: f32,
+    blinks: bool,
+    /// What the instance's paint lays the text out with: the run's scale, font stack facts and context.
+    scale: f32,
+    fonts: crate::fonts::StackFacts,
+    ctx: crate::contract::Context,
+}
+
+/// The text part's retained instance (contract-rt 4), which the text step creates for every text part. It owns the
+/// editing engine and the typing run's draft (`TextState`), which the run takes and puts back. As they arrive it takes
+/// the inputs that change only the editor: a press, drag and release on the focused part, caret moves, deletes and
+/// typing that stays in the editor (`holds_typing`), and the input method's preedit. Each repaints the editor's text
+/// node and runs nothing. Every other input goes to the run (`Took::No`), which applies it from the same state:
+/// Enter, Escape and Tab, focus changes, paste and edit commands, typing that applies as typed, and every key of a
+/// part whose component reads its draft.
+///
+/// The editor's text, caret and selection are its own child node's display list, which `paint` records: the
+/// component's paint never draws them.
+#[derive(Default)]
+pub(crate) struct EditorInstance {
+    /// A cell: the paint places the text (`paint` takes `&self`) and the next input reads where it lies.
+    state: RefCell<TextState>,
+    facts: Option<EditorFacts>,
+    /// An edit since the text was last placed: the paint places it again.
+    stale: std::cell::Cell<bool>,
+    /// What the text node shows, in the node's coordinates.
+    shown: RefCell<Option<craft_ui_rt::text_edit::EditPaint>>,
+    /// The caret in the node's coordinates while focused, for the input method.
+    caret: std::cell::Cell<Option<Rect>>,
+}
+
+impl EditorInstance {
+    /// The state for the run, which puts it back with [`EditorInstance::keep`].
+    fn take_state(&mut self) -> TextState {
+        std::mem::take(self.state.get_mut())
+    }
+
+    /// Keeps the run's state, facts and placed paint (window coordinates).
+    fn keep(&mut self, state: TextState, facts: EditorFacts, paint: craft_ui_rt::text_edit::EditPaint, caret: Option<Rect>) {
+        let origin = facts.origin.to_vec2();
+        let mut paint = paint;
+        paint.origin -= origin;
+        paint.clip = paint.clip.translate(-origin);
+        *self.state.get_mut() = state;
+        *self.shown.get_mut() = Some(paint);
+        self.caret.set(caret.map(|caret| caret.translate(-origin)));
+        self.facts = Some(facts);
+        self.stale.set(false);
+    }
+
+    /// The caret in the node's coordinates, for `ime_cursor`.
+    pub(crate) fn ime_caret(&self) -> Option<Rect> {
+        self.caret.get()
+    }
+
+    /// The input as an edit the editor makes alone; `None` for one the run must see.
+    fn local(facts: &EditorFacts, state: &TextState, input: &NodeInput) -> Option<LocalEdit> {
+        use craft_behavior::{EditorInput, Intent, NavMove, PointerButton};
+        if !facts.editable || facts.draft_read {
+            return None;
+        }
+        let typing = state.focused && facts.holds_typing && state.edit.preedit().is_none();
+        match input {
+            NodeInput::Pointer { button: PointerButton::Primary, part, pos, gesture, mods, .. } if *part == facts.part_id && state.focused => {
+                Some(LocalEdit::Pointer(*gesture, *mods, *pos + facts.origin.to_vec2()))
+            }
+            NodeInput::Ime(editor) if state.focused && facts.holds_typing => Some(LocalEdit::Editor(editor.clone())),
+            NodeInput::Intent { intent, .. } if state.focused => match intent {
+                Intent::Text(text) if typing && !text.chars().next().is_some_and(|c| facts.options.commit_on.contains(&c)) => {
+                    Some(LocalEdit::Editor(EditorInput::Text(text.clone())))
+                }
+                Intent::Delete { forward, by, shift, .. } if typing => Some(LocalEdit::Editor(EditorInput::delete_with_shift(*forward, *by, *shift))),
+                // Up, Down and the page keys step a value or leave a single line; the run decides them.
+                Intent::Move(mv @ (NavMove::Back | NavMove::Forward), mods) if !facts.options.arrows_from_end => {
+                    Some(LocalEdit::Editor(EditorInput::Move(*mv, *mods)))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// An input the editor applies alone.
+enum LocalEdit {
+    /// A primary press phase on the part, at a window point.
+    Pointer(craft_ui_rt::Gesture, craft_keymap::Mods, craft_ui_rt::Pos2),
+    Editor(craft_behavior::EditorInput),
+}
+
+impl crate::contract::Instance for EditorInstance {
+    type Out = ();
+
+    fn handle(&mut self, input: &NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
+        let Some(facts) = &self.facts else { return crate::contract::Took::No };
+        let state = self.state.get_mut();
+        let Some(edit) = EditorInstance::local(facts, state, input) else { return crate::contract::Took::No };
+        let mut text = state.draft.clone().unwrap_or_else(|| facts.shown.clone());
+        let edited = match edit {
+            LocalEdit::Pointer(gesture, mods, at) => {
+                adapter::pointer_at(state, &mut text, &facts.config, (gesture, craft_behavior::PointerButton::Primary, mods, at));
+                false
+            }
+            LocalEdit::Editor(editor) => {
+                let geometry = state.placed.clone();
+                let applied = state.edit.apply(&mut text, &editor, &facts.config, geometry.as_ref().map(|p| p.geometry(&state.edit)).as_ref());
+                applied.text_changed
+            }
+        };
+        if edited {
+            state.draft = Some(text);
+            state.dirty = true;
+        }
+        self.stale.set(true);
+        cx.repaint();
+        crate::contract::Took::Yes
+    }
+
+    /// The editor's text, caret and selection are its child node's.
+    fn paints(&self) -> bool {
+        true
+    }
+
+    /// Places the text again after an edit the instance made, then shows it.
+    fn paint(&self, cx: &mut crate::contract::InstancePaint<'_, '_>) {
+        let Some(facts) = &self.facts else { return };
+        if self.stale.replace(false) {
+            let mut state = self.state.borrow_mut();
+            let base = state.draft.clone().unwrap_or_else(|| facts.shown.clone());
+            let now = cx.time();
+            let placed = cx.services((facts.scale, facts.fonts, &facts.ctx), |services| {
+                let place_in = adapter::PlaceIn {
+                    services,
+                    env: &facts.env,
+                    rect: facts.rect,
+                    options: &facts.options,
+                    rtl: facts.rtl,
+                    ink: facts.ink,
+                    placeholder: facts.options.placeholder.as_ref().map(|label| label.as_str()),
+                    enabled: facts.enabled,
+                    focused: state.focused,
+                    underline: facts.underline,
+                    blinks: facts.blinks,
+                    reveal: true,
+                    edited: state.dirty,
+                    now,
+                };
+                adapter::place(&mut state, &base, &facts.config, &place_in)
+            });
+            let origin = facts.origin.to_vec2();
+            let mut paint = placed.paint;
+            paint.origin -= origin;
+            paint.clip = paint.clip.translate(-origin);
+            *self.shown.borrow_mut() = Some(paint);
+            self.caret.set(placed.caret.map(|caret| caret.translate(-origin)));
+        }
+        if let Some(edit) = self.shown.borrow().as_ref() {
+            edit.paint(cx.canvas());
+        }
+    }
+}
+
+impl CxCore<'_> {
+    /// Step 17's note of what the run did with its text part after step 8b: it read the part's result (`Cx::text`),
+    /// or its field drives a list (`drive_list`), either of which sends every edit of the next frame to the run.
+    pub(crate) fn keep_text_reads(&mut self) {
+        if self.texts.is_none() {
+            return;
+        }
+        let read = self.text_read.get() || self.run.drives.get().is_some();
+        if let Some(facts) = self.instance(EditorInstance::default).facts.as_mut() {
+            facts.draft_read = read;
+        }
     }
 }

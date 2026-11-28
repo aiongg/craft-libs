@@ -367,6 +367,11 @@ impl DescendantWatch {
         cx.provide(watch);
     }
 
+    /// The collection whose watch takes presses around the node being built: a band row hands its own presses to it.
+    pub(crate) fn press_owner(cx: &craft_ui_rt::BuildCx<'_>) -> Option<NodeId> {
+        cx.provided_above::<DescendantWatch>(cx.node()).filter(|watch| watch.shared.presses.get()).map(|watch| watch.node)
+    }
+
     /// What was queued since the node's last run, oldest first.
     pub(crate) fn take(kept: &Kept) -> Vec<NodeInput> {
         kept.watch.as_ref().map(|watch| std::mem::take(&mut *watch.shared.queue.borrow_mut())).unwrap_or_default()
@@ -538,6 +543,19 @@ pub(crate) struct Kept {
     /// focus (AccessKit has no active descendant).
     pub(crate) access_active: bool,
     pub(crate) queue: Vec<NodeInput>,
+    /// The component's retained instance (`CxCore::instance`): it takes input in the event phase.
+    pub(crate) instance: Option<crate::contract::instance::InstanceRef>,
+    /// The child node that shows the instance's own content (`Instance::paints`).
+    pub(crate) instance_node: Option<NodeId>,
+    /// What the instance queued for the next `show()`.
+    pub(crate) delivery: crate::contract::instance::Delivery,
+    /// A band row: the node of the collection its own presses go to. The row holds the press, so its press look is
+    /// its own interaction, and hands every phase on to the collection.
+    pub(crate) press_to: Option<NodeId>,
+    /// A band row showed the lead at its last build.
+    pub(crate) on_lead: bool,
+    /// A band row showed the lead when its current press began (`CxCore::pressed_on_lead`).
+    pub(crate) press_on_lead: bool,
     pub(crate) placed: Vec<Placed>,
     /// A scope's returned value; for a shaped component node, what its last pass reported (`ShapeHooks::take_kept`).
     pub(crate) value: Option<Box<dyn Any>>,
@@ -737,6 +755,30 @@ impl Kept {
             drop_under_modal: false,
             drag_over: None,
             drop_map: None,
+            instance: None,
+            instance_node: None,
+            delivery: Default::default(),
+            press_to: None,
+            on_lead: false,
+            press_on_lead: false,
+        }
+    }
+
+    /// The node's instance when it has type `I`.
+    pub(crate) fn instance_ref<I: crate::contract::Instance>(&self) -> Option<std::cell::Ref<'_, I>> {
+        let cell = self.instance.as_ref()?;
+        std::cell::Ref::filter_map(cell.borrow(), |boxed| boxed.as_any().downcast_ref::<I>()).ok()
+    }
+
+    /// An input for the node: its instance takes it, or the next run does, from the queue. `marks` says whether the
+    /// queued input marks the node to build (a press's `Down` and a focus change are queued without marking).
+    pub(crate) fn take_input(&mut self, cx: &mut EventCx<'_>, input: NodeInput, marks: bool) {
+        if crate::contract::instance::offer(self.instance.as_ref(), &input, cx, &mut self.delivery, self.instance_node).is_some() {
+            return;
+        }
+        self.queue.push(input);
+        if marks {
+            cx.request_build();
         }
     }
 
@@ -836,13 +878,19 @@ impl Element for ComponentNode {
         kept.focus.releases_focus()
     }
 
+    /// A band row's own shape hands its presses on to its collection (`Kept::press_to`), which a press focuses.
+    fn press_focus(&self, kept: &Kept, part: u64) -> Option<craft_ui_rt::NodeId> {
+        kept.press_to.filter(|_| part == 0)
+    }
+
     fn text_input(&self) -> Option<ImePurpose> {
         self.text
     }
 
-    /// The caret rect the last run reported (`Cx::ime_cursor`), in the node's coordinates.
+    /// The caret rect in the node's coordinates: where the editor instance last placed it (an edit it took at event
+    /// time moves it), else the one the last run reported (`Cx::ime_cursor`).
     fn ime_cursor(&self, kept: &Kept) -> Option<Rect> {
-        kept.ime.caret()
+        kept.instance_ref::<crate::contract::text::EditorInstance>().and_then(|editor| editor.ime_caret()).or_else(|| kept.ime.caret())
     }
 
     fn ime_surrounding(&self, kept: &Kept, since: Option<u64>) -> Option<craft_ui_rt::ImeSurrounding> {
@@ -879,9 +927,6 @@ impl Element for ComponentNode {
             for (list, at) in super::items::member_lists(&kept.members, hovered, pressed, pressed_part) {
                 cx.extend_at(list, at);
             }
-        }
-        if let Some(edit) = &kept.ime.edit {
-            edit.paint(cx);
         }
         super::cursor::record_own_shape(kept, cx);
         if let Some(claim) = kept.claim.filter(|_| !kept.sense.is_empty()) {
@@ -933,7 +978,7 @@ impl Element for ComponentNode {
         match ev {
             Event::Focus { gained: on, cause } => {
                 if kept.focus.stop.is_some() {
-                    kept.queue.push(NodeInput::Focus { gained: *on, cause: *cause });
+                    kept.take_input(cx, NodeInput::Focus { gained: *on, cause: *cause }, false);
                 }
                 kept.focus.entered = *on && *cause == craft_ui_rt::FocusCause::Entered;
                 if *on {
@@ -958,13 +1003,11 @@ impl Element for ComponentNode {
             // Only a node that holds drafts acts on a held press: the run shows the draft as its value would.
             // A press a keep-focus node kept: a text stop ends its draft as a focus loss would.
             Event::PressKept { commits: true, .. } if kept.focus.text => {
-                kept.queue.push(NodeInput::KeptPress);
-                cx.request_build();
+                kept.take_input(cx, NodeInput::KeptPress, true);
                 Handled::Yes
             }
             Event::PressKept { holds: true, .. } if kept.holds_drafts() => {
-                kept.queue.push(NodeInput::HeldPress);
-                cx.request_build();
+                kept.take_input(cx, NodeInput::HeldPress, true);
                 Handled::Yes
             }
             // A lone Alt in a field that holds drafts would take the focus to the menu bar: the field keeps it and
@@ -984,13 +1027,12 @@ impl Element for ComponentNode {
             }
             Event::ContextClick { pos, mods, hit } => {
                 let part = if hit.node == cx.node() { hit.part } else { 0 };
-                kept.queue.push(NodeInput::ContextClick { pos: cx.to_local(*pos), mods: *mods, part });
-                cx.request_build();
+                let pos = cx.to_local(*pos);
+                kept.take_input(cx, NodeInput::ContextClick { pos, mods: *mods, part }, true);
                 Handled::Yes
             }
             Event::MultiTap(tap) => {
-                kept.queue.push(NodeInput::MultiTap(*tap));
-                cx.request_build();
+                kept.take_input(cx, NodeInput::MultiTap(*tap), true);
                 Handled::Yes
             }
             Event::HoverPart(part) => {
@@ -1000,14 +1042,12 @@ impl Element for ComponentNode {
                 Handled::Yes
             }
             Event::CloseRequested(reason) => {
-                kept.queue.push(NodeInput::Close(*reason));
-                cx.request_build();
+                kept.take_input(cx, NodeInput::Close(*reason), true);
                 Handled::Yes
             }
             Event::DragEnd(outcome) => {
                 kept.drag_session = false;
-                kept.queue.push(NodeInput::DragEnd(*outcome));
-                cx.request_build();
+                kept.take_input(cx, NodeInput::DragEnd(*outcome), true);
                 Handled::Yes
             }
             Event::Drop(d) => {
@@ -1024,8 +1064,7 @@ impl Element for ComponentNode {
                             // A collection's zones answer a move that keeps the drop result: it repaints nothing
                             // and runs nothing. Any other move runs the node with the pointer.
                             if kept.drop_map.as_ref().is_none_or(|map| map.borrow_mut().moved(cx, pos, d.mods)) {
-                                kept.queue.push(NodeInput::DragOver { data: d.data.clone(), pos, mods: d.mods });
-                                cx.request_build();
+                                kept.take_input(cx, NodeInput::DragOver { data: d.data.clone(), pos, mods: d.mods }, true);
                             }
                         }
                         let op = rule.map_or_else(|| cx.drop_operation(craft_behavior::CopyKeys::Alt), |rule| rule.op);
@@ -1039,15 +1078,14 @@ impl Element for ComponentNode {
                     }
                     DropPhase::Drop => {
                         kept.drag_over = None;
-                        kept.queue.push(NodeInput::Drop { data: d.data.clone(), pos: d.pos, mods: d.mods });
-                        cx.request_build();
+                        kept.take_input(cx, NodeInput::Drop { data: d.data.clone(), pos: d.pos, mods: d.mods }, true);
                         Handled::Yes
                     }
                 }
             }
             Event::Wheel(w) if kept.takes_wheel() => {
-                kept.queue.push(NodeInput::Wheel(wheel_of(w, kept.notch, kept.size)));
-                cx.request_build();
+                let wheel = NodeInput::Wheel(wheel_of(w, kept.notch, kept.size));
+                kept.take_input(cx, wheel, true);
                 Handled::Yes
             }
             Event::Pointer(p) if kept.takes_press() => {
@@ -1068,8 +1106,7 @@ impl Element for ComponentNode {
                 }
                 let action = super::access::AccessAction { action: a.action, data: a.data.clone(), sub: a.sub };
                 let input = crate::runtime::access::text::selection_input(&kept.ime.text_runs, &action);
-                kept.queue.push(input.unwrap_or(NodeInput::Access(action)));
-                cx.request_build();
+                kept.take_input(cx, input.unwrap_or(NodeInput::Access(action)), true);
                 Handled::Yes
             }
             _ => Handled::No,
@@ -1090,6 +1127,9 @@ impl Element for ComponentNode {
         }
         let mut node = kept.access.clone()?;
         kept.resolve_relations(&mut node);
+        if let Some(instance) = &kept.instance {
+            instance.borrow().access_any(&mut node);
+        }
         // A collection's item takes its place in the set from the collection, unless its own access step set one.
         if node.position_in_set().is_none()
             && let Some(place) = kept.place()
@@ -1117,8 +1157,7 @@ impl ComponentNode {
         if cx.forwarded_from().is_some() {
             return match super::keys::take_driven(&kept.focus, k) {
                 Taken::Queue(input) => {
-                    kept.queue.push(input);
-                    cx.request_build();
+                    kept.take_input(cx, input, true);
                     Handled::Yes
                 }
                 _ => Handled::No,
@@ -1145,8 +1184,7 @@ impl ComponentNode {
             };
             match taken {
                 Taken::Queue(input) => {
-                    kept.queue.push(input);
-                    cx.request_build();
+                    kept.take_input(cx, input, true);
                     return Handled::Yes;
                 }
                 Taken::Held => return Handled::Yes,
@@ -1160,8 +1198,7 @@ impl ComponentNode {
         if kept.scroll_owner
             && let Some(input) = super::keys::scroll_move(cx, k)
         {
-            kept.queue.push(input);
-            cx.request_build();
+            kept.take_input(cx, input, true);
             return Handled::Yes;
         }
         super::focus::trap_tab(kept, false, cx, k)
@@ -1177,6 +1214,7 @@ impl ComponentNode {
                 let start = PressStart::new(pos, p.button, cx.time(), clicks);
                 kept.press = Some(start);
                 kept.press_part = part;
+                kept.press_on_lead = kept.on_lead;
                 start
             }
             _ => kept.press.unwrap_or_else(|| PressStart::new(pos, p.button, cx.time(), 1)),
@@ -1188,7 +1226,8 @@ impl ComponentNode {
                     tip.pressed(cx);
                 }
             }
-            Gesture::DragStart { .. } if kept.drag.is_some() => {
+            // A band row's own press is its collection's: a drag of it is the collection's reorder or marquee.
+            Gesture::DragStart { .. } if kept.drag.is_some() && !(part == 0 && kept.press_to.is_some()) => {
                 let tokens = cx.env().tokens;
                 let tokens = tokens.get(cx);
                 if let Some(source) = &kept.drag {
@@ -1198,6 +1237,17 @@ impl ComponentNode {
             // The session moves the preview; the source does not run per move.
             Gesture::Drag { .. } if kept.drag_session => return,
             _ => {}
+        }
+        // A band row holds the presses on its own shape and hands every phase on to its collection, whose instance
+        // takes them; the row itself does not run for them.
+        if part == 0
+            && let Some(collection) = kept.press_to
+        {
+            if matches!(p.gesture, Gesture::Up { .. } | Gesture::Cancel(_)) {
+                kept.press = None;
+            }
+            cx.forward_as(collection, Event::Pointer(*p));
+            return;
         }
         DescendantWatch::note(kept, cx, p, part);
         if super::sweep::on_pointer(self.tag, kept, cx, p) {
@@ -1212,10 +1262,7 @@ impl ComponentNode {
             }
             Gesture::DragStart { .. } | Gesture::Drag { .. } | Gesture::LongPress => true,
         };
-        kept.queue.push(NodeInput::Pointer { gesture: p.gesture, pos, button: p.button, mods: p.mods, part, start });
-        if marks {
-            cx.request_build();
-        }
+        kept.take_input(cx, NodeInput::Pointer { gesture: p.gesture, pos, button: p.button, mods: p.mods, part, start }, marks);
     }
 }
 

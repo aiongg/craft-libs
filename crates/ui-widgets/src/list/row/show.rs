@@ -10,7 +10,7 @@ use super::trailing::{HostedSize, TrailingFace, TrailingItem, TrailingPart, belo
 use super::{HueTarget, ListRow, RowDragSpot, RowInk};
 use crate::contract::{
     Access, Bind, Component, Cx, DragPreview, Focus as _, MeasureCx, Name, OpenChange, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowExtent,
-    RowPressed, Sizing, Styled as _, WordSetCx as _,
+    Sizing, Styled as _, WordSetCx as _,
 };
 use crate::controls::disclosure::Disclosure;
 use crate::display::Progress;
@@ -429,9 +429,8 @@ impl Component for ListRow<'_> {
                     self.menu = Some(cx.part(key).rect);
                 } else {
                     let clicks = part_clicks(source, cx.part(key).press.phase);
-                    let was_lead = match (source, &self.pressed) {
-                        (FireSource::Pointer, Some(RowPressed::Part { was_lead, .. })) => *was_lead,
-                        (FireSource::Pointer, _) => false,
+                    let was_lead = match source {
+                        FireSource::Pointer => cx.core.pressed_on_lead(),
                         _ => true,
                     };
                     self.event = Some(RowEvent::Trailing { part: *part, mods: part_mods(cx, key, source), clicks, was_lead, source });
@@ -834,7 +833,7 @@ impl ListRow<'_> {
         self.closed_toggles.contains(&toggle.column)
     }
 
-    /// The parts of the row's toggle cells: their flags, held state, inactive state and tooltip with the toggle's key.
+    /// The parts of the row's toggle cells: their flags, inactive state and tooltip with the toggle's key.
     fn toggle_parts(&self, placed: &Placed, cx: &mut PartsCx<'_, Self>) {
         for (at, cell) in &placed.toggles {
             let toggle = &self.toggles[*at];
@@ -858,12 +857,9 @@ impl ListRow<'_> {
                 }
                 (None, None) => None,
             };
-            let held = match &self.pressed {
-                Some(RowPressed::Cell(column)) => *column == toggle.column,
-                Some(RowPressed::Row) => toggle.row_press,
-                _ => false,
-            };
-            let part = cx.part(TOGGLE.at(*at as u64), shape).flags(flags).held(held).inactive(self.toggle_closed(toggle));
+            // The row node holds a press on its toggle cells and on its own area: the held look of a cell comes from
+            // the row's interaction, not a row fact.
+            let part = cx.part(TOGGLE.at(*at as u64), shape).flags(flags).inactive(self.toggle_closed(toggle));
             let _ = match tip {
                 Some(tip) => part.tooltip(tip),
                 None => part,

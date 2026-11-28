@@ -10,7 +10,7 @@
 use super::toggle::ToggleCell;
 use super::view::DocumentRows;
 use super::words::ListWords;
-use crate::contract::{Common, OpenChange, RowExtent, RowHeight, RowPressed, RowState, Show, Versioned};
+use crate::contract::{Common, OpenChange, RowExtent, RowHeight, RowState, Show, Versioned};
 use crate::primitives::{ContentPainterCx, HAlign, IconSpec, Span, TextRun};
 use crate::runtime::env::Label;
 use crate::style::DataColor;
@@ -352,9 +352,6 @@ pub struct ListRow<'a> {
     pub(super) clipped: bool,
     /// The rename editor replaces the label; `state` sets it from the collection's row state.
     pub(super) renaming: bool,
-    /// Where the collection holds a press on the row, from its row state: the toggle cell it acts on shows it.
-    #[key(skip)]
-    pub(super) pressed: Option<RowPressed>,
     /// The collection asked for this row's menu and it is open, from its row state: a revealed part stays shown.
     pub(super) menu_open: bool,
     /// The parts that drag instead of the row, each with what starts its drag session.
@@ -530,7 +527,6 @@ impl<'a> ListRow<'a> {
             highlight: false,
             clipped: false,
             renaming: false,
-            pressed: None,
             menu_open: false,
             drags: Vec::new(),
             cursors: Vec::new(),
@@ -648,12 +644,10 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// The row state the collection gives the item: the rename editor, the stripe, the app's mark and the press the
-    /// collection holds on the row.
+    /// The row state the collection gives the item: the rename editor, the stripe, the app's mark and the open menu.
     #[must_use]
     pub fn state(mut self, row: RowState) -> Self {
         self.renaming = row.renaming;
-        self.pressed = row.pressed;
         self.menu_open |= row.menu_open;
         self.striped = row.striped;
         self.highlight |= row.emphasized;

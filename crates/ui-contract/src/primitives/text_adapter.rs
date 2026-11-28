@@ -382,38 +382,10 @@ fn walk(core: &mut CxCore<'_>, state: &mut TextState, input: &AdapterIn<'_>, tex
                 None
             }
             NodeInput::Pointer { gesture, pos, button, mods, part, .. } if input.pointer && part == input.part_id => {
-                let at = pos + node_origin;
-                let Some(placed) = state.placed.clone() else { continue };
-                match gesture {
-                    Gesture::Down { clicks } => {
-                        let selection = state.edit.selection();
-                        // A secondary press inside the selection keeps it for the edit menu it opens, as native
-                        // fields do.
-                        let inside = {
-                            let hit = placed.layout.to_text(placed.geometry(&state.edit).hit(at));
-                            !selection.is_empty() && (selection.start..=selection.end).contains(&hit)
-                        };
-                        if button == PointerButton::Primary || !inside {
-                            state.edit.press(text, &placed.geometry(&state.edit), at, clicks, mods.shift && button == PointerButton::Primary);
-                            out.pointed = true;
-                        }
-                    }
-                    Gesture::DragStart { .. } | Gesture::Drag { .. } => {
-                        state.edit.drag(text, &placed.geometry(&state.edit), at, config);
-                        state.drag_at = Some(at);
-                        out.pointed = true;
-                    }
-                    Gesture::Up { click, .. } => {
-                        state.edit.release();
-                        state.drag_at = None;
-                        out.clicked |= click && button == PointerButton::Primary;
-                    }
-                    Gesture::Cancel(_) => {
-                        state.edit.release();
-                        state.drag_at = None;
-                    }
-                    Gesture::LongPress => {}
+                if state.placed.is_none() {
+                    continue;
                 }
+                pointer_edit(state, text, config, (gesture, button, mods, pos + node_origin), &mut out);
                 None
             }
             _ => None,
@@ -471,6 +443,158 @@ fn walk(core: &mut CxCore<'_>, state: &mut TextState, input: &AdapterIn<'_>, tex
     out
 }
 
+/// A press phase on the text part at `at` (window coordinates), read against the layout the last placing left
+/// (`TextState::placed`, which the caller checked is there).
+fn pointer_edit(
+    state: &mut TextState,
+    text: &mut String,
+    config: &EditConfig,
+    (gesture, button, mods, at): (Gesture, PointerButton, Mods, Pos2),
+    out: &mut Walked,
+) {
+    let Some(placed) = state.placed.clone() else { return };
+    match gesture {
+        Gesture::Down { clicks } => {
+            let selection = state.edit.selection();
+            // A secondary press inside the selection keeps it for the edit menu it opens, as native fields do.
+            let inside = {
+                let hit = placed.layout.to_text(placed.geometry(&state.edit).hit(at));
+                !selection.is_empty() && (selection.start..=selection.end).contains(&hit)
+            };
+            if button == PointerButton::Primary || !inside {
+                state.edit.press(text, &placed.geometry(&state.edit), at, clicks, mods.shift && button == PointerButton::Primary);
+                out.pointed = true;
+            }
+        }
+        Gesture::DragStart { .. } | Gesture::Drag { .. } => {
+            state.edit.drag(text, &placed.geometry(&state.edit), at, config);
+            state.drag_at = Some(at);
+            out.pointed = true;
+        }
+        Gesture::Up { click, .. } => {
+            state.edit.release();
+            state.drag_at = None;
+            out.clicked |= click && button == PointerButton::Primary;
+        }
+        Gesture::Cancel(_) => {
+            state.edit.release();
+            state.drag_at = None;
+        }
+        Gesture::LongPress => {}
+    }
+}
+
+/// A primary press phase the editor instance takes as it arrives, at `at` (window coordinates).
+pub(crate) fn pointer_at(state: &mut TextState, text: &mut String, config: &EditConfig, phase: (Gesture, PointerButton, Mods, Pos2)) {
+    pointer_edit(state, text, config, phase, &mut Walked::default());
+}
+
+/// What placing the text part needs: the frame's services and the part's look, as the run or the editor instance's
+/// paint has them.
+pub(crate) struct PlaceIn<'a> {
+    pub services: &'a dyn Services,
+    pub env: &'a crate::runtime::env::Env,
+    pub rect: Rect,
+    pub options: &'a TextOptions,
+    pub rtl: bool,
+    pub ink: Color32,
+    pub placeholder: Option<&'a str>,
+    pub enabled: bool,
+    pub focused: bool,
+    /// The width of the preedit underline.
+    pub underline: f32,
+    /// The caret blinks (the motion setting allows it).
+    pub blinks: bool,
+    /// The caret goes into view: it moved, the text changed, the pointer moved it or the app placed it. Otherwise
+    /// the scroll stays where a wheel put it.
+    pub reveal: bool,
+    /// The text changed: the caret's blink starts again, as it does when the caret moves.
+    pub edited: bool,
+    /// The frame time, which a caret move restarts the blink from.
+    pub now: f64,
+}
+
+/// The placed text part.
+pub(crate) struct Placement {
+    pub layout: TextLayout,
+    /// What the node paints for the part, in window coordinates.
+    pub paint: EditPaint,
+    /// The caret in window coordinates, while focused.
+    pub caret: Option<Rect>,
+    /// The window y of the first row's baseline; `None` while the text is empty.
+    pub baseline: Option<f32>,
+    /// A drag selects past the view's edge: the caller wakes the next frame so it scrolls on.
+    pub wake: bool,
+}
+
+/// Lays out `base` as the part shows it (masked, with the composition at the caret), scrolls the caret into view
+/// when `input.reveal`, and records where the text lies (`TextState::placed`) for the next pointer input.
+pub(crate) fn place(state: &mut TextState, base: &str, config: &EditConfig, input: &PlaceIn<'_>) -> Placement {
+    let options = input.options;
+    let tokens = &input.env.tokens;
+    let shown = state.edit.shown(base, config);
+    let wrap = if config.multiline { Wrap::Wrap } else { Wrap::Line };
+    let align = if options.centred {
+        crate::primitives::HAlign::Center
+    } else if options.end_aligned {
+        crate::primitives::HAlign::End
+    } else {
+        crate::primitives::HAlign::Start
+    };
+    let run_of =
+        |text: &str| TextRun::spans(vec![Span { mono: options.mono, ..Span::new(text.to_owned()) }]).role(options.role).wrap(wrap).align(align);
+    let fonts = input.services.fonts();
+    let text_env = super::text::TextEnv { tokens, direction: input.env.direction, ink: input.ink, fonts };
+    let layout = run_of(&shown.text).layout(input.services, &text_env, input.rect.width());
+    let edit_layout = Arc::new(EditLayout::new(layout.rt().clone(), layout.metrics(), &shown));
+    // A single line sits on the baseline of its control's line, whatever its face; several lines start at the top.
+    let size = layout.size();
+    let free = super::text::free_room_before(align, input.rtl);
+    let x = input.rect.min.x + ((input.rect.width() - size.x) * free).max(0.0);
+    let y = if config.multiline {
+        input.rect.min.y
+    } else {
+        super::text::line_baseline(input.services, &text_env, options.role, input.rect.center().y) - layout.first_baseline
+    };
+    let placed = Placed { layout: edit_layout, origin: Pos2::new(x, y), view: input.rect };
+    if input.reveal {
+        state.edit.reveal(&placed.geometry(&state.edit));
+    } else {
+        state.edit.scroll_by(Vec2::ZERO, &placed.geometry(&state.edit));
+    }
+    let wake = state.edit.selecting() && state.drag_at.is_some_and(|at| !input.rect.contains(at));
+    if input.edited || Some(state.edit.caret()) != state.caret {
+        state.edit.moved(input.now);
+    }
+    state.caret = Some(state.edit.caret());
+    // The placeholder shows while the text is empty and nothing composes; it is the faint text colour, the muted one
+    // on a quiet field and the disabled one when the field is off.
+    let colors = &tokens.color.text;
+    let placeholder = input.placeholder.filter(|_| shown.text.is_empty()).map(|hint| {
+        let color = match (input.enabled, options.look == crate::style::FieldLook::Quiet) {
+            (false, _) => colors.disabled,
+            (true, true) => colors.muted,
+            (true, false) => colors.faint,
+        };
+        run_of(hint).color(crate::style::StyleColor::new(crate::style::rgba_color(color))).layout(input.services, &text_env, input.rect.width())
+    });
+    let look = EditLook {
+        selection: tokens.color.accent.soft,
+        caret: colors.normal,
+        caret_width: CARET_WIDTH,
+        underline: craft_ui_rt::Rgba(input.ink.to_srgba_unmultiplied()),
+        underline_width: input.underline,
+        focused: input.focused,
+        blinks: input.blinks,
+    };
+    let geometry = placed.geometry(&state.edit);
+    let paint = state.edit.paint(placeholder.as_ref().map_or_else(|| layout.rt(), |hint| hint.rt()), &geometry, look);
+    let caret = paint.caret.map(|caret| caret.translate(paint.origin.to_vec2()));
+    state.placed = Some(placed);
+    let baseline = (!shown.text.is_empty()).then_some(y + layout.first_baseline);
+    Placement { layout, paint, caret, baseline, wake }
+}
+
 /// Runs the text part for one run.
 pub(crate) fn run(core: &mut CxCore<'_>, state: &mut TextState, input: AdapterIn<'_>) -> AdapterOut {
     let focused_before = input.focused;
@@ -521,82 +645,29 @@ pub(crate) fn run(core: &mut CxCore<'_>, state: &mut TextState, input: AdapterIn
     }
     escape(core, state, &input, &base, focused_before);
     let env = core.env.to_env();
-    let tokens = &env.tokens;
-    // Lay out the shown text: masked, with the composition at the caret.
-    let shown = state.edit.shown(&base, &config);
-    let wrap = if config.multiline { Wrap::Wrap } else { Wrap::Line };
-    let run_of = |text: &str| {
-        TextRun::spans(vec![Span { mono: options.mono, ..Span::new(text.to_owned()) }]).role(options.role).wrap(wrap).align(if options.centred {
-            crate::primitives::HAlign::Center
-        } else if options.end_aligned {
-            crate::primitives::HAlign::End
-        } else {
-            crate::primitives::HAlign::Start
-        })
-    };
-    let fonts = input.services.fonts();
-    let text_env = super::text::TextEnv { tokens, direction: env.direction, ink: input.ink, fonts };
-    let layout = run_of(&shown.text).layout(input.services, &text_env, input.rect.width());
-    let edit_layout = Arc::new(EditLayout::new(layout.rt().clone(), layout.metrics(), &shown));
-    // A single line sits on the baseline of its control's line, whatever its face; several lines start at the top.
-    let size = layout.size();
-    let free = super::text::free_room_before(
-        if options.centred {
-            crate::primitives::HAlign::Center
-        } else if options.end_aligned {
-            crate::primitives::HAlign::End
-        } else {
-            crate::primitives::HAlign::Start
-        },
-        input.rtl,
-    );
-    let x = input.rect.min.x + ((input.rect.width() - size.x) * free).max(0.0);
-    let y = if config.multiline {
-        input.rect.min.y
-    } else {
-        super::text::line_baseline(input.services, &text_env, options.role, input.rect.center().y) - layout.first_baseline
-    };
-    let placed = Placed { layout: edit_layout, origin: Pos2::new(x, y), view: input.rect };
     // The caret is revealed only when it moved, text changed or the app placed it, so a wheel that scrolled it out
     // of view stays where it put the text.
     let moved = Some(state.edit.caret()) != state.caret;
-    if input.caret_placed || edited || moved || walked.pointed {
-        state.edit.reveal(&placed.geometry(&state.edit));
-    } else {
-        state.edit.scroll_by(Vec2::ZERO, &placed.geometry(&state.edit));
-    }
-    if state.edit.selecting() && state.drag_at.is_some_and(|at| !input.rect.contains(at)) {
+    let place_in = PlaceIn {
+        services: input.services,
+        env: &env,
+        rect: input.rect,
+        options,
+        rtl: input.rtl,
+        ink: input.ink,
+        placeholder: input.placeholder,
+        enabled: input.enabled,
+        focused: input.focused,
+        underline: input.underline,
+        blinks: crate::runtime::motion::blinks(&core.env.motion()),
+        reveal: input.caret_placed || edited || moved || walked.pointed,
+        edited,
+        now: core.now(),
+    };
+    let Placement { layout, paint, caret, baseline, wake } = place(state, &base, &config, &place_in);
+    if wake {
         core.wake_at(core.now());
     }
-    let now = core.now();
-    if edited || moved {
-        state.edit.moved(now);
-    }
-    state.caret = Some(state.edit.caret());
-    // The placeholder shows while the text is empty and nothing composes; it is the faint text colour, the muted one
-    // on a quiet field and the disabled one when the field is off.
-    let colors = &tokens.color.text;
-    let placeholder = input.placeholder.filter(|_| shown.text.is_empty()).map(|hint| {
-        let color = match (input.enabled, options.look == crate::style::FieldLook::Quiet) {
-            (false, _) => colors.disabled,
-            (true, true) => colors.muted,
-            (true, false) => colors.faint,
-        };
-        run_of(hint).color(crate::style::StyleColor::new(crate::style::rgba_color(color))).layout(input.services, &text_env, input.rect.width())
-    });
-    let look = EditLook {
-        selection: tokens.color.accent.soft,
-        caret: colors.normal,
-        caret_width: CARET_WIDTH,
-        underline: craft_ui_rt::Rgba(input.ink.to_srgba_unmultiplied()),
-        underline_width: input.underline,
-        focused: input.focused,
-        blinks: crate::runtime::motion::blinks(&core.env.motion()),
-    };
-    let geometry = placed.geometry(&state.edit);
-    let paint = state.edit.paint(placeholder.as_ref().map_or_else(|| layout.rt(), |hint| hint.rt()), &geometry, look);
-    let caret = paint.caret.map(|caret| caret.translate(paint.origin.to_vec2()));
-    state.placed = Some(placed);
     let typing = input.focused && state.edit.preedit().is_none() && !input.read_only;
     if edited {
         state.draft = Some(base.clone());
@@ -614,7 +685,6 @@ pub(crate) fn run(core: &mut CxCore<'_>, state: &mut TextState, input: AdapterIn
         state.end = Some(End::Blur);
     }
     state.focused = input.focused || input.held;
-    let baseline = (!shown.text.is_empty()).then_some(y + layout.first_baseline);
     AdapterOut { layout, focused: input.focused, tab: walked.tab, clicked: walked.clicked, baseline, paint, caret, unhandled: walked.unhandled }
 }
 

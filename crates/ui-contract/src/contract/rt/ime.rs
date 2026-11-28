@@ -80,8 +80,6 @@ pub(crate) struct ImeKept {
     /// The text run sub-nodes the last access report wrote, for mapping a selection request back
     /// (`runtime::access::text`).
     pub(crate) text_runs: Vec<crate::runtime::access::text::Entry>,
-    /// The text part's engine paint (`craft_ui_rt::text_edit::EditPaint`), replayed by the node's paint.
-    pub(crate) edit: Option<craft_ui_rt::text_edit::EditPaint>,
 }
 
 impl ImeKept {
@@ -149,16 +147,16 @@ pub(crate) fn bounded(text: &str, cursor: usize, anchor: usize) -> Option<(Strin
     Some((text[start..end.max(hi)].to_owned(), cursor - start, anchor - start))
 }
 
-fn text(kept: &mut Kept, text: &str) {
-    kept.queue.push(NodeInput::Intent { intent: Intent::Text(std::sync::Arc::from(text)), horizontal: false, shift: false });
+fn text(kept: &mut Kept, cx: &mut EventCx<'_>, text: &str) {
+    kept.take_input(cx, NodeInput::Intent { intent: Intent::Text(std::sync::Arc::from(text)), horizontal: false, shift: false }, true);
 }
 
 /// A commit goes to the editor as input method input, so a commit queued as focus leaves (the focus already moved
 /// when the run reads it) still inserts: typed intents are a focused editor's only.
-fn commit(kept: &mut Kept, committed: &str) {
-    kept.queue.push(NodeInput::Ime(EditorInput::ImeCommit));
+fn commit(kept: &mut Kept, cx: &mut EventCx<'_>, committed: &str) {
+    kept.take_input(cx, NodeInput::Ime(EditorInput::ImeCommit), true);
     if !committed.is_empty() {
-        kept.queue.push(NodeInput::Ime(EditorInput::Text(std::sync::Arc::from(committed))));
+        kept.take_input(cx, NodeInput::Ime(EditorInput::Text(std::sync::Arc::from(committed))), true);
     }
 }
 
@@ -167,7 +165,7 @@ pub(crate) fn event(text_input: bool, kept: &mut Kept, cx: &mut EventCx<'_>, ev:
     match ev {
         Event::ImePreedit { text, cursor } if text_input => {
             kept.ime.preedit = (!text.is_empty()).then(|| text.clone());
-            kept.queue.push(NodeInput::Ime(EditorInput::preedit(text.as_str(), cursor.clone())));
+            kept.take_input(cx, NodeInput::Ime(EditorInput::preedit(text.as_str(), cursor.clone())), true);
         }
         Event::ImeCommit(committed) if text_input => {
             // An empty commit with nothing marked inserts nothing and replaces no selection.
@@ -175,18 +173,17 @@ pub(crate) fn event(text_input: bool, kept: &mut Kept, cx: &mut EventCx<'_>, ev:
                 return Handled::Yes;
             }
             kept.ime.preedit = None;
-            commit(kept, committed);
+            commit(kept, cx, committed);
         }
         Event::Paste(pasted) if kept.focus.stop.as_ref().is_some_and(|keys| keys.owner == craft_behavior::OwnerClass::Text) => {
-            kept.queue.push(NodeInput::Paste(std::sync::Arc::from(pasted.as_str())));
+            kept.take_input(cx, NodeInput::Paste(std::sync::Arc::from(pasted.as_str())), true);
         }
         Event::Text(typed) | Event::Paste(typed) => {
             let Some(Intent::Text(typed)) = super::keys::text_intent(kept.focus.stop.as_ref(), typed) else { return Handled::No };
-            text(kept, &typed);
+            text(kept, cx, &typed);
         }
         _ => return Handled::No,
     }
-    cx.request_build();
     Handled::Yes
 }
 
@@ -194,8 +191,7 @@ pub(crate) fn event(text_input: bool, kept: &mut Kept, cx: &mut EventCx<'_>, ev:
 /// platform's session and drops its late events.
 pub(crate) fn focus_left(kept: &mut Kept, cx: &mut EventCx<'_>) {
     if let Some(preedit) = kept.ime.preedit.take() {
-        commit(kept, &preedit);
-        cx.request_build();
+        commit(kept, cx, &preedit);
     }
 }
 
@@ -203,9 +199,8 @@ pub(crate) fn focus_left(kept: &mut Kept, cx: &mut EventCx<'_>) {
 /// so the run applies the commit, then the press, and the platform's composition ends.
 pub(crate) fn pressed(kept: &mut Kept, cx: &mut EventCx<'_>) {
     if let Some(preedit) = kept.ime.preedit.take() {
-        commit(kept, &preedit);
+        commit(kept, cx, &preedit);
         cx.interrupt_ime();
-        cx.request_build();
     }
 }
 

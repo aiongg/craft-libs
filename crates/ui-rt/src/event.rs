@@ -430,6 +430,17 @@ impl EventCx<'_> {
         self.rt.interrupt_ime(node);
     }
 
+    /// The node's retained instance queued an output: the owner's next build reaches the node and its `show()` returns
+    /// the output without running the node's hooks ([`crate::InlineState::deliver`]).
+    pub fn request_delivery(&mut self) {
+        self.rt.tree.mark_deliver(self.node);
+    }
+
+    /// Repaints `node` alone: an instance redraws the child node that shows its own content.
+    pub fn request_paint_of(&mut self, node: NodeId) {
+        self.rt.tree.mark_paint(node);
+    }
+
     /// For changes to the node's `Local` that no cell tracks.
     pub fn request_build(&mut self) {
         self.rt.tree.mark_build(self.node);

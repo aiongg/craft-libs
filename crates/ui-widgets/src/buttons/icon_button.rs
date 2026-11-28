@@ -203,8 +203,11 @@ impl Component for IconButton<'_> {
         if self.press_focus == PressFocus::Keep { sense | Sense::KEEP_FOCUS } else { sense }
     }
 
+    /// Its presses and keys are resolved as they arrive ([`ButtonInstance`](crate::contract::ButtonInstance)): a
+    /// press runs nothing, and a click reaches `finish` as the delivery's activation.
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         cx.join_roving();
+        cx.button_instance();
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {

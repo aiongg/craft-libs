@@ -100,6 +100,10 @@ pub(crate) trait ShapeHooks<C: Component> {
     /// Step 9, after the component's `update`.
     fn updated(&mut self, _comp: &mut C, _cx: &mut super::Cx<'_, C>) {}
 
+    /// The shape's part of a delivery: after the component's `delivered`, before the apply step. In a delivery visit
+    /// the settled `Cx` carries the delivered inputs (`Cx::input`, the press phase); a run takes them in its own steps.
+    fn delivered(&mut self, _comp: &mut C, _cx: &mut super::Cx<'_, C>) {}
+
     /// Step 11, after the value step's apply. True when it wrote through the component's binding (a collection's
     /// selection), so the node keeps the key of the written value.
     fn apply(&mut self, _comp: &mut C, _cx: &mut super::Cx<'_, C>) -> bool {
@@ -266,6 +270,7 @@ pub(crate) fn core_for<'a>(
         focus: Default::default(),
         lent: Default::default(),
         activation: None,
+        activation_rule: Default::default(),
         injected: None,
         keep_open: false,
         part_clicked: false,
@@ -305,7 +310,7 @@ pub(crate) fn core_for<'a>(
         text_invalid: false,
         text_unparsed: None,
         text_takes_pointer: false,
-        edit_paint: None,
+        text_read: std::cell::Cell::new(false),
         grid: crate::runtime::access::GridPlace::default(),
         escape_to_list: false,
         text_access: RefCell::new(None),
@@ -313,6 +318,9 @@ pub(crate) fn core_for<'a>(
         submitted: false,
         escaped: false,
         row: None,
+        instance: None,
+        delivered: Vec::new(),
+        press_on_lead: false,
         popups,
         run,
     }

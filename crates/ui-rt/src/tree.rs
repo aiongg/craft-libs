@@ -22,6 +22,10 @@ impl Dirty {
     /// On an inline node: a node it owns, directly or further down, carries `BUILD`, so the build
     /// of its owner must reach it.
     pub(crate) const PATH: Dirty = Dirty(8);
+    /// On an inline node: its retained instance queued an output for the next build of its owner, which reaches the
+    /// node and hands the output to its `show()` without running the node's hooks
+    /// ([`crate::EventCx::request_delivery`]).
+    pub(crate) const DELIVER: Dirty = Dirty(16);
 
     pub(crate) fn has(self, d: Dirty) -> bool {
         self.0 & d.0 != 0
@@ -231,7 +235,29 @@ impl Tree {
             return;
         }
         n.dirty.insert(Dirty::BUILD);
-        let mut owner = n.owner;
+        let owner = n.owner;
+        self.mark_path(owner);
+    }
+
+    /// Queues a delivery to the inline node `id`: it takes `DELIVER`, each inline owner above it takes `PATH`, and the
+    /// build is queued on the first owner that can run, as [`Tree::mark_build`] does. The node itself is not marked to
+    /// build: its owner's build reaches it and its `show()` takes the output. A node that is not inline builds instead.
+    pub(crate) fn mark_deliver(&mut self, id: NodeId) {
+        let Some(n) = self.nodes.get_mut(&id) else { return };
+        if n.is_fixed() {
+            return;
+        }
+        if !n.inline || n.owner.is_none() {
+            self.mark_build(id);
+            return;
+        }
+        n.dirty.insert(Dirty::DELIVER);
+        let owner = n.owner;
+        self.mark_path(owner);
+    }
+
+    /// Marks `owner` and the inline owners above it `PATH` and queues the build of the first that can run.
+    fn mark_path(&mut self, mut owner: Option<NodeId>) {
         while let Some(o) = owner {
             let Some(n) = self.nodes.get_mut(&o) else { return };
             if !n.inline {

@@ -27,7 +27,6 @@ fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body
         toggle_keys: Vec::new(),
         closed_toggles: Vec::new(),
         aligns: Vec::new(),
-        pressed: None,
         menu_open: false,
         toggle_nodes: Vec::new(),
     };
@@ -108,6 +107,7 @@ mod output;
 mod press;
 mod rename;
 mod reveal;
+pub(crate) mod toggle_press;
 
 /// The rows the item step builds in a pass and where it puts them: what `PartsCx::rect_of`, `offset` and `rows_view`
 /// read.
@@ -317,8 +317,6 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     page_reveal: Option<usize>,
     /// The row this pass scrolls into view, placed before the rows are built (`place_reveal`).
     revealing: Option<usize>,
-    /// The row the collection's own press is held on this pass, and where on it.
-    pressed: Option<(usize, crate::contract::collection::RowPressed)>,
     /// The rows above and below each edge-press band declared this run, by the band's part index.
     edges: Vec<(C::Key, C::Key)>,
     /// The item rows that declare their `ROW` part this pass: the hash of the row's key, the row and its rect in the
@@ -399,7 +397,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             revealing: None,
             lead_at_read: None,
             renaming_at_read: None,
-            pressed: None,
             edges: Vec::new(),
             row_parts: Vec::new(),
             member_looks: Vec::new(),
