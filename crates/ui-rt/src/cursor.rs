@@ -189,6 +189,7 @@ impl Runtime {
                 if let Some(l) = self.tree.nodes.get_mut(&layer) {
                     l.children.push(node);
                 }
+                self.access_dirty(node);
                 if pointer.confined {
                     self.stack_confined(layer, node, owner);
                 }
@@ -263,6 +264,7 @@ impl Runtime {
         }
         l.children.remove(from);
         l.children.insert(target, node);
+        self.access_path(layer);
         self.tree.mark_paint(layer);
     }
 

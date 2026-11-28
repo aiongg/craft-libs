@@ -101,13 +101,18 @@ impl Renderer for RecordingRenderer {
             removed: changes.removed.clone(),
             full: changes.full,
         };
-        frame.walk(|d| {
+        // The stats count what a renderer that keeps its pixels does with this damage; the recording keeps every list
+        // that paints, so a test can read the whole frame.
+        let seen = &mut self.seen;
+        stats.visited = frame.walk(damage, |d| {
             stats.draws += 1;
-            if self.seen.insert((d.node, d.part), d.version) == Some(d.version) {
+            if seen.insert((d.node, d.part), d.version) == Some(d.version) {
                 stats.reused += 1;
             } else {
                 stats.prepared += 1;
             }
+        });
+        frame.walk(&[Rect::from_min_size(Pos2::ZERO, frame.viewport())], |d| {
             out.draws.push(RecordedDraw {
                 node: d.node,
                 part: d.part,

@@ -30,8 +30,8 @@ struct Table {
     /// Nodes whose access node named an `Id` the map did not have, by that `Id`.
     waiting: HashMap<u64, SmallVec<[NodeId; 2]>>,
     /// The place in its set of each item a collection shows as a node of its own, by the item's `Id`: the collection
-    /// sets it (`set_place`) and the item's access node takes it when ui-rt builds it, so a move in the set rebuilds
-    /// the item's access node and runs nothing.
+    /// sets it (`set_place`) and the item's access node takes it when ui-rt builds it, so a move in the set patches
+    /// the item's kept access node and runs nothing.
     places: HashMap<u64, SetPosition>,
 }
 
@@ -157,8 +157,8 @@ pub(crate) fn id_of(cx: &BuildCx<'_>, node: NodeId) -> Option<Id> {
 }
 
 /// Sets the place in its set of the item `id`, which a collection shows as a node of its own, before the item is
-/// shown: a move rebuilds the item's access node in this frame (when the node exists) and runs nothing. The place
-/// leaves the map with the item's node.
+/// shown: a move patches the item's kept access node in this frame (when the node exists) and runs nothing. The
+/// place leaves the map with the item's node.
 pub(crate) fn set_place(cx: &mut BuildCx<'_>, id: Id, place: SetPosition) {
     let Some(ids) = cx.provided::<NodeIds>() else { return };
     let node = {
@@ -170,7 +170,7 @@ pub(crate) fn set_place(cx: &mut BuildCx<'_>, id: Id, place: SetPosition) {
         table.nodes.get(&id.value()).copied()
     };
     if let Some(node) = node {
-        cx.request_access_of(node);
+        cx.patch_access_of(node);
     }
 }
 

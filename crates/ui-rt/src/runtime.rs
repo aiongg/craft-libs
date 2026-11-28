@@ -13,10 +13,10 @@ use crate::display::{ImageStore, Media, SurfaceKey};
 use crate::drag::{DragInfo, Session};
 use crate::element::{Element, ElementBox, InlineRoot};
 use crate::event::CloseReason;
-use crate::frame::{FrameTree, merge_damage, node_damage, parent_space};
+use crate::frame::{FrameTree, mark_ink, merge_damage, node_damage, parent_space, update_ink};
 use crate::geom::{Margin, is_empty};
 use crate::gesture::WheelOptions;
-use crate::id::{IdMap, NodeId, WindowId};
+use crate::id::{IdMap, IdSet, NodeId, WindowId};
 use crate::input::{ClipboardRequest, Interact, InteractFact};
 use crate::layer::Layer;
 use crate::layout::{layout_pass, place_layers};
@@ -69,6 +69,14 @@ pub struct FrameReport {
     pub item_fns: u32,
     /// Texts the engine shaped: layouts asked for that the runtime's text cache did not hold.
     pub text_layouts: u32,
+    /// Nodes the access updates visited: the paths to nodes with work, and the subtrees of nodes
+    /// whose place, size or clip changed.
+    pub access_visits: u32,
+    /// Access nodes the updates asked their elements for again ([`crate::Element::access`]).
+    pub access_rebuilds: u32,
+    /// Kept access nodes the updates patched in place (a move's transform, an item's place in its
+    /// set) and that changed.
+    pub access_patches: u32,
 }
 
 #[derive(Default)]
@@ -83,6 +91,9 @@ pub(crate) struct Counters {
     pub(crate) kept: u32,
     pub(crate) band_rows: u32,
     pub(crate) item_fns: u32,
+    pub(crate) access_visits: u32,
+    pub(crate) access_rebuilds: u32,
+    pub(crate) access_patches: u32,
 }
 
 /// The cells every window shares.
@@ -945,6 +956,9 @@ impl Runtime {
         report.kept = self.counters.kept;
         report.band_rows = self.counters.band_rows;
         report.item_fns = self.counters.item_fns;
+        report.access_visits = self.counters.access_visits;
+        report.access_rebuilds = self.counters.access_rebuilds;
+        report.access_patches = self.counters.access_patches;
         self.tree.build_q.extend(held);
         report
     }
@@ -1038,12 +1052,22 @@ impl Runtime {
         let tree = &mut self.tree;
         for &id in &w.changes.repainted {
             node_damage(tree, id, viewport, false, &mut w.damage);
+            mark_ink(tree, id);
         }
-        for &id in w.changes.moved.iter().chain(w.restyled.iter()) {
+        for &id in &w.changes.moved {
             node_damage(tree, id, viewport, true, &mut w.damage);
+            // A move keeps the node's own subtree ink (local coordinates) and changes its parent's.
+            if let Some(parent) = tree.nodes.get(&id).and_then(|n| n.parent) {
+                mark_ink(tree, parent);
+            }
+        }
+        for &id in &w.restyled {
+            node_damage(tree, id, viewport, true, &mut w.damage);
+            mark_ink(tree, id);
         }
         w.restyled.clear();
         w.changes.removed.retain(|id| !tree.nodes.contains_key(id));
+        update_ink(tree, w.root, w.changes.full);
         if w.changes.full {
             w.damage.clear();
             w.damage.push(Rect::from_min_size(emath::Pos2::ZERO, viewport));
@@ -1053,18 +1077,43 @@ impl Runtime {
 
     /// Marks `id`'s access node for a rebuild in its window's next update.
     pub(crate) fn access_dirty(&mut self, id: NodeId) {
+        self.access_work(id, |a| &mut a.dirty);
+    }
+
+    /// Asks `id`'s element to patch its kept access node in its window's next update
+    /// ([`crate::Element::patch_access`]).
+    pub(crate) fn access_patch(&mut self, id: NodeId) {
+        self.access_work(id, |a| &mut a.patch);
+    }
+
+    /// `id`'s offset, size or clip changed: the next update patches its bounds and transform and visits its subtree,
+    /// whose nodes may have come into view or left it.
+    pub(crate) fn access_deep(&mut self, id: NodeId) {
+        self.access_work(id, |a| &mut a.deep);
+    }
+
+    fn access_work(&mut self, id: NodeId, set: fn(&mut crate::access::AccessState) -> &mut IdSet) {
         if let Some(w) = self.tree.window_of(id).and_then(|w| self.windows.get_mut(&w))
             && w.access.enabled
         {
-            w.access.dirty.insert(id);
+            set(&mut w.access).insert(id);
+            crate::access::mark_path(&mut self.tree, id);
         }
     }
 
-    /// Records a node move for its window's renderer and damage.
+    /// The next access update visits `id` (its child list changed).
+    pub(crate) fn access_path(&mut self, id: NodeId) {
+        if self.tree.window_of(id).and_then(|w| self.windows.get(&w)).is_some_and(|w| w.access.enabled) {
+            crate::access::mark_path(&mut self.tree, id);
+        }
+    }
+
+    /// Records a node move for its window's renderer, damage and access update.
     pub(crate) fn note_moved(&mut self, id: NodeId) {
         if let Some(w) = self.tree.window_of(id).and_then(|w| self.windows.get_mut(&w)) {
             w.changes.moved.push(id);
         }
+        self.access_deep(id);
     }
 
     /// Drops `id` and everything under it, with what it put on layers and the cells they own.
@@ -1082,6 +1131,13 @@ impl Runtime {
                 && p.is_fixed()
             {
                 p.children.retain(|&c| c != id);
+            }
+            // The parent (still there for the subtree's top node) loses this node's ink and its access child.
+            if let Some(parent) = node.parent
+                && self.tree.nodes.contains_key(&parent)
+            {
+                mark_ink(&mut self.tree, parent);
+                self.access_path(parent);
             }
             self.forget_node(node.window, id);
             if let Some(w) = self.windows.get_mut(&node.window) {

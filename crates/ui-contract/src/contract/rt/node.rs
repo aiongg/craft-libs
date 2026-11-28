@@ -1090,6 +1090,15 @@ impl Element for ComponentNode {
         }
         Some(node)
     }
+
+    /// A move in its collection's set (`ids::set_place`): the item's kept node takes the new place, unless its own
+    /// access step set one or it has no node of its own.
+    fn patch_access(&self, kept: &Kept, node: &mut accesskit::Node) -> Option<bool> {
+        if kept.access.as_ref().is_none_or(|own| own.position_in_set().is_some()) {
+            return Some(false);
+        }
+        Some(super::access::patch_position(node, kept.place().as_ref()))
+    }
 }
 
 impl ComponentNode {

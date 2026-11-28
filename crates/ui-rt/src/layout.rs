@@ -142,6 +142,7 @@ pub(crate) fn layout_node(rt: &mut Runtime, text: &mut dyn TextEngine, id: NodeI
         node.frame.size = size;
         rt.tree.mark_paint(id);
         rt.access_dirty(id);
+        rt.access_deep(id);
     }
     size
 }

@@ -7,7 +7,8 @@
 //! and builds only the band rows on its path. Every count assertion is a relation between counts, never a time. A
 //! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
 //! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved. An edit
-//! visits each band row once.
+//! visits each band row once. An add patches the places of the rows in view on their kept access nodes instead of
+//! building them again.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -264,8 +265,10 @@ fn a_rename_committed_by_enter_leaves_no_editor_behind() {
 #[test]
 fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
-    // rects; their places in the set move on their access nodes alone. So the click runs the new row and no other.
+    // rects; their places in the set move on their kept access nodes, patched in place. So the click runs the new
+    // row and no other, and builds no access node of a row but the new one's.
     let mut runs = Vec::new();
+    let mut access = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
@@ -284,9 +287,13 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
         assert!(added.frame.rounds <= 2, "N={n}: the click and the panel's edit, no round for the moved rows: {added:?}");
         assert!(added.frame.runs < rows / 2, "N={n}: no row of the {rows} in the band runs but the new one: {added:?}");
+        assert!(added.frame.access_patches + 1 >= rows, "N={n}: the places of the {rows} rows in view are patched: {added:?}");
+        assert!(added.frame.access_rebuilds < rows / 2, "N={n}: no access node of a row that stays is built: {added:?}");
         runs.push(added.frame.runs);
+        access.push((added.frame.access_rebuilds, added.frame.access_patches));
     }
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
+    assert_eq!(access[0], access[1], "a footer click builds and patches the same access nodes at 20 and 600 layers");
 }
 
 /// The texts the text engine shaped in a click on `target` (hover, press and release, one step each) and the two

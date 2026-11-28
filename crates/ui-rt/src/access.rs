@@ -2,11 +2,17 @@
 //! without its own node is a generic container. A node's transform is its offset and its bounds
 //! are its own rect, so scrolling moves one transform and no row's node changes.
 //!
-//! An access node is rebuilt only when its node built, moved or resized, or asked for it
-//! ([`crate::EventCx::request_access`]). A frame's `TreeUpdate` holds the rebuilt nodes that
-//! differ from what was sent, nodes that came into view, parents whose child list changed, and
-//! the focus. Nodes outside every clip above them are absent, so rows out of view are not in the
-//! tree.
+//! An access node is rebuilt only when its node built or resized, came into view, or asked for it
+//! ([`crate::EventCx::request_access`]). A move patches the kept node's transform, and an owner's
+//! patch request ([`crate::BuildCx::patch_access_of`]: a collection item's place in its set) lets
+//! the element patch the kept node ([`crate::Element::patch_access`]); neither asks the element for
+//! a new node. A frame's `TreeUpdate` holds the rebuilt and patched nodes that differ from what was
+//! sent, nodes that came into view, parents whose child list changed, and the focus. Nodes outside
+//! every clip above them are absent, so rows out of view are not in the tree.
+//!
+//! An update visits only the paths to nodes with work: each node with work marks itself and the
+//! nodes above it (`below`), and a node whose offset, size or clip changed has its whole subtree
+//! visited, since what is in view under it may change. Every other node sends what it sent.
 
 use std::collections::HashMap;
 
@@ -28,6 +34,8 @@ pub(crate) struct AccessData {
     /// The node was in the last sent tree.
     included: bool,
     children: Vec<accesskit::NodeId>,
+    /// It or a node under it has work for the next update, which visits it.
+    below: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +50,12 @@ pub(crate) struct AccessState {
     pub(crate) enabled: bool,
     /// The next update sends the whole tree.
     pub(crate) full: bool,
+    /// Nodes whose element builds its access node again.
     pub(crate) dirty: IdSet,
+    /// Nodes whose element patches its kept access node ([`crate::Element::patch_access`]).
+    pub(crate) patch: IdSet,
+    /// Nodes whose offset, size or clip changed: their bounds and transform are patched and their subtree visited.
+    pub(crate) deep: IdSet,
     /// Sub-node id -> (owner node, key), for routing actions.
     pub(crate) subs: HashMap<u64, (NodeId, u64)>,
     /// Focus stop -> the item it reports as focused while it has focus.
@@ -61,6 +74,8 @@ impl AccessState {
         self.active.retain(|stop, item| *stop != id && *item != id);
         self.stands.retain(|owner, control| *owner != id && *control != id);
         self.dirty.remove(&id);
+        self.patch.remove(&id);
+        self.deep.remove(&id);
     }
 }
 
@@ -140,6 +155,8 @@ impl Default for AccessState {
             enabled: false,
             full: true,
             dirty: IdSet::default(),
+            patch: IdSet::default(),
+            deep: IdSet::default(),
             subs: HashMap::new(),
             active: IdMap::default(),
             stands: IdMap::default(),
@@ -152,7 +169,11 @@ impl Default for AccessState {
 impl AccessState {
     /// Work for the next frame: something to rebuild, or a full tree owed.
     pub(crate) fn pending(&self) -> bool {
-        self.enabled && (self.full || !self.dirty.is_empty() || self.announcer.pending())
+        self.enabled && (self.full || self.has_work() || self.announcer.pending())
+    }
+
+    fn has_work(&self) -> bool {
+        !(self.dirty.is_empty() && self.patch.is_empty() && self.deep.is_empty())
     }
 }
 
@@ -292,17 +313,31 @@ impl Runtime {
     pub(crate) fn update_access(&mut self, window: WindowId) -> u32 {
         let Some(w) = self.windows.get_mut(&window) else { return 0 };
         let dirty = std::mem::take(&mut w.access.dirty);
+        let patch = std::mem::take(&mut w.access.patch);
+        let deep = std::mem::take(&mut w.access.deep);
         if !w.access.enabled || !self.tree.nodes.contains_key(&w.app_root) {
             return 0;
         }
         let full = w.access.full;
         let (root, viewport) = (w.root, w.viewport);
         let mut out = Vec::new();
-        if full || !dirty.is_empty() || !w.changes.moved.is_empty() {
-            let moved: IdSet = w.changes.moved.iter().copied().collect();
-            let mut walk = Walk { window, full, dirty: &dirty, moved: &moved, status: status_id(window), out: &mut out };
+        if full || !(dirty.is_empty() && patch.is_empty() && deep.is_empty()) {
+            let mut walk = Walk {
+                window,
+                full,
+                dirty: &dirty,
+                patch: &patch,
+                deep: &deep,
+                status: status_id(window),
+                out: &mut out,
+                count: AccessCount::default(),
+            };
             let mut kids = AccessIds::new();
-            self.walk_access(root, Vec2::ZERO, Rect::from_min_size(Pos2::ZERO, viewport), true, &mut walk, &mut kids);
+            self.walk_access(root, Vec2::ZERO, Rect::from_min_size(Pos2::ZERO, viewport), true, full, &mut walk, &mut kids);
+            let count = walk.count;
+            self.counters.access_visits += count.visits;
+            self.counters.access_rebuilds += count.rebuilds;
+            self.counters.access_patches += count.patches;
         }
         let focus = self.access_focus(window);
         let Some(w) = self.windows.get_mut(&window) else { return 0 };
@@ -340,16 +375,37 @@ impl Runtime {
 
     /// Visits `id`'s subtree and appends the access ids it contributes to its parent's children
     /// to `kids`: its own when it is in the tree, or, for a layer node (which has no access node),
-    /// those of its children.
-    fn walk_access(&mut self, id: NodeId, parent_origin: Vec2, parent_clip: Rect, parent_included: bool, walk: &mut Walk<'_>, kids: &mut AccessIds) {
+    /// those of its children. With `deep` (a full update, or a node above whose place, size, clip or
+    /// inclusion changed) every node under `id` is visited; otherwise only the nodes on a path to
+    /// work (`below`), and each other child adds what it sent.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_access(
+        &mut self,
+        id: NodeId,
+        parent_origin: Vec2,
+        parent_clip: Rect,
+        parent_included: bool,
+        deep: bool,
+        walk: &mut Walk<'_>,
+        kids: &mut AccessIds,
+    ) {
         let Some(n) = self.tree.nodes.get(&id) else {
             return;
         };
+        if !deep && !n.access.below {
+            self.sent_ids(id, kids);
+            return;
+        }
+        walk.count.visits += 1;
         let origin = parent_origin + n.frame.offset;
         if let NodeRole::Layer(_) = n.role {
+            let deep = deep || walk.deep.contains(&id);
             let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
             for child in children {
-                self.walk_access(child, origin, parent_clip, parent_included, walk, kids);
+                self.walk_access(child, origin, parent_clip, parent_included, deep, walk, kids);
+            }
+            if let Some(n) = self.tree.nodes.get_mut(&id) {
+                n.access.below = false;
             }
             return;
         }
@@ -359,27 +415,47 @@ impl Runtime {
         let included = parent_included && visible;
         let was = n.access.included;
         if !included && !was {
+            if let Some(n) = self.tree.nodes.get_mut(&id) {
+                n.access.below = false;
+            }
             return;
         }
         let clip = match n.frame.clip {
             Some(c) => parent_clip.intersect(c.rect.translate(origin)),
             None => parent_clip,
         };
+        let placed = walk.deep.contains(&id);
         let mut changed = false;
-        if included && (walk.full || !was || walk.dirty.contains(&id) || walk.moved.contains(&id) || n.access.node.is_none()) {
-            changed = self.rebuild_access(walk.window, id);
+        if included {
+            if walk.full || !was || walk.dirty.contains(&id) || n.access.node.is_none() {
+                changed = self.rebuild_access(walk.window, id);
+                walk.count.rebuilds += 1;
+            } else if placed || walk.patch.contains(&id) {
+                match self.patch_access(id, walk.patch.contains(&id)) {
+                    Some(patched) => {
+                        changed = patched;
+                        walk.count.patches += u32::from(patched);
+                    }
+                    None => {
+                        changed = self.rebuild_access(walk.window, id);
+                        walk.count.rebuilds += 1;
+                    }
+                }
+            }
         }
 
+        let deep = deep || placed || included != was;
         let children: SmallVec<[NodeId; 16]> = self.tree.nodes.get(&id).map(|n| n.children.iter().copied().collect()).unwrap_or_default();
         let mut own_kids = AccessIds::new();
         for child in children {
-            self.walk_access(child, origin, clip, included, walk, &mut own_kids);
+            self.walk_access(child, origin, clip, included, deep, walk, &mut own_kids);
         }
 
         let Some(n) = self.tree.nodes.get_mut(&id) else {
             return;
         };
         let data = &mut n.access;
+        data.below = false;
         data.included = included;
         if !included {
             return;
@@ -408,6 +484,39 @@ impl Runtime {
         kids.push(id.access_id());
     }
 
+    /// The access ids `id` added to its parent's children in the last sent tree, for a node the
+    /// update does not visit.
+    fn sent_ids(&self, id: NodeId, kids: &mut AccessIds) {
+        let Some(n) = self.tree.nodes.get(&id) else { return };
+        if let NodeRole::Layer(_) = n.role {
+            for &child in &n.children {
+                self.sent_ids(child, kids);
+            }
+        } else if n.access.included {
+            kids.push(id.access_id());
+        }
+    }
+
+    /// Patches `id`'s kept access node in place: its bounds and transform, and, with `element`
+    /// (its owner asked, [`crate::BuildCx::patch_access_of`]), what the element patches. Returns
+    /// whether the node changed, or `None` when nothing is kept or the element cannot patch it.
+    fn patch_access(&mut self, id: NodeId, element: bool) -> Option<bool> {
+        let n = self.tree.nodes.get_mut(&id)?;
+        let mut node = n.access.node.take()?;
+        let mut changed = place_access(&mut node, n.frame.size, n.frame.offset);
+        if element {
+            match n.element.as_ref().and_then(|e| e.patch_access(&mut node)) {
+                Some(patched) => changed |= patched,
+                None => {
+                    n.access.node = Some(node);
+                    return None;
+                }
+            }
+        }
+        n.access.node = Some(node);
+        Some(changed)
+    }
+
     /// Asks the element for its access node; returns whether it differs from the last one.
     fn rebuild_access(&mut self, window: WindowId, id: NodeId) -> bool {
         let Runtime { tree, store, windows, .. } = self;
@@ -428,10 +537,7 @@ impl Runtime {
         }
         let role = if n.role == NodeRole::WindowRoot { Role::Window } else { Role::GenericContainer };
         let mut node = own.unwrap_or_else(|| Node::new(role));
-        node.set_bounds(to_ak(Rect::from_min_size(Pos2::ZERO, n.frame.size)));
-        if n.frame.offset != Vec2::ZERO {
-            node.set_transform(Affine::translate((f64::from(n.frame.offset.x), f64::from(n.frame.offset.y))));
-        }
+        place_access(&mut node, n.frame.size, n.frame.offset);
         for s in &subs {
             access.subs.insert(sub_id(id, s.key).0, (id, s.key));
         }
@@ -504,9 +610,47 @@ struct Walk<'a> {
     window: WindowId,
     full: bool,
     dirty: &'a IdSet,
-    moved: &'a IdSet,
+    patch: &'a IdSet,
+    deep: &'a IdSet,
     status: accesskit::NodeId,
     out: &'a mut Vec<(accesskit::NodeId, Node)>,
+    count: AccessCount,
+}
+
+/// What one update did, for the frame's report.
+#[derive(Clone, Copy, Default)]
+struct AccessCount {
+    visits: u32,
+    rebuilds: u32,
+    patches: u32,
+}
+
+/// Writes a node's bounds (its own rect) and transform (its offset) into `node`; returns whether
+/// either changed.
+fn place_access(node: &mut Node, size: Vec2, offset: Vec2) -> bool {
+    let bounds = to_ak(Rect::from_min_size(Pos2::ZERO, size));
+    let transform = (offset != Vec2::ZERO).then(|| Affine::translate((f64::from(offset.x), f64::from(offset.y))));
+    let changed = node.bounds() != Some(bounds) || node.transform() != transform.as_ref();
+    node.set_bounds(bounds);
+    match transform {
+        Some(t) => node.set_transform(t),
+        None => node.clear_transform(),
+    }
+    changed
+}
+
+/// Marks `id` and the nodes above it for the next access update. Stops at a node already marked:
+/// the nodes above it are marked too.
+pub(crate) fn mark_path(tree: &mut crate::tree::Tree, id: NodeId) {
+    let mut cur = Some(id);
+    while let Some(id) = cur {
+        let Some(n) = tree.nodes.get_mut(&id) else { return };
+        if n.access.below {
+            return;
+        }
+        n.access.below = true;
+        cur = n.parent;
+    }
 }
 
 fn nearest_stop(tree: &crate::tree::Tree, id: NodeId) -> Option<NodeId> {

@@ -313,3 +313,81 @@ fn a_relayout_shapes_its_text_again_only_when_the_text_changed() {
     assert!(shaped[0].handle.ptr_eq(&shaped[1].handle), "the same text at the same scale is not shaped again");
     assert!(!shaped[1].handle.ptr_eq(&shaped[2].handle), "a changed text is");
 }
+
+const PANEL_W: f32 = 90.0;
+const PANEL_ROWS: usize = 8;
+
+/// Panels side by side with a gap, each a column of rows, as a dock shows panels.
+struct Panels {
+    panels: Vec<State<Vec<String>>>,
+    cells: Cells,
+}
+
+impl Element for Panels {
+    type Output = ();
+    type Local = ();
+
+    fn props_key(&self) -> u64 {
+        self.panels.len() as u64
+    }
+
+    fn init(&self, _: &mut BuildCx<'_>) {}
+
+    fn build(&self, _: &mut (), cx: &mut BuildCx<'_>) {
+        for (i, rows) in self.panels.iter().enumerate() {
+            cx.keyed(&i, |cx| Column { rows: *rows, cells: self.cells.clone() }.show(cx));
+        }
+    }
+
+    fn layout(&self, _: &mut (), cx: &mut LayoutCx<'_>, c: Constraints) -> Vec2 {
+        for i in 0..cx.child_count() {
+            let panel = cx.child_at(i);
+            cx.layout_child(panel, Constraints::tight(Vec2::new(PANEL_W, (PANEL_ROWS + 1) as f32 * ROW)));
+            cx.place_child(panel, Vec2::new(i as f32 * (PANEL_W + 10.0), 0.0));
+        }
+        c.max
+    }
+}
+
+/// `n` panels of eight rows, settled, with the access tree on.
+fn panels(n: usize) -> (Driver<TestPlatform, RecordingRenderer>, Vec<State<Vec<String>>>, Cells) {
+    let mut rt = Runtime::new(tokens());
+    let panels: Vec<State<Vec<String>>> =
+        (0..n).map(|p| rt.store_mut().create((0..PANEL_ROWS).map(|i| format!("P{p} Layer {i}")).collect::<Vec<_>>())).collect();
+    let cells: Cells = Rc::default();
+    rt.set_root(MAIN, Panels { panels: panels.clone(), cells: cells.clone() });
+    let mut driver = Driver::new(rt, TestPlatform::new(Vec2::new(1200.0, 200.0), 1.0), RecordingRenderer::default());
+    driver.step(0.0);
+    driver.runtime.set_access_enabled(MAIN, true);
+    let mut t = 1.0;
+    while driver.step(t).ran {
+        t += 1.0;
+    }
+    (driver, panels, cells)
+}
+
+#[test]
+fn a_hover_and_an_insert_visit_the_same_nodes_with_one_panel_and_with_twelve() {
+    let mut hovers = Vec::new();
+    let mut inserts = Vec::new();
+    for n in [1, 12] {
+        let (mut driver, panels, cells) = panels(n);
+        let cell = cells.borrow().iter().find(|(l, _)| l == "P0 Layer 3").map(|(_, c)| *c).expect("row exists");
+        cell.set(&mut driver.runtime, true);
+        let hover = driver.step(100.0);
+        assert_eq!(hover.frame.painted, 1, "n={n}: the hovered row alone repaints");
+        assert_eq!(hover.render.prepared, hover.frame.painted, "n={n}: the renderer prepares the repainted list and reuses the rest: {hover:?}");
+        hovers.push(hover.render.visited);
+
+        // A row in at the top of the first panel: the column builds, the new row's access node is built and every row
+        // below it moves, which patches its access node's transform.
+        panels[0].update(&mut driver.runtime, |r| r.insert(0, "P0 New".into()));
+        let insert = driver.step(101.0);
+        assert_eq!(insert.frame.built, 2, "n={n}: the column and the new row build");
+        assert_eq!(insert.frame.access_rebuilds, 2, "n={n}: the column's and the new row's access nodes are built: {insert:?}");
+        assert_eq!(insert.frame.access_patches, PANEL_ROWS as u32, "n={n}: each moved row's kept access node is patched: {insert:?}");
+        inserts.push((insert.frame.access_visits, insert.render.visited));
+    }
+    assert_eq!(hovers[0], hovers[1], "a one-row hover visits the same frame nodes with 1 and with 12 panels");
+    assert_eq!(inserts[0], inserts[1], "an insert visits the same access and frame nodes with 1 and with 12 panels");
+}

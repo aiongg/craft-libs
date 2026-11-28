@@ -87,6 +87,12 @@ pub(crate) struct Node {
     /// Window-space ink of both display lists at the last frame that changed this node, for
     /// damage.
     pub(crate) abs: Option<Rect>,
+    /// What it and every node under it can paint, in its own coordinates, cut by its clip: renderers skip a subtree
+    /// whose ink reaches no damage ([`crate::FrameTree::walk`]).
+    pub(crate) subtree_ink: Option<Rect>,
+    /// `subtree_ink` is out of date: it or a node under it repainted, moved, changed its clip or lost a child. Every
+    /// node above a stale node is stale, so the update after paint visits only stale paths.
+    pub(crate) ink_stale: bool,
     /// Images and surfaces its display lists show, with their local rects.
     pub(crate) media: SmallVec<[(Media, Rect); 1]>,
     /// Cells this node created; freed with it.
@@ -139,6 +145,8 @@ impl Node {
             boundary: parent.is_none(),
             frame: FrameNode::empty(),
             abs: None,
+            subtree_ink: None,
+            ink_stale: false,
             media: SmallVec::new(),
             owned: Vec::new(),
             slots: Vec::new(),
