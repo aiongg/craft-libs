@@ -1244,9 +1244,15 @@ pub(crate) fn run_shaped<C: Component>(
 
     // What the run asked of its node, applied after it: the menu-bar registration, a build wake (a
     // wheel ease paying out, a popup's dwell), the drag it started and the press it cancelled.
-    kept.menu_bar = cxx.core.run.menu_bar.get();
-    super::node::MenuBar::register(kept.menu_bar, &mut build.borrow_mut());
-    super::node::LoneAltClaims::register(cxx.core.run.lone_alt_claim.get(), &mut build.borrow_mut());
+    // A node that registers neither now nor in its last run has nothing to tell the window's records.
+    let was_bar = std::mem::replace(&mut kept.menu_bar, cxx.core.run.menu_bar.get());
+    if was_bar.is_some() || kept.menu_bar.is_some() {
+        super::node::MenuBar::register(kept.menu_bar, &mut build.borrow_mut());
+    }
+    let claims = cxx.core.run.lone_alt_claim.get();
+    if std::mem::replace(&mut kept.lone_alt, claims) || claims {
+        super::node::LoneAltClaims::register(claims, &mut build.borrow_mut());
+    }
     super::keys::KeyCaptures::keep(&mut kept.captures, std::mem::take(&mut cxx.core.captures), &mut build.borrow_mut());
     kept.scroll_owner = cxx.core.run.scroll_owner.get();
     kept.drop_types = cxx.core.run.drop_types.take();

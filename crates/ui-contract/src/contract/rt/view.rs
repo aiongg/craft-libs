@@ -211,12 +211,10 @@ impl Ui<'_, '_> {
     /// At the view's first build, when `A` is neither the lent app's type nor `()`.
     pub fn view_at<A: 'static, V: View<A>>(&mut self, rect: Rect, key: u64, app: &A, view: V) {
         let child = craft_ui_rt::hash_key(&("craft-view-at", key));
-        let id = crate::runtime::memory::sub(self.flow.id, ("view", key));
         let env_key = self.env.scope_key();
         if self.flow.measuring.is_some() {
             return;
         }
-        let env = Env::inherited();
         let Ui { cx, flow, .. } = self;
         cx.keyed(child, |cx| {
             cx.inline(ScopeNode { key: 0, clip: false }, |kept, state, cx| {
@@ -236,12 +234,15 @@ impl Ui<'_, '_> {
                         let entry = kept.view.as_mut().expect("a kept view holds its entry");
                         entry.start = rect.min;
                         cx.keep_children();
-                        crate::layout::replay(&crate::contract::Context::of_build(cx), &kept.column_reports);
+                        crate::layout::replay_kept(cx, &kept.column_reports);
                         flow.place_at(Some(cx.node()), rect);
                         return;
                     }
                     cx.reach_only();
                 }
+                // What only a run needs: a kept row moves without them.
+                let id = crate::runtime::memory::sub(flow.id, ("view", key));
+                let env = Env::inherited();
                 let run = ScopeRun { id, start: rect.min, region: rect, gap: 0.0, view: flow.view, sweep: flow.sweep, tokens: None };
                 let (_, inner) = run_scope(cx, kept, state, run, &mut |ui| view.body(app, ui));
                 flow.absorb(&inner);

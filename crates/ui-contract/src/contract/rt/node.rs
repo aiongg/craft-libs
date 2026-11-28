@@ -788,6 +788,8 @@ pub(crate) struct Kept {
     /// The node registered as its window's menu bar (`Focus::register_menu_bar`), `Some(true)` when it claims a
     /// lone Alt: the window root routes F10, Alt and Alt mnemonics to it as `NodeInput::Menu`.
     pub(crate) menu_bar: Option<bool>,
+    /// The node claimed its window's lone Alt in its last run (`LoneAltClaims::register`).
+    pub(crate) lone_alt: bool,
     /// The window's menu bar record (window root only), provided to the window's nodes.
     pub(crate) menu: Option<MenuBar>,
     /// The window's lone-Alt claims (window root only), provided to the window's nodes.
@@ -909,6 +911,7 @@ impl Kept {
             pointers: Vec::new(),
             notch: craft_behavior::WheelNotch::DEFAULT,
             menu_bar: None,
+            lone_alt: false,
             menu: None,
             alt_claims: None,
             focus_part: None,

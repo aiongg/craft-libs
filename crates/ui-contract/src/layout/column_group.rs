@@ -205,6 +205,14 @@ pub(crate) fn end_capture(ctx: &Context) -> Vec<Report> {
     })
 }
 
+/// [`replay`] from a kept node's build: the window's context is looked up only when there are reports, so a kept node
+/// that reported nothing (a band row) walks nothing.
+pub(crate) fn replay_kept(cx: &mut craft_ui_rt::BuildCx<'_>, reports: &[Report]) {
+    if !reports.is_empty() {
+        replay(&Context::of_build(cx), reports);
+    }
+}
+
 /// Hands the reports a kept node captured in its last run to the groups open now (module docs).
 pub(crate) fn replay(ctx: &Context, reports: &[Report]) {
     if reports.is_empty() {

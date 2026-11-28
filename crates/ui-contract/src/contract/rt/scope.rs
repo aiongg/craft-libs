@@ -207,7 +207,7 @@ pub(crate) fn hide_scope(cx: &mut BuildCx<'_>, kept: &mut super::node::Kept, at:
 /// takes its kept size in `flow`.
 pub(crate) fn keep_scope(cx: &mut BuildCx<'_>, kept: &super::node::Kept, flow: &mut Flow) {
     cx.keep_children();
-    crate::layout::replay(&crate::contract::Context::of_build(cx), &kept.column_reports);
+    crate::layout::replay_kept(cx, &kept.column_reports);
     flow.allocate(Some(cx.node()), kept.size, false);
 }
 

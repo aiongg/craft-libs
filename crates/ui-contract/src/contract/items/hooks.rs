@@ -463,6 +463,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         self.sub_nodes.reserve(order.len() * toggle_count);
         // The cells of the row being placed, one buffer for the run.
         let mut row_cells: Vec<(craft_behavior::ColumnKey, Rect)> = Vec::new();
+        // The window's id map, which takes each band row's place in the set.
+        let node_ids = (!ui.is_measuring()).then(|| crate::contract::rt::ids::NodeIds::of(ui.build_cx())).flatten();
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -504,7 +506,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // memo of its selected and lead facts is a paint fact of its item, so a flip repaints it and runs nothing.
                 if let (Some(model), Some(facts), Some(app), Some(common)) = (&self.model, facts, self.app, &common) {
                     facts.hold(item_id);
-                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
+                    if let Some(ids) = &node_ids {
+                        ids.set_place(ui.build_cx(), item_id, position);
+                    }
                     // The collection claims the parts of the row's toggle cells, which the row reports under its cells.
                     for (column, _) in self.header.toggle_columns() {
                         if row_cells.iter().any(|(held, _)| *held == column) {
@@ -568,7 +572,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // place in the set goes to its access node alone, kept or built: an insertion above it runs nothing in it.
                 if let Some(facts) = facts {
                     facts.put(ui.build_cx(), item_id, row_facts);
-                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
+                    if let Some(ids) = &node_ids {
+                        ids.set_place(ui.build_cx(), item_id, position);
+                    }
                 }
                 let inputs = self.row_inputs(comp, at, (&state, flags), &cells);
                 macro_rules! item_cx {

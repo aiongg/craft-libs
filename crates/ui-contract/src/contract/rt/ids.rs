@@ -40,6 +40,26 @@ struct Table {
 pub(crate) struct NodeIds(Rc<RefCell<Table>>);
 
 impl NodeIds {
+    /// The map of the window `cx` builds in. A loop that places many items looks it up once.
+    pub(crate) fn of(cx: &BuildCx<'_>) -> Option<NodeIds> {
+        cx.provided::<NodeIds>()
+    }
+
+    /// [`set_place`] on this map: a changed place patches the item's access node.
+    pub(crate) fn set_place(&self, cx: &mut BuildCx<'_>, id: Id, place: SetPosition) {
+        let node = {
+            let mut table = self.0.borrow_mut();
+            if table.places.get(&id.value()) == Some(&place) {
+                return;
+            }
+            table.places.insert(id.value(), place);
+            table.nodes.get(&id.value()).copied()
+        };
+        if let Some(node) = node {
+            cx.patch_access_of(node);
+        }
+    }
+
     /// The live node of `id`.
     pub(crate) fn node_of(&self, id: Id) -> Option<NodeId> {
         self.0.borrow().nodes.get(&id.value()).copied()
@@ -160,17 +180,8 @@ pub(crate) fn id_of(cx: &BuildCx<'_>, node: NodeId) -> Option<Id> {
 /// shown: a move patches the item's kept access node in this frame (when the node exists) and runs nothing. The
 /// place leaves the map with the item's node.
 pub(crate) fn set_place(cx: &mut BuildCx<'_>, id: Id, place: SetPosition) {
-    let Some(ids) = cx.provided::<NodeIds>() else { return };
-    let node = {
-        let mut table = ids.0.borrow_mut();
-        if table.places.get(&id.value()) == Some(&place) {
-            return;
-        }
-        table.places.insert(id.value(), place);
-        table.nodes.get(&id.value()).copied()
-    };
-    if let Some(node) = node {
-        cx.patch_access_of(node);
+    if let Some(ids) = NodeIds::of(cx) {
+        ids.set_place(cx, id, place);
     }
 }
 

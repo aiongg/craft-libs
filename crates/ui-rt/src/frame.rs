@@ -322,7 +322,12 @@ pub(crate) fn update_ink(tree: &mut Tree, id: NodeId, all: bool) -> Option<Rect>
 /// `deep` is for a node whose placement, clip or opacity changed, which moves or restyles every
 /// pixel under it.
 pub(crate) fn node_damage(tree: &mut Tree, id: NodeId, viewport: Vec2, deep: bool, damage: &mut Vec<Rect>) {
-    let (origin, clip) = parent_space(tree, id, viewport);
+    node_damage_in(tree, id, parent_space(tree, id, viewport), deep, damage);
+}
+
+/// [`node_damage`] with the parent's window origin and clip given (`parent_space`): siblings that moved together share
+/// them.
+pub(crate) fn node_damage_in(tree: &mut Tree, id: NodeId, (origin, clip): (Vec2, Rect), deep: bool, damage: &mut Vec<Rect>) {
     let mut stack: SmallVec<[(NodeId, Vec2, Rect); 16]> = SmallVec::new();
     stack.push((id, origin, clip));
     while let Some((id, parent_origin, parent_clip)) = stack.pop() {

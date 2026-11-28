@@ -11,7 +11,7 @@ pub use body::{BodyLayout, CellAlign, GridFit, RowAlign, ShrinkOrder, ShrinkUnit
 pub use column_group::ColumnGroup;
 #[doc(hidden)]
 pub use column_group::ambient_width;
-pub(crate) use column_group::{GLYPHS, LABELS, Report, begin_capture, end_capture, held_sweep, replay, report_held};
+pub(crate) use column_group::{GLYPHS, LABELS, Report, begin_capture, end_capture, held_sweep, replay, replay_kept, report_held};
 pub use slot::measure_slot;
 
 #[doc(hidden)]

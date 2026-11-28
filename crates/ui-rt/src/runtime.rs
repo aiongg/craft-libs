@@ -14,7 +14,7 @@ use crate::display::{ImageStore, Media, SurfaceKey};
 use crate::drag::{DragInfo, Session};
 use crate::element::{Element, ElementBox, InlineRoot};
 use crate::event::CloseReason;
-use crate::frame::{FrameTree, mark_ink, merge_damage, node_damage, parent_space, update_ink};
+use crate::frame::{FrameTree, mark_ink, merge_damage, node_damage, node_damage_in, parent_space, update_ink};
 use crate::geom::{Margin, is_empty};
 use crate::gesture::WheelOptions;
 use crate::id::{IdMap, IdSet, NodeId, WindowId};
@@ -1164,8 +1164,19 @@ impl Runtime {
             node_damage(tree, id, viewport, false, &mut w.damage);
             mark_ink(tree, id);
         }
+        // Rows that an insertion above them moved share their parent: its window space is walked once.
+        let mut space: Option<(NodeId, (Vec2, Rect))> = None;
         for &id in &w.changes.moved {
-            node_damage(tree, id, viewport, true, &mut w.damage);
+            let parent = tree.nodes.get(&id).and_then(|n| n.parent);
+            let at = match (parent, space) {
+                (Some(parent), Some((held, at))) if held == parent => at,
+                _ => {
+                    let at = parent_space(tree, id, viewport);
+                    space = parent.map(|parent| (parent, at));
+                    at
+                }
+            };
+            node_damage_in(tree, id, at, true, &mut w.damage);
             // A move keeps the node's own subtree ink (local coordinates) and changes its parent's.
             if let Some(parent) = tree.nodes.get(&id).and_then(|n| n.parent) {
                 mark_ink(tree, parent);
