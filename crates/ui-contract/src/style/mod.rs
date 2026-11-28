@@ -37,8 +37,8 @@ pub use replacements::{DuplicateStyle, StyleReplacements};
 pub use span::Span;
 pub use state::StateSet;
 pub(crate) use state::{
-    MAX_FLAG_FACTS, NodeFact, PointerReads, add_fact, look_value, note_fact_read, note_part_read, note_pointer_read, pointer_reads, push_look_values,
-    recording_look, with_fact_flags, with_facts,
+    MAX_FLAG_FACTS, NodeFact, PointerReads, add_fact, note_fact_read, note_part_read, note_pointer_read, pointer_reads, recording_look,
+    with_fact_flags, with_facts,
 };
 pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};
 pub use surround::SurroundLook;

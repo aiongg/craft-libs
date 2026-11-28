@@ -659,7 +659,6 @@ impl BuildCx<'_> {
             runs: false,
             arranged: None,
             slot: None,
-            slot: None,
         };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
@@ -1311,9 +1310,6 @@ pub(crate) fn build_inline_root(
     let _ = build_root(rt, id, Some(text), |window, cx| content(app, window, cx));
 }
 
-/// Runs the restart root `id` alone ([`BuildCx::restartable`]): its content through [`Element::restart`] with the
-/// lent `app`, as its owner's build would through [`BuildCx::inline`], with the marks it carried. `false` when it is
-/// gone or holds no element.
 /// Runs the paint slot readers that are queued ([`BuildCx::read_slot`], a write a reader read) with `app`, each in a
 /// context of its node whose reads are the reader's, and fills their slots. A reader over another app than the lent
 /// one waits in `held`. A reader whose own run wrote what it read runs once more; a write after that waits for the
@@ -1359,6 +1355,9 @@ pub(crate) fn read_slots(rt: &mut Runtime, app: &mut dyn std::any::Any, held: &m
     }
 }
 
+/// Runs the restart root `id` alone ([`BuildCx::restartable`]): its content through [`Element::restart`] with the
+/// lent `app`, as its owner's build would through [`BuildCx::inline`], with the marks it carried. `false` when it is
+/// gone or holds no element.
 pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any::Any, text: &mut dyn TextEngine) -> bool {
     let Some(node) = rt.tree.nodes.get_mut(&id) else { return false };
     let state = InlineState {

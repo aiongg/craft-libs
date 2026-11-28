@@ -457,8 +457,9 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
 /// layer, at the top) and is selected, so each click runs the new row alone: the row under it gains its first edge
-/// line, which its paint reads from its cursor memo, and its deselect repaints. In the frame after a click the new
-/// thumbnail lands: its slot is filled and no node runs. The same nodes at 20 and 600 layers.
+/// line, which its paint reads from its cursor memo, and its deselect repaints. The new thumbnail's slot reader runs
+/// in the click's frame and its picture, ready at once, shows there: the next frame runs nothing. The same nodes at 20
+/// and 600 layers.
 #[test]
 fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
     use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
@@ -488,11 +489,12 @@ fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
             assert_eq!(built, vec![layer(n + 1 + k)], "N={n}: click {k} runs the new row alone: {added:?}");
             // Each node that runs records its paint once: the new row, selected, keeps no second look with its facts off.
             assert_eq!(added.frame.paints, added.frame.runs, "N={n}: click {k} records each paint once: {added:?}");
-            // The new row reserves its thumbnail's slot, whose reader runs once in the click's frame. The picture lands
-            // in the next frame: the reader runs alone and fills the slot; no node runs and no view restarts.
+            // The new row reserves its thumbnail's slot, whose reader runs once in the click's frame and fills it with
+            // the picture, which the frame uploads.
             assert_eq!(added.frame.slot_reads, 1, "N={n}: click {k} reads the new thumbnail's slot once: {added:?}");
-            let landed = (next.frame.restarts, next.frame.runs, next.frame.slot_reads);
-            assert_eq!(landed, (0, 0, 1), "N={n}: the frame after click {k} fills the new thumbnail's slot and runs no node: {next:?}");
+            assert_eq!(added.render.images_uploaded, 1, "N={n}: click {k} shows the new picture in its frame: {added:?}");
+            let after = (next.ran, next.frame.restarts, next.frame.runs, next.frame.slot_reads);
+            assert_eq!(after, (false, 0, 0, 0), "N={n}: the frame after click {k} runs nothing: {next:?}");
             let reached = take_row_runs();
             assert!(reached.is_empty(), "N={n}: the frame after click {k} runs no row's view: {reached:?}");
             // The rows the new one pushes down send their own moved nodes alone, not their sub-nodes: what the update
@@ -712,7 +714,9 @@ fn a_landing_thumbnail_fills_its_slot_and_runs_no_node() {
     // Few enough layers that every row shows, so the access tree lists every row the band built.
     for n in [5, 10] {
         let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, app(n));
-        let (mut runs, mut restarts, mut fills) = (Vec::new(), Vec::new(), Vec::new());
+        // One picture a frame: the first frame shows one, and every other waits for upload room and lands later.
+        h.driver.runtime.store_and_images_mut().1.set_upload_budget(1);
+        let (mut runs, mut restarts, mut fills, mut uploads) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for step in 0..30 {
             let report = h.step_dt(FRAME);
             if !report.ran {
@@ -724,15 +728,19 @@ fn a_landing_thumbnail_fills_its_slot_and_runs_no_node() {
             runs.push(report.frame.runs);
             restarts.push(report.frame.restarts);
             fills.push(report.frame.slot_reads);
+            uploads.push(report.render.images_uploaded);
         }
         let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
-        // The first frame builds the panel and reads each row's thumbnail slot once; each later one fills only the
-        // slots of the thumbnails whose pictures landed, and runs no node.
+        // The first frame builds the panel and reads each row's thumbnail slot once; each later one runs the readers of
+        // the pictures still waiting, which fill their slots, and runs no node.
         assert_eq!(fills.first().copied(), Some(rows), "N={n}: the first frame reads every row's thumbnail slot once: {fills:?}");
+        assert!(runs.len() < 30, "N={n}: the frames end once every picture has landed: {fills:?}");
+        assert_eq!(h.driver.runtime.store_and_images_mut().1.waiting(), 0, "N={n}: no picture waits for the image store");
+        assert!(uploads.iter().all(|&u| u <= 1), "N={n}: a frame uploads one image at most: {uploads:?}");
+        let landed: u32 = fills.iter().skip(1).sum();
+        assert!(landed >= rows - 1, "N={n}: every picture the first frame had no room for lands with a fill of its slot: {fills:?}");
         let ran: u32 = runs.iter().skip(1).sum::<u32>() + restarts.iter().skip(1).sum::<u32>();
         assert_eq!(ran, 0, "N={n}: no landing runs or restarts a node: {runs:?} {restarts:?}");
-        let landed: u32 = fills.iter().skip(1).sum();
-        assert_eq!(landed, rows, "N={n}: every row's thumbnail lands with one fill of its slot: {fills:?}");
         assert_eq!(take_row_runs(), Vec::<u64>::new(), "N={n}: no landing runs a row's view");
     }
 }
