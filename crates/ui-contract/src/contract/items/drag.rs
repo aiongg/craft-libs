@@ -39,19 +39,18 @@ fn logical_point(layout: &dyn ItemLayout, rect: Rect, rtl: bool, at: Pos2) -> Po
 }
 
 /// Resolves a row's cells and sub-row indentation independently of the collection type.
-fn row_cells(
+pub(super) fn row_cells(
     layout: &dyn ItemLayout,
     at: usize,
     offset: ScrollPos,
     sub_row: &dyn Fn() -> Option<usize>,
-    header: &super::header::Header,
+    is_toggle: &dyn Fn(&ColumnKey) -> bool,
     indent_step: f32,
 ) -> Vec<(ColumnKey, Rect)> {
     let mut cells = Vec::new();
     layout.cells(at, offset, &mut cells);
     if let Some(steps) = sub_row() {
-        let toggles: Vec<ColumnKey> = header.toggle_columns().map(|(key, _)| key).collect();
-        craft_behavior::sub_row_cells(&mut cells, |key| toggles.contains(key), steps as f32 * indent_step, false);
+        craft_behavior::sub_row_cells(&mut cells, is_toggle, steps as f32 * indent_step, false);
     }
     cells
 }
@@ -558,7 +557,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// The cells of row `at` (logical): the layout's, with a sub-row's toggle cells at its indent in its content
     /// (`sub_row_cells`), where the row draws them. A press acts on the cell it lands in.
     pub(super) fn row_cells(&self, layout: &C::ItemLayout, at: usize, offset: ScrollPos) -> Vec<(ColumnKey, Rect)> {
-        row_cells(layout, at, offset, &|| self.source.sub_row(at), &self.header, self.indent_step)
+        let is_toggle = |key: &ColumnKey| self.header.toggle_columns().any(|(toggle, _)| toggle == *key);
+        row_cells(layout, at, offset, &|| self.source.sub_row(at), &is_toggle, self.indent_step)
     }
 
     /// The toggle cell under `point` (logical) in row `at`: its column, how it toggles and its rect.

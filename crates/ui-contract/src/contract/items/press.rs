@@ -624,7 +624,6 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let Placement { rect, offset, rtl } = at;
         let mut shown = Vec::new();
         layout.visible(offset, rect.size(), &mut shown);
-        let toggles = self.toggle_cells(props, layout, shown);
         let rows = RowsPlace {
             rect: rect.translate(-cx.core.rect.min.to_vec2()),
             mirrored: layout.mirrors() && rtl,
@@ -666,7 +665,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         instance.model = model;
         instance.waits_for_release = waits;
         instance.middle_latches = props.middle_button == craft_behavior::MiddleButton::AutoScroll;
-        instance.toggles = toggles;
+        self.toggle_cells(props, layout, shown, &mut instance.toggles);
         instance.rows = rows;
     }
 }

@@ -21,7 +21,7 @@ use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, L
 use craft_ui::contract::PlainData;
 use craft_ui_panels::contract::{
     Act, Entry, Tracked, Ui, View, take_collection_measures, take_edge_cursors, take_place_patches, take_row_builds, take_row_items,
-    take_row_measures, take_row_selections, take_rows_named,
+    take_row_measures, take_row_selections, take_rows_named, take_toggle_rows_built,
 };
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
@@ -1001,6 +1001,25 @@ fn a_toggle_press_calls_the_handler_once_and_runs_only_the_toggled_row() {
         assert_eq!(visible, Some(false), "N={n}: the press hides Layer 3");
         assert_eq!(take_row_runs(), vec![layer(3)], "N={n}: only the toggled row runs: {toggled:?}");
         assert_eq!(toggled.frame.band_rows, 0, "N={n}: the list's content does not run: {toggled:?}");
+    }
+}
+
+#[test]
+fn an_add_builds_no_rows_toggle_cells_and_a_toggle_press_builds_its_rows_alone() {
+    // The list's instance keeps which toggle columns are open in each band row, and a press builds the cells of the row
+    // it lands on. So an add builds no row's toggle cells, and a press on an eye builds one row's, at any length.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let _ = take_toggle_rows_built();
+        let target = h.get_by_label(NEW_LAYER);
+        click(&mut h, target);
+        assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        assert_eq!(take_toggle_rows_built(), 0, "N={n}: the add builds no row's toggle cells");
+        let eye = h.get_by_label("Visibility Layer 3");
+        h.click(&eye);
+        let visible = h.state().doc.layers.iter().find(|layer| layer.id == 3).map(|layer| layer.info.visible);
+        assert_eq!(visible, Some(false), "N={n}: the press hides Layer 3");
+        assert_eq!(take_toggle_rows_built(), 1, "N={n}: the press builds the toggle cells of its row alone");
     }
 }
 

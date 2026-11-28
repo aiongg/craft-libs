@@ -121,6 +121,9 @@ mod press;
 pub(crate) mod rename;
 mod reveal;
 pub(crate) mod toggle_press;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use toggle_press::take_toggle_rows_built;
 
 /// The rows the item step builds in a pass and where it puts them: what `PartsCx::rect_of`, `offset` and `rows_view`
 /// read.
