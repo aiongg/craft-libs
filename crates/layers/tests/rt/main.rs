@@ -287,8 +287,8 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 
 #[test]
 fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
-    // The press runs the list once (it takes the press), which builds the band; the rounds after it mark only the
-    // pressed row, which the panel's view reaches alone.
+    // The list's instance takes the press and delivers it, so the list does not run and the band is not built again;
+    // the rounds after the delivery mark only the rows whose facts moved, which the panel's view reaches alone.
     let mut costs = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -299,7 +299,7 @@ fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
         let pressed = h.last_report();
         let placed = take_row_items();
         let again: Vec<_> = placed.iter().filter(|(_, times)| *times > 1).collect();
-        assert!(pressed.frame.rounds > 1, "N={n}: the pressed row takes its facts in a later round: {pressed:?}");
+        assert!(pressed.frame.rounds <= 2, "N={n}: a row press is the delivery and at most the edit's round: {pressed:?}");
         assert!(again.len() <= 1, "N={n}: only the pressed row is built in the later rounds: {again:?} of {placed:?}");
         costs.push((pressed.frame.rounds, again.len()));
     }

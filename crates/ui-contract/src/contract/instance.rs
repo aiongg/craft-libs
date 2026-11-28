@@ -56,7 +56,7 @@ pub struct HandleCx<'h, 'e, O> {
 impl<'e, O: 'static> HandleCx<'_, 'e, O> {
     /// Queues `out` for the next `show()` of the component, which returns it without running the component.
     pub fn deliver(&mut self, out: O) {
-        self.delivery.outs.push(Box::new(out));
+        self.delivery.outs.push((self.delivery.inputs.len(), Box::new(out)));
         self.event.request_delivery();
     }
 
@@ -140,13 +140,17 @@ impl<'c> InstancePaint<'_, 'c> {
     }
 }
 
-/// What a node's instance queued for the next `show()`.
+/// What a node's instance queued for the next `show()`. Its inputs and outputs are one sequence in arrival order:
+/// each output records how many of the inputs came before it, and the delivery applies them in that order.
 #[derive(Default)]
 pub(crate) struct Delivery {
     pub(crate) activation: Option<Activation>,
-    pub(crate) outs: Vec<Box<dyn Any>>,
+    pub(crate) outs: Vec<Delivered>,
     pub(crate) inputs: Vec<NodeInput>,
 }
+
+/// A delivered output and the number of delivered inputs that came before it.
+pub(crate) type Delivered = (usize, Box<dyn Any>);
 
 impl Delivery {
     pub(crate) fn is_empty(&self) -> bool {
@@ -255,8 +259,14 @@ impl CxCore<'_> {
     /// The outputs the node's instance delivered to this `show()`, oldest first; empty on a run or a keep with no
     /// delivery. Outputs of another type stay for another reader.
     pub fn delivered<I: Instance>(&mut self) -> Vec<I::Out> {
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delivered).into_iter().partition(|out| out.is::<I::Out>());
+        self.delivered_in_order::<I>().into_iter().map(|(_, out)| out).collect()
+    }
+
+    /// [`CxCore::delivered`] with each output's place in the delivery: the number of the core's inputs that arrived
+    /// before it.
+    pub(crate) fn delivered_in_order<I: Instance>(&mut self) -> Vec<(usize, I::Out)> {
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delivered).into_iter().partition(|(_, out)| out.is::<I::Out>());
         self.delivered = rest;
-        mine.into_iter().filter_map(|out| out.downcast::<I::Out>().ok().map(|out| *out)).collect()
+        mine.into_iter().filter_map(|(after, out)| out.downcast::<I::Out>().ok().map(|out| (after, *out))).collect()
     }
 }

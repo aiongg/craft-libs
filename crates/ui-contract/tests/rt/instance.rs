@@ -42,10 +42,24 @@ impl Instance for Taps {
     }
 }
 
+/// The tapper's output: its response and the taps delivered to this `show()`.
+struct Tapped {
+    response: Response,
+    taps: usize,
+}
+
+impl Outcome for Tapped {
+    type Value = NoValue;
+
+    fn response(&self) -> &Response {
+        &self.response
+    }
+}
+
 impl Component for Tapper {
     const ROLE: Role = Role::BUTTON;
     type Style = TapperStyle;
-    type Output = usize;
+    type Output = Tapped;
 
     fn style(cx: &StyleCx<'_>, _: TapperStyleKey) -> TapperStyle {
         TapperStyle { metrics: Metrics::new(), focus: cx.focus_look() }
@@ -63,8 +77,9 @@ impl Component for Tapper {
         let _ = cx.core.instance(Taps::default);
     }
 
-    fn finish(self, mut cx: Cx<'_, Self>) -> usize {
-        cx.core.delivered::<Taps>().len()
+    fn finish(self, mut cx: Cx<'_, Self>) -> Tapped {
+        let taps = cx.core.delivered::<Taps>().len();
+        Tapped { response: cx.response.clone(), taps }
     }
 }
 
@@ -74,7 +89,7 @@ struct Count {
 }
 
 fn view(ui: &mut Ui<'_, '_>, count: &mut Count) {
-    count.taps += Show::show(Tapper { common: Common::new() }.label("Tap".to_owned()), ui);
+    count.taps += Show::show(Tapper { common: Common::new() }.label("Tap".to_owned()), ui).taps;
 }
 
 #[test]

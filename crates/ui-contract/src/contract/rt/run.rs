@@ -546,7 +546,7 @@ fn delivered_facts(inputs: &[NodeInput], origin: Pos2, dragging: bool) -> InputF
 fn take_delivery(
     core: &mut CxCore<'_>,
     (parts, sense, hovered): (&[KeptPart], Sense, bool),
-    (outs, activation): (Vec<Box<dyn std::any::Any>>, Option<Activation>),
+    (outs, activation): (Vec<crate::contract::instance::Delivered>, Option<Activation>),
     instance: Option<crate::contract::instance::InstanceRef>,
 ) {
     if !core.run.input.is_empty() {
@@ -576,6 +576,9 @@ fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut Buil
     let activated = component.activated(cxx) && enabled;
     let injected = cxx.core.injected.take().filter(|_| enabled);
     let fired = activated || injected.is_some();
+    // The delivered activation is the click its instance resolved from an input the delivery does not carry, so the
+    // response reports it as the click a run's queue would have shown.
+    cxx.core.response.note_activation(activated && cxx.core.activation.is_some());
     steps::before_finish(cxx.core, fired, injected, board.as_ref(), cx);
     if fired {
         note_activation(cx, cxx.core.keep_open);
@@ -583,6 +586,13 @@ fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut Buil
     // The focus moves the delivery asked for (a secondary press on a row takes focus), as a run applies its own.
     let moves = std::mem::take(&mut *cxx.core.run.focus_requests.borrow_mut());
     follow_focus_moves(focus, cxx.core.id, &moves);
+    if !moves.is_empty() {
+        let ring = (focus.ring, focus.ring_shape.clone());
+        place_ring(focus, &cxx.core.results, cxx.core.rect.min);
+        if (focus.ring, &focus.ring_shape) != (ring.0, &ring.1) {
+            cx.request_paint();
+        }
+    }
     for target in moves {
         super::ids::request_focus(cx, target);
     }
@@ -612,7 +622,14 @@ fn instance_child(kept: &mut Kept, cx: &mut BuildCx<'_>, size: Vec2, run: bool) 
     };
     let node = match (run, kept.instance_node) {
         (false, Some(node)) if cx.keep_keyed(INSTANCE_CHILD) => node,
-        _ => cx.keyed(INSTANCE_CHILD, |cx| cx.inline(InstanceNode { instance }, |_, _, cx| cx.node())),
+        // A run refreshed what the instance shows (an editor's text and caret, placed by the run): the child's element
+        // is the same, so it is told to paint again.
+        _ => cx.keyed(INSTANCE_CHILD, |cx| {
+            cx.inline(InstanceNode { instance }, |_, _, cx| {
+                cx.request_paint();
+                cx.node()
+            })
+        }),
     };
     kept.instance_node = Some(node);
     kept.placed.push(super::node::Placed { node, offset: Vec2::ZERO, size });
@@ -995,14 +1012,13 @@ pub(crate) fn run_shaped<C: Component>(
     // run asked for, applied after the run.
     let focus_moves = std::mem::take(&mut *cxx.core.run.focus_requests.borrow_mut());
     follow_focus_moves(&mut kept.focus, id, &focus_moves);
-    let ring = stop
+    kept.focus.ring_look = stop
         .then(|| crate::style::StyleView::focus(style))
         .flatten()
-        .and_then(|look| Some((look, ring_shape(&cxx, &kept.focus, rect, !hooks.lead_shows_focus())?)));
-    (kept.focus.ring, kept.focus.ring_shape) = match ring {
-        Some((look, shape)) => (Some(craft_ui_rt::Stroke::new(look.stroke.width, crate::primitives::items::rgba(look.stroke.color))), shape),
-        None => (None, RingShape::Bounds),
-    };
+        .map(|look| craft_ui_rt::Stroke::new(look.stroke.width, crate::primitives::items::rgba(look.stroke.color)));
+    kept.focus.own_ring = kept.focus.ring_look.and_then(|_| own_ring(&cxx, rect, !hooks.lead_shows_focus()));
+    kept.focus.part_rings = if kept.focus.ring_look.is_some() { cxx.core.focus_shapes.clone() } else { Vec::new() };
+    place_ring(&mut kept.focus, &cxx.core.results, rect.min);
 
     cxx.core.keep_text_reads();
     // 17 finish: the activation fires the bound command once, at event time on the board's handler.
@@ -1278,23 +1294,32 @@ fn bar_returns_here(cx: &BuildCx<'_>) -> bool {
     menu.returns_to(within) == Some(cx.node())
 }
 
-/// The ring of a stop whose style has a focus look: round the part that holds focus, with the shape its `focus_shape`
-/// declared, else round the node (`whole`): the shape `Cx::focus_shape` set, else its rect with its surface's corners.
-/// `None` for the node's own ring on a `Well` surface or where its lead item shows the focus (`whole` false).
-fn ring_shape<C: Component>(cx: &Cx<'_, C>, focus: &super::focus::FocusKept, rect: Rect, whole: bool) -> Option<RingShape> {
-    let core = &*cx.core;
-    if let Some(part) = focus.part
-        && let Some(result) = core.results.get(&(part.key, part.index))
-    {
-        let shape = core.focus_shapes.iter().find(|(key, _)| *key == (part.key, part.index)).map(|(_, shape)| shape);
-        return Some(RingShape::of(shape, result.rect, craft_ui_rt::CornerRadii::ZERO, rect.min));
-    }
+/// The ring the node paints: round the part that holds focus, with the shape its `focus_shape` declared, else round
+/// the node's own shape as its run placed it; none for a node with no ring look. A run and a delivery that moved
+/// focus both place it here, from the part rects of their pass.
+fn place_ring(focus: &mut super::focus::FocusKept, results: &crate::primitives::sensing::PartResults, origin: Pos2) {
+    let shape = match focus.part.and_then(|part| results.get(&(part.key, part.index)).map(|result| (part, result.rect))) {
+        Some((part, rect)) => {
+            let declared = focus.part_rings.iter().find(|(key, _)| *key == (part.key, part.index)).map(|(_, shape)| shape);
+            Some(RingShape::of(declared, rect, craft_ui_rt::CornerRadii::ZERO, origin))
+        }
+        None => focus.own_ring.clone(),
+    };
+    (focus.ring, focus.ring_shape) = match (focus.ring_look, shape) {
+        (Some(look), Some(shape)) => (Some(look), shape),
+        _ => (None, RingShape::Bounds),
+    };
+}
+
+/// The ring round a stop's own shape (`whole`): the shape `Cx::focus_shape` set, else its rect with its surface's
+/// corners. `None` on a `Well` surface or where its lead item shows the focus (`whole` false).
+fn own_ring<C: Component>(cx: &Cx<'_, C>, rect: Rect, whole: bool) -> Option<RingShape> {
     let surface = crate::style::StyleView::surface(cx.style);
     if !whole || surface.is_some_and(|look| look.kind == Some(crate::style::SurfaceKind::Well)) {
         return None;
     }
     let radii = surface.map_or(craft_ui_rt::CornerRadii::ZERO, |look| crate::primitives::items::radii(look.radius));
-    Some(RingShape::of(core.focus_shape.as_ref(), rect, radii, rect.min))
+    Some(RingShape::of(cx.core.focus_shape.as_ref(), rect, radii, rect.min))
 }
 
 /// The window rects of the parts that toggle a popup, which `OverlayUi::anchor_part` anchors to.
@@ -1747,6 +1772,30 @@ fn input_facts(input: &[NodeInput], origin: Pos2, mut dragging: bool) -> (InputF
     (facts, dragging)
 }
 
+/// The press state of part `id` (0: the node's own shape) after `input`, with the node's origin at `origin`.
+pub(crate) fn press_of(input: &[NodeInput], id: u64, origin: Pos2) -> PressState {
+    let mut state = PressState::IDLE;
+    for i in input {
+        let NodeInput::Pointer { gesture, pos, part, start, mods, .. } = i else { continue };
+        if *part != id {
+            continue;
+        }
+        let at = *pos + origin.to_vec2();
+        let mut start = *start;
+        start.origin += origin.to_vec2();
+        let phase = match *gesture {
+            Gesture::Down { .. } => PressPhase::down(start),
+            Gesture::LongPress => PressPhase::held(start, at),
+            Gesture::DragStart { .. } => PressPhase::drag_start(start, at),
+            Gesture::Drag { delta } => PressPhase::drag(start, at, drag_delta(state.phase) + delta),
+            Gesture::Up { click, .. } => PressPhase::release(start, at, click),
+            Gesture::Cancel(reason) => PressPhase::cancel(start, reason),
+        };
+        state = PressState::new(phase).mods(*mods).captured(phase.is_drag());
+    }
+    state
+}
+
 /// The press and hover results of the run's own shape (`rect`) and its kept parts, from its queue (the last phase on
 /// each, drag moves summed): positions in the queue and the kept shapes are relative to `origin`, the node's top left;
 /// the results are in window coordinates.
@@ -1757,28 +1806,7 @@ fn part_results(
     (origin, rect): (Pos2, Rect),
     hovered: bool,
 ) -> (PartResult, crate::primitives::sensing::PartResults) {
-    let press_of = |id: u64| {
-        let mut state = PressState::IDLE;
-        for i in input {
-            let NodeInput::Pointer { gesture, pos, part, start, mods, .. } = i else { continue };
-            if *part != id {
-                continue;
-            }
-            let at = *pos + origin.to_vec2();
-            let mut start = *start;
-            start.origin += origin.to_vec2();
-            let phase = match *gesture {
-                Gesture::Down { .. } => PressPhase::down(start),
-                Gesture::LongPress => PressPhase::held(start, at),
-                Gesture::DragStart { .. } => PressPhase::drag_start(start, at),
-                Gesture::Drag { delta } => PressPhase::drag(start, at, drag_delta(state.phase) + delta),
-                Gesture::Up { click, .. } => PressPhase::release(start, at, click),
-                Gesture::Cancel(reason) => PressPhase::cancel(start, reason),
-            };
-            state = PressState::new(phase).mods(*mods).captured(phase.is_drag());
-        }
-        state
-    };
+    let press_of = |id: u64| press_of(input, id, origin);
     let own = PartResult { rect, press: press_of(0), hovered, sense, ..PartResult::IDLE };
     let results = kept
         .iter()

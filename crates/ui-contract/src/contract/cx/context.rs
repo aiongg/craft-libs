@@ -318,7 +318,7 @@ pub struct CxCore<'a> {
     /// The node's retained instance (`CxCore::instance`).
     pub(crate) instance: Option<crate::contract::instance::InstanceRef>,
     /// What the instance delivered to this `show()` (`CxCore::delivered`).
-    pub(crate) delivered: Vec<Box<dyn std::any::Any>>,
+    pub(crate) delivered: Vec<crate::contract::instance::Delivered>,
     /// A band row held the lead when its current press began.
     pub(crate) press_on_lead: bool,
     /// The component's popups and whether each is open, on its node (`Kept::popups`): `PopupHandle` reads and changes

@@ -41,6 +41,13 @@ pub(crate) struct FocusKept {
     /// Where the ring goes: round the focused part, or the node's own shape (its declared focus shape,
     /// else its rect with its surface's corners). Node coordinates.
     pub(crate) ring_shape: RingShape,
+    /// The stop's ring stroke from its style's focus look; `None` for a node that is no stop or has no look.
+    pub(crate) ring_look: Option<Stroke>,
+    /// The ring round the node's own shape as the last run placed it; `None` where it shows none (a `Well`
+    /// surface, a lead item that shows the focus).
+    pub(crate) own_ring: Option<RingShape>,
+    /// The focus ring shape each part declared in the last run (`focus_shape`).
+    pub(crate) part_rings: Vec<((craft_behavior::PartKey, Option<u64>), crate::runtime::focus::FocusShape)>,
     /// The node's own shape is a stop only for a press (a disabled control that shows its reason on
     /// focus): Tab passes it by.
     pub(crate) press_only: bool,

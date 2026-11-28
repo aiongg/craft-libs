@@ -1102,7 +1102,8 @@ impl Runtime {
                     self.secondary_press(window, before, Some(hit.node));
                 }
             } else if !hit.sense.contains(Sense::KEEP_FOCUS) && !held {
-                match self.nearest_focusable(hit.node) {
+                let from = self.tree.nodes.get(&hit.node).and_then(|n| n.element.as_ref()).and_then(|e| e.press_focus(hit.part)).unwrap_or(hit.node);
+                match self.nearest_focusable(from) {
                     Some(stop) => {
                         self.set_focus(window, Some(stop), FocusCause::Pointer);
                         if let Some(input) = self.input_mut(window) {

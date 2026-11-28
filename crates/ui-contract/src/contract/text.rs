@@ -1060,7 +1060,7 @@ impl CxCore<'_> {
         if self.texts.is_none() {
             return;
         }
-        let read = self.text_read.get() || self.drives.get().is_some();
+        let read = self.text_read.get() || self.run.drives.get().is_some();
         if let Some(facts) = self.instance(EditorInstance::default).facts.as_mut() {
             facts.draft_read = read;
         }

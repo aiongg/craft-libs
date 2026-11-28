@@ -724,6 +724,13 @@ impl BuildCx<'_> {
         }
     }
 
+    /// This node paints differently from what its paint recorded (a focus ring it draws moved) and nothing else
+    /// changed: it paints again in this frame.
+    pub fn request_paint(&mut self) {
+        let node = self.node;
+        self.rt.tree.mark_paint(node);
+    }
+
     /// This node's outputs changed: its layout, paint and access node run in this frame.
     pub fn mark_changed(&mut self) {
         let node = self.node;

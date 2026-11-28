@@ -3,7 +3,7 @@
 //! collection's `show()` that takes the delivery flips the cell and starts its sweep before its step 9; the sweep's
 //! moves reach the run as before. A press on a cell leaves no row fact: the row node holds the press.
 
-use super::ItemsHooks;
+use super::{ItemsHooks, Placement};
 use crate::contract::collection::{CollectionProps, ToggleColumn};
 use crate::contract::{Collection, Cx};
 use craft_behavior::{ColumnKey, ScrollPos};
@@ -80,5 +80,37 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         // A second press, slow or not, ends the wait of the first.
         self.drags.slow = None;
         self.begin_toggle(cx, press.at, press.cell, press.mods);
+    }
+}
+
+impl<C: Collection> ItemsHooks<'_, '_, C> {
+    /// Step 9's presses in arrival order: the toggle presses the collection's instance delivered and the inputs
+    /// around them. Each run of inputs between two toggle presses is sensed on its own, so an earlier press's release
+    /// is handled before a later toggle press, and the toggle's own release after it.
+    pub(super) fn presses_in_order(&mut self, comp: &C, cx: &mut Cx<'_, C>, props: &CollectionProps, layout: &C::ItemLayout, at: Placement) {
+        let toggles = cx.core.delivered_in_order::<super::press::ItemsInstance>();
+        if toggles.iter().all(|(after, _)| *after == 0) {
+            for (_, press) in toggles {
+                self.deliver_toggle(cx, press);
+            }
+            self.press_step(comp, cx, props, layout, at);
+            return;
+        }
+        let (input, press, origin) = (cx.core.run.input, cx.core.press, cx.core.rect.min);
+        let mut from = 0;
+        for next in toggles.into_iter().map(Some).chain([None]) {
+            let until = next.as_ref().map_or(input.len(), |(after, _)| *after);
+            if until > from {
+                cx.core.run.input = &input[from..until];
+                cx.core.press = crate::contract::rt::run::press_of(&input[from..until], 0, origin);
+                self.press_step(comp, cx, props, layout, at);
+                from = until;
+            }
+            if let Some((_, toggle)) = next {
+                self.deliver_toggle(cx, toggle);
+            }
+        }
+        cx.core.run.input = input;
+        cx.core.press = press;
     }
 }

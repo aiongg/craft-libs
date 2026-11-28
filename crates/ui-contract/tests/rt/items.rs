@@ -274,7 +274,7 @@ fn hover_over_a_row_paints_one_row_and_runs_nothing() {
 }
 
 #[test]
-fn select_runs_the_list_and_the_rows_whose_facts_moved() {
+fn a_select_runs_the_rows_whose_facts_moved_and_delivers_to_the_list() {
     let mut app = app(600);
     let mut rig = rig(&mut app);
     let at = row_center(&app, 3);
@@ -282,13 +282,13 @@ fn select_runs_the_list_and_the_rows_whose_facts_moved() {
     input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_down(at));
     let up = input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_up(at));
     assert_eq!(app.selection.lead, Some(3), "the click selects row 3");
-    assert_eq!(up.frame.runs, 2, "the list and row 3 run; the other band rows are kept: {up:?}");
+    assert_eq!(up.frame.runs, 1, "row 3 runs; the list takes the pick in a delivery and keeps the other band rows: {up:?}");
     let other = row_center(&app, 5);
     input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_move(other));
     input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_down(other));
     let moved = input(&mut rig, &mut app, craft_ui_platform_headless::Input::mouse_up(other));
     assert_eq!(app.selection.lead, Some(5));
-    assert_eq!(moved.frame.runs, 3, "the list, row 3 (deselected) and row 5 (selected) run: {moved:?}");
+    assert_eq!(moved.frame.runs, 2, "row 3 (deselected) and row 5 (selected) run, and not the list: {moved:?}");
 }
 
 /// The distinct rows the item fn built to show in a click on row `at` (press and release), and the list runs of the
@@ -313,7 +313,7 @@ fn a_select_builds_only_the_rows_whose_inputs_moved_when_the_source_reports_vers
         let mut rig = rig(&mut app);
         let (first, runs) = click_builds(&mut rig, &mut app, 3);
         assert_eq!(app.selection.lead, Some(3));
-        assert_eq!(runs, 2, "{rows} rows: the list and row 3 run");
+        assert_eq!(runs, 1, "{rows} rows: row 3 runs, and not the list");
         assert_eq!(first, 1, "{rows} rows: the item fn builds row 3 alone, not the band");
         let (second, _) = click_builds(&mut rig, &mut app, 5);
         assert_eq!(app.selection.lead, Some(5));

@@ -251,11 +251,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let at = Placement { rect, offset, rtl };
         // A press lands on the rows the user saw: the rows view's kept offset, which only layout moves.
         self.edge_step(cx);
-        // A toggle press the instance took came before the inputs delivered after it (its release, a sweep's end).
-        for press in cx.core.delivered::<ItemsInstance>() {
-            self.deliver_toggle(cx, press);
-        }
-        self.press_step(comp, cx, &props, &layout, at);
+        self.presses_in_order(comp, cx, &props, &layout, at);
         if props.select_under_drag {
             self.drag_select(comp, cx, &layout, at);
         }
@@ -787,8 +783,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// A kept collection reports what its last run left (the drop preview, the latch, the menu request) with the rows
     /// this build reached; it has no events of its own.
     fn settled(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
-        // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back.
+        // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back. The
+        // content took the rename editor's input, which may have ended the rename.
         self.keep_layout(cx, cx.core.id);
+        *cx.core.memory.session::<Renaming<C::Key>>(sub(cx.core.id, "rename")) = self.renaming.clone();
         self.outputs(comp, cx);
     }
 }
@@ -874,7 +872,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                     self.ended_rename = true;
                     self.refocus = true;
                 }
-                Some(EditEvent::Commit { after, .. }) => {
+                Some(EditEvent::Commit { after, .. } | EditEvent::Set { after, .. }) => {
                     let after = Rename { key: key.clone(), name: after };
                     let applied = after.name.clone();
                     self.events.push(CollectionEvent::Rename(EditEvent::commit(gesture, before, after)));
@@ -939,7 +937,13 @@ fn rename_input(
         ui.request_focus(focus::FocusTarget::Id(id));
         *focused = true;
     }
-    let end = editor.events.iter().rev().find(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Cancel { .. })).cloned();
+    // The rename field applies its name on commit, so a commit in the pass that began the edit reports one `Set`.
+    let end = editor
+        .events
+        .iter()
+        .rev()
+        .find(|event| matches!(event, EditEvent::Commit { .. } | EditEvent::Set { .. } | EditEvent::Cancel { .. }))
+        .cloned();
     let escaped = matches!(end, Some(EditEvent::Cancel { reason: CancelReason::Escape, .. }));
     if end.is_some() {
         *refocus = ui.is_focused(id);

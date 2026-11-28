@@ -467,6 +467,9 @@ pub(crate) struct ItemsInstance {
     pub(super) waits_for_release: bool,
     /// The press under way became a drag: its phases, and its release, are the run's.
     dragged: bool,
+    /// A middle press starts or ends the auto-scroll latch, which the run's items step drives (`middle_scroll`): its
+    /// phases are the run's.
+    pub(super) middle_latches: bool,
     /// The open toggle cells of the rows in view.
     pub(super) toggles: ToggleCells,
     /// Where the rows sit, to take a press point to the cells' coordinates.
@@ -504,6 +507,9 @@ impl crate::contract::Instance for ItemsInstance {
         use crate::contract::Took;
         use craft_ui_rt::Gesture;
         let crate::contract::NodeInput::Pointer { gesture, button, part: 0, pos, mods, .. } = input else { return Took::No };
+        if *button == craft_ui_rt::PointerButton::Middle && self.middle_latches {
+            return Took::No;
+        }
         let resolves = match gesture {
             Gesture::Down { .. } => {
                 self.dragged = false;
@@ -548,6 +554,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let waits = self.drags.waits_for_release() || props.menu_on_click;
         let mut instance = cx.core.instance(ItemsInstance::default);
         instance.waits_for_release = waits;
+        instance.middle_latches = props.middle_button == craft_behavior::MiddleButton::AutoScroll;
         instance.toggles = toggles;
         instance.rows = rows;
     }
