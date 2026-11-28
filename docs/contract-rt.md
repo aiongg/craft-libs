@@ -58,6 +58,8 @@ A scope that does not run returns its kept value: `MemoView::show` returns the l
 
 A container's body closure runs whenever the build of its scope reaches it, because it captures `&mut app` and returns the body's value through `Inner`. The container's own hooks (its surface, header, footer, scroll parts, access node) are kept when its key, room and reads are unchanged. A measuring run of the body still happens where the layout needs it (fills and shares counted from the children, content-sized containers); a kept child answers it from its size cache.
 
+A footer or body-end region is measured in the room it may take before it is laid out at the size it measured. While the container's own hooks are kept and nothing under the region node is marked, the measure comes from that node's size cache for the measuring room; a miss runs the hook as a measuring run and caches its size. A run of the region clears the cache and keeps only the size measured in the same container run, so a container run whose regions' facts did not change runs no region hook.
+
 ### 2.5 Views
 
 A view (`contract::View`, `Ui::view`, `rt/view.rs`) is a scope with owned props (`PartialEq + 'static`) and a body `fn body(&self, app: &A, ui: &mut Ui)`. Its `ScopeNode` keeps the props and the entry it was shown at: its craft `Id`, start, room, gap, the scroll body's view rect, the sweep cell and the env the body around it gave (`Env::run_in`). The node is a ui-rt restart root (`BuildCx::restartable`):

@@ -207,14 +207,16 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
         let moves = press_report(&mut h, "Layer 5");
         let moved = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
+        // A press on a row outside the selection moves the lead and its release picks the row: in each of the two the
+        // move also runs the row it leaves.
         assert_eq!(
             moved.len(),
-            selected.len() + 1,
-            "N={n}: moving the selection also runs the row it leaves, and no other row: {selected:?} then {moved:?}"
+            selected.len() + 2,
+            "N={n}: moving the selection also runs the row it leaves, at the press and at the release, and no other row: {selected:?} then {moved:?}"
         );
-        // The first select also moves the footer's facts (Delete and the mask button enable); a move keeps them, so it
-        // runs the two rows and nothing else.
-        assert_eq!(moves.frame.runs as usize, moved.len(), "N={n}: a move runs its two rows alone: {moves:?}");
+        // The first select also moves the footer's facts (Delete and the mask button enable); a move keeps them, so its
+        // press runs the two rows and nothing else.
+        assert_eq!(moves.frame.runs as usize, moved.len() / 2, "N={n}: a move's press runs its two rows alone: {moves:?}");
         // One paint per run: a row records its look once, with its hover and press values as state-keyed values, so
         // the children its paint shows (its RowThumb) show once.
         assert_eq!(moves.frame.paints, moves.frame.runs, "N={n}: each run paints once: {moves:?}");
@@ -465,9 +467,14 @@ fn a_row_press_runs_each_band_row_at_most_once_and_runs_no_list_content() {
         placed.dedup();
         assert_eq!(placed.len(), all, "N={n}: no row runs twice in the press: {placed:?}");
         assert_eq!(pressed.frame.band_rows, 0, "N={n}: the list's content does not run: {pressed:?}");
+        // The press moves the lead; the release picks the row.
+        assert_eq!(take_footer_runs(), 0, "N={n}: the press moves no footer fact, so the footer does not run: {pressed:?}");
+        assert_eq!(take_panel_runs(), 0, "N={n}: the panel's view does not run at the press: {pressed:?}");
+        h.release(&target);
+        let released = h.last_report();
         // The first selection enables Delete and the mask button: the footer's view runs alone, not the panel's.
-        assert_eq!(take_footer_runs(), 1, "N={n}: the footer, whose facts moved, runs once: {pressed:?}");
-        assert_eq!(take_panel_runs(), 0, "N={n}: the panel's view does not run: {pressed:?}");
+        assert_eq!(take_footer_runs(), 1, "N={n}: the footer, whose facts moved, runs once at the release: {released:?}");
+        assert_eq!(take_panel_runs(), 0, "N={n}: the panel's view does not run at the release: {released:?}");
         costs.push((pressed.frame.rounds, all));
     }
     assert_eq!(costs[0], costs[1], "a row press takes the same rounds and runs the same rows at 20 and 600 layers");
@@ -547,7 +554,8 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
 
 #[test]
 fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
-    // Nothing is selected yet: the press selects Layer 3 at event time, and the one round after it runs that row alone.
+    // Nothing is selected yet: the press moves the lead to Layer 3 at event time, and the one round after it runs that
+    // row alone; the release picks it.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -558,7 +566,7 @@ fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
         let pressed = h.last_report();
         let built = take_row_runs();
         assert_eq!(pressed.frame.rounds, 1, "N={n}: a selecting press is one round: {pressed:?}");
-        assert_eq!(built, vec![layer(3)], "N={n}: only the row whose selection flipped runs");
+        assert_eq!(built, vec![layer(3)], "N={n}: only the row that takes the lead runs");
         rounds.push(pressed.frame.rounds);
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
@@ -568,8 +576,8 @@ fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
 
 #[test]
 fn a_selecting_press_takes_one_build_pass_and_runs_only_the_rows_whose_selection_flipped() {
-    // The list's instance resolves the pick at event time and calls the panel's handler, which selects the layer; the
-    // one build pass that follows runs the rows whose `selected` flipped (the old and the new active row), nothing else.
+    // The list's instance moves the lead at event time from the selected row to the pressed one; the one build pass
+    // that follows runs those two rows, nothing else. The release picks the pressed row.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -586,7 +594,7 @@ fn a_selecting_press_takes_one_build_pass_and_runs_only_the_rows_whose_selection
         built.sort_unstable();
         let mut flipped = vec![layer(2), layer(3)];
         flipped.sort_unstable();
-        assert_eq!(built, flipped, "N={n}: the rows whose selection flipped run once each");
+        assert_eq!(built, flipped, "N={n}: the rows the lead leaves and takes run once each");
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
     }

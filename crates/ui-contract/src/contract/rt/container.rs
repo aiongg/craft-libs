@@ -1618,10 +1618,10 @@ fn lay_out<C: Container>(
                 Rect::from_min_max(Pos2::new(line_rect.max.x - controls_w, top), line_rect.max),
             )
         };
-        let (hn, header) = region(cx, &into, Region::Header, id, header_rect, line(), tokens, &mut |ui| {
+        let (hn, header) = region(cx, &into, Region::Header, id, header_rect, line(), None, tokens, &mut |ui| {
             frame.with_header(ui, header_rect, |ui, bcx| component.header(ui, bcx))
         });
-        let (cn, controls) = region(cx, &into, Region::Controls, id, controls_rect, line(), tokens, &mut |ui| {
+        let (cn, controls) = region(cx, &into, Region::Controls, id, controls_rect, line(), None, tokens, &mut |ui| {
             frame.with(ui, controls_rect, |ui, bcx| component.controls(ui, bcx))
         });
         place(hn, Rect::from_min_size(header_rect.min, header));
@@ -1666,15 +1666,13 @@ fn lay_out<C: Container>(
         (false, true) => column,
         (false, false) => inner,
     };
-    let footer_h = match shape.footer {
-        Some(_) => {
-            region_size(cx, &into, Region::Footer, id, footer_room, tokens, &mut |ui| {
-                frame.with_footer(ui, footer_room, |ui, bcx| component.footer(ui, bcx))
-            })
-            .y
-        }
-        None => 0.0,
-    };
+    let footer_measured = shape.footer.map(|_| {
+        let size = region_size(cx, &into, Region::Footer, id, footer_room, tokens, &mut |ui| {
+            frame.with_footer(ui, footer_room, |ui, bcx| component.footer(ui, bcx))
+        });
+        (footer_room.size(), size)
+    });
+    let footer_h = footer_measured.map_or(0.0, |(_, size)| size.y);
     // A footer the body places (`FooterPlace::Body`) takes no band: the body's `FooterSlot` is as large as it measured.
     let in_body = shape.footer.is_some_and(|f| f.place == FooterPlace::Body);
     let footer_band = if shape.footer.is_some() && !in_body && !in_end { footer_h + shape.footer_gap + shape.bands.footer } else { 0.0 };
@@ -1686,11 +1684,11 @@ fn lay_out<C: Container>(
     }
     let main = Rect::from_min_max(Pos2::new(main_min, top), Pos2::new(main_max, inner.max.y));
     frame.geometry.body_top = main.min.y;
-    let body_end_h = if shape.closed {
-        0.0
-    } else {
-        region_size(cx, &into, Region::BodyEnd, id, main, tokens, &mut |ui| frame.with(ui, main, |ui, bcx| component.body_end(ui, bcx))).y
-    };
+    let body_end_measured = (!shape.closed).then(|| {
+        let size = region_size(cx, &into, Region::BodyEnd, id, main, tokens, &mut |ui| frame.with(ui, main, |ui, bcx| component.body_end(ui, bcx)));
+        (main.size(), size)
+    });
+    let body_end_h = body_end_measured.map_or(0.0, |(_, size)| size.y);
     let body_end_band = if body_end_h > 0.0 { body_end_h + shape.gap } else { 0.0 };
     let body_rect = Rect::from_min_max(main.min, Pos2::new(main.max.x, (inner.max.y - footer_band - body_end_band).max(top)));
     // The container's field label beside or above the body: the body runs in the rect the label leaves.
@@ -1722,8 +1720,9 @@ fn lay_out<C: Container>(
     }
     if body_end_h > 0.0 {
         let rect = Rect::from_min_max(Pos2::new(main.min.x, below + shape.gap), Pos2::new(main.max.x, below + shape.gap + body_end_h));
-        let (bn, size) =
-            region(cx, &into, Region::BodyEnd, id, rect, Dir::Stack, tokens, &mut |ui| frame.with(ui, rect, |ui, bcx| component.body_end(ui, bcx)));
+        let (bn, size) = region(cx, &into, Region::BodyEnd, id, rect, Dir::Stack, body_end_measured, tokens, &mut |ui| {
+            frame.with(ui, rect, |ui, bcx| component.body_end(ui, bcx))
+        });
         place(bn, Rect::from_min_size(rect.min, size));
         below = rect.max.y;
     }
@@ -1736,8 +1735,9 @@ fn lay_out<C: Container>(
         let top_footer = in_end && shape.footer.is_some_and(|f| f.place == FooterPlace::EndTop);
         let content_top = if top_footer { end_top + footer_h + shape.footer_gap } else { end_top };
         let end_rect = Rect::from_min_max(Pos2::new(end_min, content_top), Pos2::new(end_max, inner.max.y));
-        let (en, end) =
-            region(cx, &into, Region::End, id, end_rect, Dir::Stack, tokens, &mut |ui| frame.with(ui, end_rect, |ui, bcx| component.end(ui, bcx)));
+        let (en, end) = region(cx, &into, Region::End, id, end_rect, Dir::Stack, None, tokens, &mut |ui| {
+            frame.with(ui, end_rect, |ui, bcx| component.end(ui, bcx))
+        });
         place(en, Rect::from_min_size(end_rect.min, end));
         end_bottom = end_bottom.max(content_top + end.y);
         if in_end {
@@ -1748,7 +1748,7 @@ fn lay_out<C: Container>(
                 false => (content_top + end.y + shape.footer_gap).max(below - footer_h),
             };
             let footer_rect = Rect::from_min_size(Pos2::new(end_min, footer_top), Vec2::new(end_w, footer_h));
-            let (fnode, footer) = region(cx, &into, Region::Footer, id, footer_rect, Dir::Stack, tokens, &mut |ui| {
+            let (fnode, footer) = region(cx, &into, Region::Footer, id, footer_rect, Dir::Stack, footer_measured, tokens, &mut |ui| {
                 frame.with_footer(ui, footer_rect, |ui, bcx| component.footer(ui, bcx))
             });
             place(fnode, Rect::from_min_size(footer_rect.min, footer));
@@ -1770,7 +1770,7 @@ fn lay_out<C: Container>(
     // The body's real run placed its slot; a measuring run places none, and the footer takes no room of its own.
     let slot = if in_body && real { crate::contract::footer_slot::take(&ctx, id) } else { None };
     if let Some(slot) = slot {
-        let (fnode, footer) = region(cx, &into, Region::Footer, id, slot, Dir::Stack, tokens, &mut |ui| {
+        let (fnode, footer) = region(cx, &into, Region::Footer, id, slot, Dir::Stack, footer_measured, tokens, &mut |ui| {
             frame.with_footer(ui, slot, |ui, bcx| component.footer(ui, bcx))
         });
         place(fnode, Rect::from_min_size(slot.min, footer));
@@ -1781,7 +1781,7 @@ fn lay_out<C: Container>(
         }
         let footer_rect = Rect::from_min_max(Pos2::new(footer_min, footer_top), Pos2::new(footer_max, footer_top + footer_h));
         let footer_dir = if shape.footer.is_some_and(|f| f.place == FooterPlace::Body) { Dir::Stack } else { line() };
-        let (fnode, footer) = region(cx, &into, Region::Footer, id, footer_rect, footer_dir, tokens, &mut |ui| {
+        let (fnode, footer) = region(cx, &into, Region::Footer, id, footer_rect, footer_dir, footer_measured, tokens, &mut |ui| {
             frame.with_footer(ui, footer_rect, |ui, bcx| component.footer(ui, bcx))
         });
         place(fnode, Rect::from_min_size(footer_rect.min, footer));
@@ -1889,8 +1889,9 @@ fn peek_region(cx: &BuildCx<'_>, node: NodeId, region: Region) -> Option<NodeId>
     cx.peek::<ScopeNode>(node, region).map(|p| p.node)
 }
 
-/// A region's size before it is placed: its kept size when its node keeps its content, otherwise a
-/// measuring run of its hook under its node.
+/// A region's size in `room` before it is placed: from its node's size cache while the node holds, otherwise a
+/// measuring run of its hook under its node, which fills the cache when the node holds. The cache holds only these
+/// measures (the room a region is measured in is not the rect it is laid out in), and a run of the region clears it.
 fn region_size(
     cx: &mut BuildCx<'_>,
     into: &Host<'_>,
@@ -1900,28 +1901,40 @@ fn region_size(
     tokens: &Arc<Tokens>,
     hook: &mut dyn FnMut(&mut Ui<'_, '_>),
 ) -> Vec2 {
-    let peeked =
-        into.node.and_then(|n| cx.peek::<ScopeNode>(n, region)).map(|p| (p.node, region_keeps(into, p.local, p.state, room.size()), p.local.size));
-    if let Some((_, true, size)) = peeked {
+    let peeked = into.node.and_then(|n| cx.peek::<ScopeNode>(n, region)).map(|p| {
+        let holds = region_holds(into, p.state);
+        (p.node, holds.then(|| p.local.cached(craft_behavior::Proposal::Ideal, room.size())).flatten())
+    });
+    if let Some((_, Some(size))) = peeked {
         return size;
     }
-    let under = peeked.map(|(node, _, _)| node);
+    let under = peeked.map(|(node, _)| node);
     let flow = Flow::new(id.with(region), room.min, room, tokens.space.gap.row, tokens.clone())
         .with_dir(Dir::Row { wrap: false, start: 0.0, spread: 0.0 })
         .with_sweep(into.sweep);
     let mut ui = Ui::new(cx, flow.measuring(under));
     hook(&mut ui);
-    ui.flow.content_size()
+    let size = ui.flow.content_size();
+    if let Some(p) = into.node.and_then(|n| cx.peek::<ScopeNode>(n, region)).filter(|p| region_holds(into, p.state)) {
+        p.local.cache(craft_behavior::Proposal::Ideal, room.size(), size);
+    }
+    size
 }
 
-/// A region node keeps its content: its container's own hooks are kept, nothing under it is
-/// marked and its room is the one it was laid out in.
+/// A region node holds what it showed and measured: its container's own hooks are kept and nothing under it is
+/// marked.
+fn region_holds(into: &Host<'_>, state: InlineState) -> bool {
+    into.own_kept && !state.path && !state.marked
+}
+
+/// A region node keeps its content: it holds and its room is the one it was laid out in.
 fn region_keeps(into: &Host<'_>, kept: &Kept, state: InlineState, room: Vec2) -> bool {
-    into.own_kept && !state.path && !state.marked && kept.place.room == room
+    region_holds(into, state) && kept.place.room == room
 }
 
 /// Shows a region at its place: keeps it, or runs its hook into its node. A measuring run runs the
-/// hook as a measuring run under the region's node.
+/// hook as a measuring run under the region's node. `measured` is the room and size `region_size` gave the region in
+/// this container run: a run of the region caches only it, since it was measured on what the run shows.
 #[allow(clippy::too_many_arguments)]
 fn region(
     cx: &mut BuildCx<'_>,
@@ -1930,6 +1943,7 @@ fn region(
     id: Id,
     rect: Rect,
     dir: Dir,
+    measured: Option<(Vec2, Vec2)>,
     tokens: &Arc<Tokens>,
     hook: &mut dyn FnMut(&mut Ui<'_, '_>),
 ) -> (Option<NodeId>, Vec2) {
@@ -1963,6 +1977,10 @@ fn region(
                 cx.request_layout();
             }
             rk.place = Place { room };
+            rk.sizes.borrow_mut().clear();
+            if let Some((room, size)) = measured {
+                rk.cache(craft_behavior::Proposal::Ideal, room, size);
+            }
             (Some(cx.node()), size)
         })
     })
