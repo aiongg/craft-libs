@@ -241,6 +241,7 @@ fn content_node<R>(
             // On the model the band rows lie where their index places them: the rows a build reached place nothing.
             let places = facts.0.borrow_mut().places.take();
             if let Some(places) = places {
+                cx.arrange_children(places.rows.iter().map(|(node, _)| *node).collect());
                 flow.placed.retain(|placed| !places.rows.iter().any(|(node, _)| *node == placed.node));
                 if ck.rows.as_ref().is_none_or(|held| !held.same(&places)) {
                     ck.rows = Some(places);

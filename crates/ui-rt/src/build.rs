@@ -35,6 +35,8 @@ pub struct BuildCx<'a> {
     /// Inside [`BuildCx::reshow`]: a child already reconciled in this build reconciles to the same node again, and
     /// the children it had not reached are noted here.
     reshow: Option<Vec<NodeId>>,
+    /// The order of the children a build that keeps its unreached children gives them ([`BuildCx::arrange_children`]).
+    arranged: Option<Vec<NodeId>>,
 }
 
 /// The observer that ran before [`BuildCx::begin_tracking`], given back by [`BuildCx::end_tracking`].
@@ -650,6 +652,7 @@ impl BuildCx<'_> {
             text,
             runs: false,
             reshow: None,
+            arranged: None,
         };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
@@ -659,11 +662,11 @@ impl BuildCx<'_> {
         cx.rt.tree.nodes.get_mut(&id).expect("the node was just reconciled").building = true;
         let since = cx.rt.store.begin_run();
         let out = f(local, state, &mut cx);
-        let BuildCx { children, layered, leave, runs, .. } = cx;
+        let BuildCx { children, layered, leave, runs, arranged, .. } = cx;
         if runs {
             self.rt.store.end_run(Reader::Node(id, Phase::Build), since);
         }
-        finish_children(self.rt, id, old, old_layered, children, layered, leave);
+        finish_children(self.rt, id, (old, old_layered), (children, layered), (leave, arranged));
         if !self.rt.hosted.is_empty() {
             self.rt.settle_hosted(id, leave != Leave::Go);
         }
@@ -875,6 +878,13 @@ impl BuildCx<'_> {
     /// again in a later round of the frame.
     pub fn keep_unreached(&mut self) {
         self.leave = Leave::KeepUnreached;
+    }
+
+    /// In a build that keeps its unreached children ([`BuildCx::keep_unreached`]), puts the children `order` names
+    /// first, in that order, reached or kept; the others follow as they were. A collection's content node keeps its
+    /// rows unreached and lists them in display order, the order the access tree reads them in.
+    pub fn arrange_children(&mut self, order: Vec<NodeId>) {
+        self.arranged = Some(order);
     }
 
     /// Whether this build only reaches the marked nodes below this node: an owner up the tree runs again although
@@ -1248,14 +1258,15 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
         text: None,
         runs: true,
         reshow: None,
+        arranged: None,
     };
     let since = cx.rt.store.begin_run();
     let tracking = cx.begin_tracking();
     el.build(&mut cx);
     cx.end_tracking(tracking);
-    let BuildCx { children, layered, leave, .. } = cx;
+    let BuildCx { children, layered, leave, arranged, .. } = cx;
     rt.store.end_run(Reader::Node(id, Phase::Build), since);
-    finish_children(rt, id, old, old_layered, children, layered, leave);
+    finish_children(rt, id, (old, old_layered), (children, layered), (leave, arranged));
     if !rt.hosted.is_empty() {
         rt.settle_hosted(id, leave != Leave::Go);
     }
@@ -1318,14 +1329,15 @@ pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any
         text,
         runs: false,
         reshow: None,
+        arranged: None,
     };
     let since = cx.rt.store.begin_run();
     el.restart(app, &mut cx, state);
-    let BuildCx { children, layered, leave, runs, .. } = cx;
+    let BuildCx { children, layered, leave, runs, arranged, .. } = cx;
     if runs {
         rt.store.end_run(Reader::Node(id, Phase::Build), since);
     }
-    finish_children(rt, id, old, old_layered, children, layered, leave);
+    finish_children(rt, id, (old, old_layered), (children, layered), (leave, arranged));
     if !rt.hosted.is_empty() {
         rt.settle_hosted(id, leave != Leave::Go);
     }
@@ -1366,19 +1378,20 @@ fn build_root<R>(
         text,
         runs: true,
         reshow: None,
+        arranged: None,
     };
     let since = cx.rt.store.begin_run();
     // Creates the root's `Local` on the first build; the element's own build adds nothing.
     el.build(&mut cx);
     let out = content(window, &mut cx);
-    let BuildCx { children, layered, leave, .. } = cx;
+    let BuildCx { children, layered, leave, arranged, .. } = cx;
     // A root's content runs whole on every visit.
     rt.store.end_run(Reader::Node(id, Phase::Build), since);
     if let Some(node) = rt.tree.nodes.get_mut(&id) {
         node.element = Some(el);
     }
     let changed = leave == Leave::Go && (children != old || layered != old_layered);
-    finish_children(rt, id, old, old_layered, children, layered, leave);
+    finish_children(rt, id, (old, old_layered), (children, layered), (leave, arranged));
     if !rt.hosted.is_empty() {
         rt.settle_hosted(id, leave != Leave::Go);
     }
@@ -1406,11 +1419,9 @@ fn sweep_keyed(store: &mut crate::state::Store, keyed: &mut Vec<crate::tree::Key
 fn finish_children(
     rt: &mut Runtime,
     id: NodeId,
-    old: Vec<NodeId>,
-    old_layered: Vec<NodeId>,
-    new: Vec<NodeId>,
-    new_layered: Vec<NodeId>,
-    leave: Leave,
+    (old, old_layered): (Vec<NodeId>, Vec<NodeId>),
+    (new, new_layered): (Vec<NodeId>, Vec<NodeId>),
+    (leave, arranged): (Leave, Option<Vec<NodeId>>),
 ) {
     let (new, new_layered) = match leave {
         Leave::KeepAll => (old, old_layered),
@@ -1427,7 +1438,17 @@ fn finish_children(
             // A child the build dropped ([`BuildCx::drop_keyed_child`]) is no longer in the tree.
             let live = |children: Vec<NodeId>| children.into_iter().filter(|child| rt.tree.nodes.contains_key(child)).collect::<Vec<_>>();
             let (old, old_layered) = (live(old), live(old_layered));
-            (merge_reached(old, new), merge_reached(old_layered, new_layered))
+            let merged = merge_reached(old, new);
+            let merged = match arranged {
+                Some(mut order) => {
+                    order.retain(|child| merged.contains(child));
+                    let rest: Vec<NodeId> = merged.into_iter().filter(|child| !order.contains(child)).collect();
+                    order.extend(rest);
+                    order
+                }
+                None => merged,
+            };
+            (merged, merge_reached(old_layered, new_layered))
         }
         Leave::Go => {
             for child in gone(old, &new).into_iter().chain(gone(old_layered, &new_layered)) {
