@@ -179,6 +179,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
         };
         #[cfg(feature = "testing")]
         counts::count(&counts::ROW_BUILDS, item_id);
+        ui.build_cx().count_item_fn();
         let item = (self.item)(&key, &mut icx);
         let detail = icx.detail.is_some();
         let mut item = Props::id(comp.dress(item, &state), item_id);

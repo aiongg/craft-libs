@@ -60,6 +60,13 @@ pub struct FrameReport {
     pub access_ms: f64,
     /// Nodes in the frame's `TreeUpdate`s.
     pub access_nodes: u32,
+    /// Contract components a build reached that held their outputs, and band rows their collection kept unbuilt
+    /// ([`crate::BuildCx::count_kept`]).
+    pub kept: u32,
+    /// Band rows a collection's placement visited, built or kept ([`crate::BuildCx::count_band_row`]).
+    pub band_rows: u32,
+    /// Calls of a collection's item fn, in placement and in measure ([`crate::BuildCx::count_item_fn`]).
+    pub item_fns: u32,
     /// Texts the engine shaped: layouts asked for that the runtime's text cache did not hold.
     pub text_layouts: u32,
 }
@@ -73,6 +80,9 @@ pub(crate) struct Counters {
     pub(crate) scopes: u32,
     pub(crate) measures: u32,
     pub(crate) access_builds: u32,
+    pub(crate) kept: u32,
+    pub(crate) band_rows: u32,
+    pub(crate) item_fns: u32,
 }
 
 /// The cells every window shares.
@@ -932,6 +942,9 @@ impl Runtime {
         report.scopes = self.counters.scopes;
         report.measures = self.counters.measures;
         report.access_builds = self.counters.access_builds;
+        report.kept = self.counters.kept;
+        report.band_rows = self.counters.band_rows;
+        report.item_fns = self.counters.item_fns;
         self.tree.build_q.extend(held);
         report
     }

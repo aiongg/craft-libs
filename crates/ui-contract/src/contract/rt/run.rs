@@ -98,6 +98,7 @@ pub(crate) fn keep_row(ui: &mut Ui<'_, '_>, id: Id, rect: Rect) -> bool {
     let node = peeked.node;
     crate::layout::replay(&ui.ctx, &peeked.local.column_reports);
     ui.cx.keep_keyed(id.value());
+    ui.cx.count_kept();
     place_in(&mut ui.flow, Some(node), ShowAt::Rect(rect), rect.size());
     true
 }
@@ -314,6 +315,9 @@ pub(crate) fn show_shaped<C: Component>(
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
             let kept_outputs = holds(kept, key, state);
+            if kept_outputs {
+                cx.count_kept();
+            }
             // The kept stage runs in this window for this node, and answers `appeared` for the run that created the
             // node; its session and saved slots go back to the runtime's store when the run ends.
             kept.memory = std::mem::take(&mut kept.memory).within(&context, id).appearing(state.new);
