@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use craft_behavior::Sense;
+use craft_behavior::{ModClaims, Sense};
 use craft_theme::{Rgba, Tokens};
 use emath::{Pos2, Rect, Vec2};
 use kurbo::BezPath;
 use smallvec::SmallVec;
 
-use crate::cursor::PaintedPointer;
+use crate::cursor::{PaintedPointer, ShapeCursor};
 use crate::display::{Clip, DisplayList, Fill, ImageKey, Item, Mesh, Stroke, SurfaceKey, TextHighlight};
 use crate::frame::Part;
 use crate::geom::CornerRadii;
@@ -35,6 +35,8 @@ pub struct PaintCx<'a> {
     cursor: Option<Cursor>,
     cursor_painted: Option<u16>,
     painted: Vec<PaintedPointer>,
+    /// The cursors shapes show while modifiers are held, in runs the shapes name (`HitRecord::held`).
+    held_cursors: Vec<(ModClaims, ShapeCursor)>,
     /// The node takes window drops (`Some`), and OS file drops under a modal layer too (`Some(true)`).
     window_drop: Option<bool>,
     close_guard: bool,
@@ -65,13 +67,13 @@ impl PaintCx<'_> {
     /// [`PaintCx::over`] sit above the node's children. `part` tells the node's parts apart in
     /// events (0 when it has one).
     pub fn hit(&mut self, shape: impl Into<HitShape>, sense: Sense, part: u64) {
-        self.hits.push(HitRecord { shape: shape.into(), sense, part, level: self.part, kind: HitKind::Input, cursor: None, painted: None });
+        self.hits.push(HitRecord::new(shape.into(), sense, part, self.part, HitKind::Input));
     }
 
     /// [`PaintCx::hit`] with the cursor the pointer shows over the shape, and keeps while a press
     /// that went down on it runs (a splitter's resize arrows).
     pub fn hit_cursor(&mut self, shape: impl Into<HitShape>, sense: Sense, part: u64, cursor: Cursor) {
-        self.hits.push(HitRecord { shape: shape.into(), sense, part, level: self.part, kind: HitKind::Input, cursor: Some(cursor), painted: None });
+        self.hits.push(HitRecord { cursor: Some(cursor), ..HitRecord::new(shape.into(), sense, part, self.part, HitKind::Input) });
     }
 
     /// The cursor the pointer shows over this node and its descendants, where no nearer node or
@@ -86,7 +88,43 @@ impl PaintCx<'_> {
     /// ([`PaintedPointer`]), over the platform cursor it names as its base.
     pub fn hit_painted(&mut self, shape: impl Into<HitShape>, sense: Sense, part: u64, pointer: PaintedPointer) {
         let painted = self.push_painted(&pointer);
-        self.hits.push(HitRecord { shape: shape.into(), sense, part, level: self.part, kind: HitKind::Input, cursor: Some(pointer.base), painted });
+        self.hits.push(HitRecord { cursor: Some(pointer.base), painted, ..HitRecord::new(shape.into(), sense, part, self.part, HitKind::Input) });
+    }
+
+    /// The shape recorded last takes input only while one of the combinations in `mods` is held
+    /// (Shift, Cmd and Alt): with any other, hits and hovers go to what lies under it. The hit test
+    /// reads the modifiers held at the hit, so a part that depends on them needs no run when they
+    /// change.
+    pub fn only_with(&mut self, mods: ModClaims) {
+        if let Some(last) = self.hits.last_mut() {
+            last.only = mods;
+        }
+    }
+
+    /// The cursor over the shape recorded last while one of the combinations in `mods` is held, ahead
+    /// of the shape's own cursor; of several, the first whose set holds wins. The window picks its
+    /// cursor again when the modifiers change, so no node runs or repaints for it.
+    pub fn cursor_with(&mut self, mods: ModClaims, cursor: Cursor) {
+        self.push_held(mods, ShapeCursor { cursor, painted: None });
+    }
+
+    /// [`PaintCx::cursor_with`] with a pointer the window draws at the pointer ([`PaintedPointer`]).
+    pub fn painted_with(&mut self, mods: ModClaims, pointer: PaintedPointer) {
+        let painted = self.push_painted(&pointer);
+        self.push_held(mods, ShapeCursor { cursor: pointer.base, painted });
+    }
+
+    /// Adds a held cursor to the last shape's run, which the node's list keeps contiguous: a run
+    /// always ends the list while its shape is the last recorded.
+    fn push_held(&mut self, mods: ModClaims, cursor: ShapeCursor) {
+        let at = self.held_cursors.len();
+        let Some(last) = self.hits.last_mut() else { return };
+        let Ok(index) = u16::try_from(at) else { return };
+        last.held = match last.held {
+            Some((start, len)) if usize::from(start) + usize::from(len) == at => Some((start, len + 1)),
+            _ => Some((index, 1)),
+        };
+        self.held_cursors.push((mods, cursor));
     }
 
     /// [`PaintCx::cursor`] with a pointer the window draws at the pointer ([`PaintedPointer`]).
@@ -109,60 +147,28 @@ impl PaintCx<'_> {
     /// Records a shape where a drag may drop, in local coordinates. While a drag is over it the
     /// node gets [`crate::Event::Drop`] (bubbling to ancestors until one accepts).
     pub fn drop_target(&mut self, shape: impl Into<HitShape>, part: u64) {
-        self.hits.push(HitRecord {
-            shape: shape.into(),
-            sense: Sense::empty(),
-            part,
-            level: self.part,
-            kind: HitKind::Drop,
-            cursor: None,
-            painted: None,
-        });
+        self.hits.push(HitRecord::new(shape.into(), Sense::empty(), part, self.part, HitKind::Drop));
     }
 
     /// Records a place, in local coordinates, where a primary press holds the focused node's draft:
     /// the focused node gets [`crate::Event::PressKept`] with `holds`, and keeps its focus when it
     /// holds drafts, whatever shape takes the press. The shape takes no input itself.
     pub fn holds_drafts(&mut self, shape: impl Into<HitShape>) {
-        self.hits.push(HitRecord {
-            shape: shape.into(),
-            sense: Sense::empty(),
-            part: 0,
-            level: self.part,
-            kind: HitKind::Hold,
-            cursor: None,
-            painted: None,
-        });
+        self.hits.push(HitRecord::new(shape.into(), Sense::empty(), 0, self.part, HitKind::Hold));
     }
 
     /// [`PaintCx::drop_target`] for a shape that takes OS file drags while a modal layer above it
     /// holds input (an app whose alerts let files through). Other drop shapes under a modal take
     /// no drag.
     pub fn drop_target_under_modal(&mut self, shape: impl Into<HitShape>, part: u64) {
-        self.hits.push(HitRecord {
-            shape: shape.into(),
-            sense: Sense::empty(),
-            part,
-            level: self.part,
-            kind: HitKind::DropUnderModal,
-            cursor: None,
-            painted: None,
-        });
+        self.hits.push(HitRecord::new(shape.into(), Sense::empty(), part, self.part, HitKind::DropUnderModal));
     }
 
     /// Records a place the operating system acts on in local coordinates: a press there moves the
     /// window, resizes it or is a caption button, as the host's `tag` says
     /// ([`crate::Runtime::window_zones`]). It takes no pointer input of the runtime's.
     pub fn window_zone(&mut self, shape: impl Into<HitShape>, tag: u64) {
-        self.hits.push(HitRecord {
-            shape: shape.into(),
-            sense: Sense::empty(),
-            part: tag,
-            level: self.part,
-            kind: HitKind::Zone,
-            cursor: None,
-            painted: None,
-        });
+        self.hits.push(HitRecord::new(shape.into(), Sense::empty(), tag, self.part, HitKind::Zone));
     }
 
     /// The node takes drops anywhere in its window that no [`PaintCx::drop_target`] shape takes,
@@ -424,11 +430,14 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
             cursor: None,
             cursor_painted: None,
             painted: Vec::new(),
+            held_cursors: Vec::new(),
             window_drop: None,
             close_guard: false,
         };
         el.paint(&mut cx);
-        let PaintCx { mut content, mut overlay, clip, opacity, hits, cursor, cursor_painted, painted, window_drop, close_guard, .. } = cx;
+        let PaintCx {
+            mut content, mut overlay, clip, opacity, hits, cursor, cursor_painted, painted, held_cursors, window_drop, close_guard, ..
+        } = cx;
         crate::track::restore(tracking);
         rt.store.end_run(reader, since);
         if let Some(node) = rt.tree.nodes.get_mut(&id)
@@ -469,11 +478,10 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
             node.frame.clip = clip;
             node.frame.opacity = opacity;
             node.frame.version = version;
-            pointer_look = node.cursor != cursor
-                || node.painted != painted
-                || node.hits.iter().any(|h| h.cursor.is_some())
-                || hits.iter().any(|h| h.cursor.is_some());
+            let names_cursor = |h: &HitRecord| h.cursor.is_some() || h.held.is_some();
+            pointer_look = node.cursor != cursor || node.painted != painted || node.hits.iter().any(names_cursor) || hits.iter().any(names_cursor);
             node.hits = hits;
+            node.held_cursors = held_cursors;
             node.cursor = cursor;
             node.cursor_painted = cursor_painted;
             node.painted = painted;

@@ -4,6 +4,10 @@
 //! pressed) shape and sends it to the platform only when it differs from the last one, so hovering
 //! a node with another cursor runs no hook and no per-frame cursor pass.
 //!
+//! A part may name cursors for held modifiers (`PartBuilder::cursor_with`) and take hits only under
+//! some (`PartBuilder::only_with`): ui-rt resolves both with the modifiers held at hover and hit
+//! time and picks the cursor again when they change, so a modifier change runs no node.
+//!
 //! A painted cursor (`PaintedCursor`) is drawn by the window at the pointer (ui-rt
 //! `PaintedPointer`): the run records each painted cursor the node names once, with its env, and
 //! paint hands the drawing to ui-rt with the shape. A brush tip is a mark on its canvas: it shows
@@ -11,10 +15,10 @@
 
 use std::sync::Arc;
 
-use craft_behavior::{Cursor, CursorIcon, PaintedCursor};
+use craft_behavior::{Cursor, CursorIcon, ModClaims, PaintedCursor};
 use craft_ui_rt::{HitShape, PaintCx, PaintedPointer, Pos2, Rect, Sense};
 
-use super::node::Kept;
+use super::node::{Kept, KeptPart};
 use crate::primitives::Canvas;
 use crate::primitives::Services;
 use crate::primitives::pointer_art::{Art, pointer_art};
@@ -28,6 +32,29 @@ pub(crate) fn record_own_shape(kept: &Kept, cx: &mut PaintCx<'_>) {
         Some(cursor) => record(kept, cx, HitShape::Rect(bounds), kept.sense | Sense::HOVER, 0, cursor),
         None if !kept.sense.is_empty() => cx.hit(HitShape::Rect(bounds), kept.sense, 0),
         None => {}
+    }
+}
+
+/// Records a declared part's hit shape with its cursors and the modifiers it takes hits under. A part
+/// that senses nothing and names no cursor only names a rect the run's `finish` reads back
+/// (`Pointer::part`).
+pub(crate) fn record_part(kept: &Kept, cx: &mut PaintCx<'_>, part: &KeptPart) {
+    match &part.cursor {
+        Some(cursor) => record(kept, cx, part.shape, part.sense, part.id, cursor),
+        None if part.sense.is_empty() => return,
+        None => cx.hit(part.shape, part.sense, part.id),
+    }
+    if part.only != ModClaims::ANY {
+        cx.only_with(part.only);
+    }
+    for (mods, cursor) in &part.held_cursors {
+        match cursor {
+            Cursor::Painted(painted) => match kept.pointers.iter().find(|(c, _)| c == painted) {
+                Some((_, pointer)) => cx.painted_with(*mods, pointer.clone()),
+                None => cx.cursor_with(*mods, base(painted)),
+            },
+            cursor => cx.cursor_with(*mods, platform(cursor)),
+        }
     }
 }
 

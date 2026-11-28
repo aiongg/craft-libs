@@ -2,10 +2,12 @@
 
 use bitflags::bitflags;
 
-/// The modifier combinations of a primary press a part claims as its own. A press on a part that picks its item
-/// (`Sense::PICKS_ITEM`) with a combination the part does not claim is a press on the item's row, which picks by its
-/// rules (Shift extends the range, Cmd toggles). The set is over Shift, Cmd and Alt; Ctrl is not read. The default
-/// claims every modified combination; no part claims the plain press (the item takes it).
+/// A set of modifier combinations over Shift, Cmd and Alt; Ctrl is not read. A part names one for the presses it
+/// claims as its own (`PartBuilder::claims`): a press on a part that picks its item (`Sense::PICKS_ITEM`) with a
+/// combination the part does not claim is a press on the item's row, which picks by its rules (Shift extends the
+/// range, Cmd toggles). The default claims every modified combination; no part claims the plain press (the item takes
+/// it). A part also names one for the modifiers it takes hits under (`PartBuilder::only_with`) and for a cursor it
+/// shows while they are held (`PartBuilder::cursor_with`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, craft_ui_macros::PlainData)]
 pub struct ModClaims(u8);
 
@@ -14,6 +16,8 @@ impl ModClaims {
     pub const NONE: ModClaims = ModClaims(0);
     /// Every combination with at least one modifier.
     pub const MODIFIED: ModClaims = ModClaims(0xfe);
+    /// Every combination, the plain one included.
+    pub const ANY: ModClaims = ModClaims(0xff);
 
     const fn bit(mods: craft_keymap::Mods) -> u8 {
         1 << (mods.shift as u8 | (mods.cmd as u8) << 1 | (mods.alt as u8) << 2)

@@ -1010,7 +1010,11 @@ fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
             h.type_text(typed);
             h.settle();
             let field = h.query_all_by_role(accesskit::Role::TextInput).into_iter().next();
-            assert_eq!(field.as_ref().and_then(|field| field.value.clone()).as_deref(), Some(shown), "N={n}: the typing replaces the selected name: {field:?}");
+            assert_eq!(
+                field.as_ref().and_then(|field| field.value.clone()).as_deref(),
+                Some(shown),
+                "N={n}: the typing replaces the selected name: {field:?}"
+            );
         }
         h.key_press(Key::Escape);
         h.settle();
@@ -1018,4 +1022,78 @@ fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
         assert!(h.state().doc.layers.iter().any(|layer| layer.info.name == "Layer 6"), "N={n}: Escape keeps the name");
         assert_eq!(access_focus(&h).as_deref(), Some("Layer 6"), "N={n}: the focus goes back to the renamed row");
     }
+}
+
+/// The rows that ran in a click on the row `label` with `mods` held, the pointer's move onto it included: the move is
+/// the step that brings the modifier change.
+fn modified_click_runs(h: &mut Harness<App>, label: &str, mods: Mods) -> Vec<u64> {
+    let target = row(h, label);
+    let _ = take_row_runs();
+    h.hold(mods);
+    h.click(&target);
+    h.hold(Mods::NONE);
+    let mut runs = take_row_runs();
+    runs.sort_unstable();
+    runs
+}
+
+fn rows_of(ids: &[u32]) -> Vec<u64> {
+    let mut rows: Vec<u64> = ids.iter().map(|id| layer(*id)).collect();
+    rows.sort_unstable();
+    rows
+}
+
+fn selected(h: &Harness<App>) -> Vec<u32> {
+    let mut ids = h.state().doc.selection.layers.clone();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn a_modifier_change_over_the_list_runs_no_row_and_moves_the_thumbnails_cursor() {
+    // The thumbnail's load cursors are declared for their modifiers, and ui-rt picks the cursor again when the
+    // modifiers change: no band row reads the modifiers.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let at = thumbnail(&h, "Layer 3");
+        h.hover(&at);
+        h.settle();
+        let plain = h.cursor_icon();
+        let _ = take_row_runs();
+        for mods in [Mods::CMD, Mods::NONE, Mods::ALT, Mods::SHIFT, Mods::NONE] {
+            h.send(Input::Modifiers(mods));
+            let changed = h.last_report();
+            assert_eq!(take_row_runs(), Vec::<u64>::new(), "N={n}: a change to {mods:?} runs no row: {changed:?}");
+            let hand = craft_ui_rt::Cursor::Icon(craft_behavior::CursorIcon::PointingHand);
+            let expected = if mods == Mods::CMD { hand } else { plain };
+            assert_eq!(h.cursor_icon(), expected, "N={n}: with {mods:?} the thumbnail shows its load cursor only under Cmd");
+        }
+    }
+}
+
+#[test]
+fn a_shift_click_and_a_cmd_click_run_only_the_rows_whose_selection_or_lead_flipped() {
+    let mut counts = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 3");
+        h.click(&first);
+        let shift = modified_click_runs(&mut h, "Layer 6", Mods::SHIFT);
+        assert_eq!(selected(&h), vec![3, 4, 5, 6], "N={n}: Shift extends the selection from Layer 3 to Layer 6");
+        let mut once = shift.clone();
+        once.dedup();
+        assert_eq!(once, rows_of(&[3, 4, 5, 6]), "N={n}: the rows that join and the one the lead leaves run, no other");
+        let cmd = modified_click_runs(&mut h, "Layer 8", Mods::CMD);
+        assert_eq!(selected(&h), vec![3, 4, 5, 6, 8], "N={n}: Cmd adds Layer 8");
+        let mut once = cmd.clone();
+        once.dedup();
+        assert_eq!(once, rows_of(&[6, 8]), "N={n}: the row that joins and the one the lead leaves run, no other");
+        let plain = modified_click_runs(&mut h, "Layer 10", Mods::NONE);
+        assert_eq!(selected(&h), vec![10], "N={n}: a plain click selects Layer 10 alone");
+        let mut once = plain.clone();
+        once.dedup();
+        assert_eq!(once, rows_of(&[3, 4, 5, 6, 8, 10]), "N={n}: the rows that leave or join run, no other");
+        counts.push((shift, cmd, plain));
+    }
+    assert_eq!(counts[0], counts[1], "the clicks run the same rows the same number of times at 20 and 600 layers");
 }

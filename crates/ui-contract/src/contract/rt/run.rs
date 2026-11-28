@@ -1138,7 +1138,12 @@ pub(crate) fn run_shaped<C: Component>(
         crate::contract::paint_ui::host_ui(&mut lent, |ui| hooks.content(&mut component, ui, &begun.env, &mut cxx, &values));
         kept.members = hooks.take_member_looks();
     }
-    let cursors = kept.cursor.iter().chain(kept.parts.iter().chain(kept.members.iter().flat_map(|row| &row.parts)).filter_map(|p| p.cursor.as_ref()));
+    let cursors = kept.cursor.iter().chain(
+        kept.parts
+            .iter()
+            .chain(kept.members.iter().flat_map(|row| &row.parts))
+            .flat_map(|p| p.cursor.iter().chain(p.held_cursors.iter().map(|(_, cursor)| cursor))),
+    );
     let pointers = super::cursor::painted_pointers(&host, &begun.env, cursors);
     kept.pointers = pointers;
     let mut flow = host.into_flow();

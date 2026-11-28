@@ -128,6 +128,22 @@ impl PartBuilder<'_> {
         self
     }
 
+    /// The cursor while the pointer is over the part and one of the modifier combinations in `mods` is held, ahead of
+    /// the plain `cursor`; of several, the first whose set holds wins. ui-rt picks it with the modifiers held at
+    /// hover time, so the component never reads the modifiers for it and no run follows a modifier change.
+    pub fn cursor_with(self, mods: craft_behavior::ModClaims, cursor: impl Into<Cursor>) -> Self {
+        self.decl.held_cursors.push((mods, cursor.into()));
+        self
+    }
+
+    /// The part takes hits only while one of the modifier combinations in `mods` is held (default: always); with any
+    /// other, presses and hovers go to what lies under it. ui-rt tests it with the modifiers held at the hit, so no
+    /// run follows a modifier change.
+    pub fn only_with(self, mods: craft_behavior::ModClaims) -> Self {
+        self.decl.only = mods;
+        self
+    }
+
     /// The cursor while the part is dragged.
     pub fn drag_cursor(self, cursor: CursorIcon) -> Self {
         self.declared.drag_cursor = Some(cursor);

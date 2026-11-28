@@ -132,8 +132,10 @@ impl Runtime {
 
     fn send_wheel(&mut self, window: WindowId, mut input: WheelInput) {
         let through = self.modal_reach(window).map(|r| r.node);
-        let hit =
-            self.windows.get(&window).and_then(|w| crate::hit::hit_test_through(&self.tree, w, input.pos, &|s| s.intersects(Sense::WHEELS), through));
+        let hit = self
+            .windows
+            .get(&window)
+            .and_then(|w| crate::hit::hit_test_through(&self.tree, w, input.pos, input.mods, &|s| s.intersects(Sense::WHEELS), through));
         if let Some(hit) = hit {
             input.hit = Some(hit);
             self.dispatch(hit.node, &Event::Wheel(input), true);

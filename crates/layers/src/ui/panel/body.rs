@@ -189,7 +189,6 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
     };
     #[cfg(feature = "screen-testing")]
     super::note_row_run(&key);
-    let held = row.ui().ctx().modifiers();
     // The facts memo reads every picture's revision, so a picture change runs the row; the source itself is taken with
     // no read, or every document write would run every band row.
     let thumbs = match (&input.thumbs, source) {
@@ -205,7 +204,6 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
         words: &input.words,
         lock_column: input.lock_column,
         trailing: trailing.map(|cell| (app_any, cell)),
-        held,
         look: input.look,
         facts: &facts,
     };

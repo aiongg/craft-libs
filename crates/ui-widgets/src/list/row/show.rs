@@ -339,9 +339,11 @@ impl Component for ListRow<'_> {
                 Some((_, claims)) => part.claims(*claims),
                 None => part,
             };
-            if let Some((_, cursor)) = self.cursors.iter().find(|(held, _)| *held == target) {
-                part.cursor(cursor.clone());
-            }
+            let cursors = self.cursors.iter().filter(|(held, ..)| *held == target);
+            cursors.fold(part, |part, (_, mods, cursor)| match *mods {
+                craft_behavior::ModClaims::ANY => part.cursor(cursor.clone()),
+                mods => part.cursor_with(mods, cursor.clone()),
+            });
         }
         if let (Some(slot), Some(_)) = (placed.icon, &self.lead_text) {
             let rect = Rect::from_x_y_ranges(slot.x_range(), rect.y_range());

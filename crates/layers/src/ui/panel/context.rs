@@ -144,7 +144,6 @@ pub(super) struct RowCx<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'st
     pub(super) words: &'a LayersPanelWords,
     pub(super) lock_column: bool,
     pub(super) trailing: Option<(&'a dyn std::any::Any, &'a dyn TrailingCell<Id>)>,
-    pub(super) held: craft_keymap::Mods,
     pub(super) look: LayerRowLook,
     pub(super) facts: &'a RowFacts,
 }

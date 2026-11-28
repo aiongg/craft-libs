@@ -359,9 +359,10 @@ pub struct ListRow<'a> {
     /// The modifier sets a press on a thumbnail claims (`thumb_claims`); a thumbnail not listed claims every modified
     /// press. A key of the row: they can change while the row shows the same (Layers' `thumb_loads_selection`).
     pub(super) claims: Vec<(ThumbTarget, craft_behavior::ModClaims)>,
-    /// The cursors over thumbnails.
+    /// The cursors over thumbnails, each while one of its modifier sets is held. Left out of the key: a row's cursors
+    /// follow from what it claims, which is in the key.
     #[key(skip)]
-    pub(super) cursors: Vec<(ThumbTarget, Cursor)>,
+    pub(super) cursors: Vec<(ThumbTarget, craft_behavior::ModClaims, Cursor)>,
     /// The icon or thumbnails come before the disclosure column instead of after it.
     #[prop]
     pub(super) leading_first: bool,
@@ -966,12 +967,13 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// The cursor while the pointer is over the thumbnail `target` (the load-selection hand while Cmd is held over a
-    /// layer's thumbnail).
+    /// The cursor while the pointer is over the thumbnail `target` and one of the modifier combinations in `mods` is
+    /// held (`ModClaims::ANY`: always): the load-selection hand while Cmd is held over a layer's thumbnail. Several per
+    /// thumbnail: the first whose set holds wins. The row never reads the modifiers for it: ui-rt picks the cursor
+    /// with the modifiers held, so a modifier change runs no row.
     #[must_use]
-    pub fn thumb_cursor(mut self, target: ThumbTarget, cursor: impl Into<Cursor>) -> Self {
-        self.cursors.retain(|(held, _)| *held != target);
-        self.cursors.push((target, cursor.into()));
+    pub fn thumb_cursor(mut self, target: ThumbTarget, mods: craft_behavior::ModClaims, cursor: impl Into<Cursor>) -> Self {
+        self.cursors.push((target, mods, cursor.into()));
         self
     }
 

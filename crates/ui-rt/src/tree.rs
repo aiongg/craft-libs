@@ -121,6 +121,9 @@ pub(crate) struct Node {
     pub(crate) cursor_painted: Option<u16>,
     /// The painted pointers its last paint named ([`crate::PaintCx::hit_painted`], [`crate::PaintCx::painted_cursor`]).
     pub(crate) painted: Vec<crate::cursor::PaintedPointer>,
+    /// The cursors its shapes show while modifiers are held, in the runs `HitRecord::held` names
+    /// ([`crate::PaintCx::cursor_with`]).
+    pub(crate) held_cursors: Vec<(craft_behavior::ModClaims, crate::cursor::ShapeCursor)>,
     pub(crate) access: AccessData,
 }
 
@@ -166,6 +169,7 @@ impl Node {
             cursor: None,
             cursor_painted: None,
             painted: Vec::new(),
+            held_cursors: Vec::new(),
             access: AccessData::default(),
         }
     }

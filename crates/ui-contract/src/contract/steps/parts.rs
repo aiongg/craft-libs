@@ -72,6 +72,8 @@ pub(crate) fn kept_parts(parts: &PartsStep, origin: Pos2) -> Vec<KeptPart> {
                 holds: extras.holds_drafts,
                 inactive: decl.inactive,
                 claims: decl.claims,
+                only: decl.only,
+                held_cursors: decl.held_cursors.clone(),
             }
         })
         .collect()

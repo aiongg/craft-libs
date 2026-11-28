@@ -123,6 +123,10 @@ pub(crate) struct PartDecl {
     pub drag_to_root: bool,
     /// The modifier sets a press on the part claims (`PartBuilder::claims`).
     pub claims: ModClaims,
+    /// The modifier combinations the part takes hits under (`PartBuilder::only_with`).
+    pub only: ModClaims,
+    /// The cursors while modifiers are held, ahead of `cursor` (`PartBuilder::cursor_with`).
+    pub held_cursors: Vec<(ModClaims, Cursor)>,
 }
 
 impl PartDecl {
@@ -143,6 +147,8 @@ impl PartDecl {
             stacking: 0,
             drag_to_root: false,
             claims: ModClaims::default(),
+            only: ModClaims::ANY,
+            held_cursors: Vec::new(),
         }
     }
 }

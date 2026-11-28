@@ -223,9 +223,9 @@ impl Runtime {
     }
 
     /// Writes the window's modifier and pointer cells from `ev`, so a build or paint that read them
-    /// runs again when they change.
-    fn note_input(&mut self, window: WindowId, ev: &WindowEvent) {
-        let Some(env) = self.windows.get(&window).map(|w| w.env) else { return };
+    /// runs again when they change. Returns whether the modifiers held changed.
+    fn note_input(&mut self, window: WindowId, ev: &WindowEvent) -> bool {
+        let Some(env) = self.windows.get(&window).map(|w| w.env) else { return false };
         let mods = match ev {
             WindowEvent::Pointer(p) => Some(p.mods),
             WindowEvent::Wheel { mods, .. } | WindowEvent::Pinch { mods, .. } | WindowEvent::Key { mods, .. } | WindowEvent::Modifiers(mods) => {
@@ -233,8 +233,9 @@ impl Runtime {
             }
             _ => None,
         };
-        if let Some(mods) = mods {
-            env.modifiers.set_if_changed(&mut self.store, mods);
+        let mods_moved = mods.is_some_and(|mods| *self.store.peek(env.modifiers) != mods);
+        if let Some(mods) = mods.filter(|_| mods_moved) {
+            env.modifiers.set(&mut self.store, mods);
         }
         let held = match ev {
             WindowEvent::Key { key, down: true, repeat: false, .. } if !self.store.peek(env.held_keys).contains(key) => {
@@ -254,7 +255,7 @@ impl Runtime {
         if matches!(ev, WindowEvent::Wheel { .. } | WindowEvent::Pinch { .. }) {
             env.wheels.update(&mut self.store, |n| *n = n.wrapping_add(1));
         }
-        let WindowEvent::Pointer(p) = ev else { return };
+        let WindowEvent::Pointer(p) = ev else { return mods_moved };
         let mut facts = *self.store.peek(env.pointer);
         let touch = p.kind == PointerKind::Touch;
         match p.phase {
@@ -270,12 +271,13 @@ impl Runtime {
             PointerPhase::Leave => facts.pos = None,
         }
         env.pointer.set_if_changed(&mut self.store, facts);
+        mods_moved
     }
 
     /// Routes `window`'s pointer, wheel, key, text, IME, paste and accessibility events to its
     /// nodes.
     pub(crate) fn route_input(&mut self, window: WindowId, ev: &WindowEvent) {
-        self.note_input(window, ev);
+        let mods_moved = self.note_input(window, ev);
         if let Some(modal) = self.blocked_by(window) {
             if let WindowEvent::Pointer(p) = ev {
                 if p.phase == PointerPhase::Down {
@@ -352,6 +354,11 @@ impl Runtime {
         }
         self.flush_queue(window);
         self.settle_drag();
+        // Shapes that take hits or name cursors under some modifiers only: the hover and the cursor
+        // follow a modifier change with the pointer still, and no node runs for it.
+        if mods_moved {
+            self.refresh_hover(window);
+        }
         let windows: Vec<WindowId> = self.windows.keys().copied().collect();
         for w in windows {
             self.refresh_cursor(w);
@@ -418,14 +425,22 @@ impl Runtime {
     }
 
     /// The cursor the shape `hit` names at window position `pos`.
-    fn shape_cursor(&self, hit: Hit, pos: Pos2) -> Option<ShapeCursor> {
+    /// The cursor the shape of `hit` names with `mods` held: the first of its held cursors whose
+    /// set holds, else its own.
+    fn shape_cursor(&self, hit: Hit, pos: Pos2, mods: Mods) -> Option<ShapeCursor> {
         let node = self.tree.nodes.get(&hit.node)?;
         let local = pos - window_origin(&self.tree, hit.node);
-        node.hits
-            .iter()
-            .rev()
-            .find(|h| h.kind == crate::hit::HitKind::Input && h.part == hit.part && h.sense == hit.sense && h.shape.contains(local))
-            .and_then(|h| Some(ShapeCursor { cursor: h.cursor?, painted: h.painted }))
+        let h = node.hits.iter().rev().find(|h| h.takes(mods) && h.part == hit.part && h.sense == hit.sense && h.shape.contains(local))?;
+        let held = h.held.and_then(|(start, len)| node.held_cursors.get(usize::from(start)..usize::from(start) + usize::from(len)));
+        match held.and_then(|held| held.iter().find(|(set, _)| set.contains(mods))) {
+            Some((_, cursor)) => Some(*cursor),
+            None => Some(ShapeCursor { cursor: h.cursor?, painted: h.painted }),
+        }
+    }
+
+    /// The modifiers `window` last saw held: by a modifier change, a key, a pointer, wheel or pinch event.
+    pub(crate) fn held_mods(&self, window: WindowId) -> Mods {
+        self.windows.get(&window).map_or(Mods::NONE, |w| *self.store.peek(w.env.modifiers))
     }
 
     /// Sets the step's input time. The driver calls it before it dispatches the step's events.
@@ -765,9 +780,10 @@ impl Runtime {
         }
     }
 
-    /// The topmost shape under `pos` (window coordinates) in `window` whose sense passes `accept`.
+    /// The topmost shape under `pos` (window coordinates) in `window` that takes hits under the
+    /// modifiers held and whose sense passes `accept`.
     pub fn hit(&self, window: WindowId, pos: Pos2, accept: &dyn Fn(Sense) -> bool) -> Option<Hit> {
-        hit_test(&self.tree, self.windows.get(&window)?, pos, accept)
+        hit_test(&self.tree, self.windows.get(&window)?, pos, self.held_mods(window), accept)
     }
 
     /// Recomputes `window`'s hovered path from the pointer's position over the current shapes. The
@@ -775,7 +791,10 @@ impl Runtime {
     pub(crate) fn refresh_hover(&mut self, window: WindowId) {
         let Some(input) = self.input(window) else { return };
         let hit = match input.hover_pos {
-            Some(pos) if !input.machine.dragging() => self.hover_hit(window, pos).map(|h| (h, self.shape_cursor(h, pos))),
+            Some(pos) if !input.machine.dragging() => {
+                let mods = self.held_mods(window);
+                self.hover_hit(window, pos).map(|h| (h, self.shape_cursor(h, pos, mods)))
+            }
             _ => None,
         };
         let now = hit.map(|(h, _)| chain(&self.tree, h.node)).unwrap_or_default();
@@ -1042,7 +1061,7 @@ impl Runtime {
     fn over_modal_reach(&self, window: WindowId) -> Option<NodeId> {
         let reach = self.modal_reach(window)?;
         let pos = self.input(window)?.hover_pos?;
-        let hit = hit_test_through(&self.tree, self.windows.get(&window)?, pos, &|_| true, Some(reach.node))?;
+        let hit = hit_test_through(&self.tree, self.windows.get(&window)?, pos, self.held_mods(window), &|_| true, Some(reach.node))?;
         self.tree.owner_chain(hit.node).contains(&reach.node).then_some(reach.node)
     }
 
@@ -1077,7 +1096,7 @@ impl Runtime {
         let step = machine.step(input, |at, button| {
             let accept = |s: Sense| if button == PointerButton::Secondary { s.contains(Sense::CONTEXT_CLICK) } else { s.takes_press() };
             let through = reach.filter(|r| r.admits_press(button, p.mods, space)).map(|r| r.node);
-            hit_test_through(tree, win, at, &accept, through).map(|h| PressPick::new(h, h.sense))
+            hit_test_through(tree, win, at, p.mods, &accept, through).map(|h| PressPick::new(h, h.sense))
         });
         if let Some(i) = self.input_mut(window) {
             i.machine = machine;
@@ -1117,7 +1136,7 @@ impl Runtime {
             sample: p.sample,
         });
         if matches!(gesture, Gesture::Down { .. }) {
-            let cursor = self.shape_cursor(hit, p.pos);
+            let cursor = self.shape_cursor(hit, p.pos, p.mods);
             if let Some(input) = self.input_mut(window) {
                 input.press_hit = Some((hit, cursor));
                 input.cursor_check = true;
@@ -1245,7 +1264,8 @@ impl Runtime {
         if hit_records(&self.tree, w, pos, &|h| h.kind == HitKind::Hold).is_some() {
             return true;
         }
-        let Some((under, _)) = hit_records(&self.tree, w, pos, &|h| h.kind == HitKind::Input) else { return false };
+        let mods = self.held_mods(window);
+        let Some((under, _)) = hit_records(&self.tree, w, pos, &|h| h.takes(mods)) else { return false };
         match (self.layer_place(window, under.node), focused.map(|f| self.layer_place(window, f))) {
             (Some(at), Some(below)) => at.0 >= Layer::Popup.index() && below.is_none_or(|below| below < at),
             _ => false,

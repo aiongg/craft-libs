@@ -577,6 +577,10 @@ pub(crate) struct KeptPart {
     pub(crate) inactive: bool,
     /// The modifier sets a press on the part claims (`PartBuilder::claims`).
     pub(crate) claims: craft_behavior::ModClaims,
+    /// The modifier combinations the part takes hits under (`PartBuilder::only_with`).
+    pub(crate) only: craft_behavior::ModClaims,
+    /// The cursors while modifiers are held, ahead of `cursor` (`PartBuilder::cursor_with`).
+    pub(crate) held_cursors: Vec<(craft_behavior::ModClaims, craft_behavior::Cursor)>,
 }
 
 /// The ui-rt part id of `part`: never 0, which names the node's own shape.
@@ -873,7 +877,9 @@ impl Kept {
             cx,
             (&mut self.delivery, &self.handlers, &mut self.focus.holds_escape),
             self.instance_node,
-        ).is_some() {
+        )
+        .is_some()
+        {
             return;
         }
         self.queue.push(input);
@@ -1053,12 +1059,7 @@ impl Element for ComponentNode {
             if p.holds {
                 cx.holds_drafts(p.shape);
             }
-            match &p.cursor {
-                Some(cursor) => super::cursor::record(kept, cx, p.shape, p.sense, p.id, cursor),
-                // A part that senses nothing only names a rect the run's `finish` reads back (`Pointer::part`).
-                None if p.sense.is_empty() => {}
-                None => cx.hit(p.shape, p.sense, p.id),
-            }
+            super::cursor::record_part(kept, cx, p);
         }
         if kept.drop.is_some() || kept.drop_types.iter().any(|(_, window)| !window) {
             let shape = HitShape::Rect(cx.bounds());

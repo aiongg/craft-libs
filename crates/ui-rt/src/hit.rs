@@ -4,7 +4,7 @@
 //! Only recorded shapes take input: a layer child blocks presses to what lies under it only where
 //! it records a shape that takes the press. A drag ghost records none, so it never blocks.
 
-use craft_behavior::Sense;
+use craft_behavior::{ModClaims, Sense};
 use emath::{Pos2, Rect, Vec2};
 
 use crate::frame::Part;
@@ -13,6 +13,7 @@ use crate::layer::Layer;
 use crate::platform::Cursor;
 use crate::tree::Tree;
 use crate::window::Window;
+use craft_keymap::chord::Mods;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HitShape {
@@ -83,6 +84,23 @@ pub(crate) struct HitRecord {
     pub(crate) cursor: Option<Cursor>,
     /// The painted pointer over the shape: its index among the node's ([`crate::PaintCx::hit_painted`]).
     pub(crate) painted: Option<u16>,
+    /// The modifier combinations an input shape takes hits under ([`crate::PaintCx::only_with`]).
+    pub(crate) only: ModClaims,
+    /// The cursors over the shape while modifiers are held, as the start and length of a run of its
+    /// node's ([`crate::PaintCx::cursor_with`]); the first whose set holds wins over `cursor`.
+    pub(crate) held: Option<(u16, u16)>,
+}
+
+impl HitRecord {
+    /// A shape of `kind` with no cursor that takes hits under every modifier combination.
+    pub(crate) fn new(shape: HitShape, sense: Sense, part: u64, level: Part, kind: HitKind) -> Self {
+        HitRecord { shape, sense, part, level, kind, cursor: None, painted: None, only: ModClaims::ANY, held: None }
+    }
+
+    /// An input shape that takes hits while `mods` are held.
+    pub(crate) fn takes(&self, mods: Mods) -> bool {
+        self.kind == HitKind::Input && self.only.contains(mods)
+    }
 }
 
 /// The topmost shape under a point that passed the filter.
@@ -98,12 +116,12 @@ pub(crate) fn contains(r: Rect, p: Pos2) -> bool {
     r.min.x <= p.x && p.x < r.max.x && r.min.y <= p.y && p.y < r.max.y
 }
 
-/// The topmost shape under `pos` (window coordinates) in `window` whose sense passes `accept`.
-/// Layers are tried from the top; a modal layer with children hides the layers below it. Within a
+/// The topmost input shape under `pos` (window coordinates) in `window` that takes hits while `mods`
+/// are held and whose sense passes `accept`. Layers are tried from the top; a modal layer with children hides the layers below it. Within a
 /// layer paint order decides: a node's overlay shapes, then its children from the last, then its
 /// content shapes. A node's clip bounds its own shapes and its whole subtree.
-pub(crate) fn hit_test(tree: &Tree, window: &Window, pos: Pos2, accept: &dyn Fn(Sense) -> bool) -> Option<Hit> {
-    hit_records(tree, window, pos, &|h| h.kind == HitKind::Input && accept(h.sense)).map(|(hit, _)| hit)
+pub(crate) fn hit_test(tree: &Tree, window: &Window, pos: Pos2, mods: Mods, accept: &dyn Fn(Sense) -> bool) -> Option<Hit> {
+    hit_records(tree, window, pos, &|h| h.takes(mods) && accept(h.sense)).map(|(hit, _)| hit)
 }
 
 /// The topmost recorded shape under `pos` that passes `accept`, with the record. Same order as
@@ -114,8 +132,15 @@ pub(crate) fn hit_records(tree: &Tree, window: &Window, pos: Pos2, accept: &dyn 
 
 /// [`hit_test`], except that a shown modal layer lets the hit through to `through` and its subtree
 /// (a [`crate::ModalReach`]): below the modal, the topmost shape counts only when it is `through`'s.
-pub(crate) fn hit_test_through(tree: &Tree, window: &Window, pos: Pos2, accept: &dyn Fn(Sense) -> bool, through: Option<NodeId>) -> Option<Hit> {
-    hit_records_through(tree, window, pos, &|h| h.kind == HitKind::Input && accept(h.sense), through).map(|(hit, _)| hit)
+pub(crate) fn hit_test_through(
+    tree: &Tree,
+    window: &Window,
+    pos: Pos2,
+    mods: Mods,
+    accept: &dyn Fn(Sense) -> bool,
+    through: Option<NodeId>,
+) -> Option<Hit> {
+    hit_records_through(tree, window, pos, &|h| h.takes(mods) && accept(h.sense), through).map(|(hit, _)| hit)
 }
 
 /// The topmost drop shape under `pos` that takes the drag: for an OS file drag (`files`) a shown
