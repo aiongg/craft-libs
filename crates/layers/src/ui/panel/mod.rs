@@ -120,13 +120,12 @@ type SharedSweeps = Arc<Mutex<Option<(LayerRowLook, ToggleSweeps)>>>;
 pub(super) struct Session<Id> {
     sweeps: SharedSweeps,
     filter: LayerFilter,
-    /// The drop preview last reported, so it is reported when it changes.
-    preview: Option<LayerMove<Id>>,
+    _id: PhantomData<fn() -> Id>,
 }
 
 impl<Id> Default for Session<Id> {
     fn default() -> Self {
-        Session { sweeps: Arc::default(), filter: LayerFilter::default(), preview: None }
+        Session { sweeps: Arc::default(), filter: LayerFilter::default(), _id: PhantomData }
     }
 }
 
@@ -227,7 +226,7 @@ pub struct LayersPanel<'a, A, T: LayerTree> {
     rename: Option<T::Id>,
     document: Option<u64>,
     look: LayerRowLook,
-    drops: Option<Box<dyn HostDrops<T::Id> + 'a>>,
+    drops: Option<Rc<dyn HostDrops<T::Id>>>,
     footer: Option<FooterFn<'a>>,
     deletable: bool,
 }
@@ -357,8 +356,8 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
     }
 
     /// The rows take a `P` dragged from outside the list, before, after or into a layer, wherever `accepts` passes.
-    pub fn takes_drop<P: Send + Sync + 'static>(mut self, accepts: impl Fn(&P, &T::Id, LayerPosition) -> bool + 'a) -> Self {
-        self.drops = Some(Box::new(HostDrop { accepts, payload: PhantomData::<fn() -> P> }));
+    pub fn takes_drop<P: Send + Sync + 'static>(mut self, accepts: impl Fn(&P, &T::Id, LayerPosition) -> bool + 'static) -> Self {
+        self.drops = Some(Rc::new(HostDrop { accepts, payload: PhantomData::<fn() -> P> }));
         self
     }
 
@@ -565,7 +564,6 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                 };
                 let opened = plan.opened();
                 let thumbs = cx.options.thumbnail_size;
-                let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
                 let mut commands = Vec::new();
                 while let Some((key, _)) = stack.take_command::<LayersPanelKeys>() {
                     commands.extend(key.event(cx.tree()));
@@ -583,43 +581,160 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     look,
                     thumbs: thumbnails.as_ref().map(|(cache, _)| cache.clone()),
                 };
-                let on_event = list_handler(
-                    &cx,
-                    tree_of.clone(),
-                    handlers.clone(),
-                    session.sweeps.clone(),
-                    (filter.clone(), opened.clone(), thumbs),
-                    unlock_label.clone(),
-                    menu_cell,
-                );
-                let parts = ModelParts {
+                let reveal = plan.target.is_some().then(|| {
+                    let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
+                    body::reveal_key(&cx, &rows, &plan)
+                });
+                let fresh = RowsFns {
                     tree: tree_of.clone(),
                     selection,
                     source: thumbnails.as_ref().map(|(_, source)| source.clone()),
                     trailing: trailing.clone(),
+                    handlers: handlers.clone(),
+                    sweeps: session.sweeps.clone(),
+                    menu: menu_cell,
+                    drops: drops.clone(),
+                };
+                let cell = ui.state(|| Rc::new(RefCell::new(RowsCell { fns: None, response: None, preview: None })));
+                let rows_cell = ui.get(cell);
+                rows_cell.borrow_mut().fns = Some(fresh);
+                let data = RowsData {
+                    visibility_key,
+                    deletable,
                     filter: filter.clone(),
                     opened: opened.clone(),
                     row_input,
-                    on_event,
+                    reveal: reveal.flatten(),
+                    unlock_label: unlock_label.clone(),
                 };
-                let body = show_body(ui, app, &cx, parts, &rows, &plan);
-                let mut reported = body.events;
+                ui.view(app, RowsView { data, cell: Rc::clone(&rows_cell) });
+                let response = rows_cell.borrow().response.clone().expect("the rows' view has run once");
+                let mut reported: Vec<LayersEvent<T::Id>> = plan.opens.iter().cloned().map(LayersEvent::Open).collect();
                 let open = ui.get(menu_cell);
-                let (picked, closed) = show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), open);
+                let (picked, closed) = show_row_menus(ui, &cx, &response, row_menu.as_deref(), open);
                 if closed {
                     ui.call(&closer, CloseMenu);
                 }
                 reported.extend(picked);
                 reported.extend(commands);
-                if body.drop_preview != session.preview {
-                    session.preview = body.drop_preview.clone();
-                    reported.push(LayersEvent::DropPreview(body.drop_preview));
-                }
                 for event in reported {
                     ui.call(&handlers, event);
                 }
             });
         shown.output
+    }
+}
+
+/// The rows' list as a view of its own: a mark the list takes (a new order, a reveal, a rename asked for) restarts
+/// this view, not the panel's. Its data are compared; its accessors and handlers are the panel's latest run's, in one
+/// cell of the panel's node, as the footer view takes them.
+struct RowsView<A, T: LayerTree> {
+    data: RowsData<T::Id>,
+    cell: Rc<RefCell<RowsCell<A, T>>>,
+}
+
+impl<A, T: LayerTree> PartialEq for RowsView<A, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data && Rc::ptr_eq(&self.cell, &other.cell)
+    }
+}
+
+/// What the rows' view shows besides the app, compared at each panel run: a change runs the view.
+#[derive(Clone, PartialEq)]
+struct RowsData<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
+    visibility_key: Option<craft_keymap::Chord>,
+    deletable: bool,
+    filter: LayerFilter,
+    opened: Vec<Id>,
+    row_input: LayersRowInput<Id>,
+    /// The row a reveal scrolls to this pass.
+    reveal: Option<LayerRowKey<Id>>,
+    unlock_label: craft_ui::runtime::env::Label,
+}
+
+/// The rows' view's cell on the panel's node: the accessors and handlers of the panel's latest run, and what the view's
+/// last run gives back (the list's response, which the row menus open from, and the drop preview it last reported).
+struct RowsCell<A, T: LayerTree> {
+    fns: Option<RowsFns<A, T>>,
+    response: Option<Response>,
+    preview: Option<LayerMove<T::Id>>,
+}
+
+struct RowsFns<A, T: LayerTree> {
+    tree: TreeOf<A, T>,
+    selection: craft_ui::contract::Memo<super::tree::LayerSelection<T::Id>>,
+    source: Option<SourceOf<A, T::Id>>,
+    trailing: Option<Rc<dyn TrailingCell<T::Id>>>,
+    handlers: Handlers,
+    sweeps: SharedSweeps,
+    menu: MenuCell<T::Id>,
+    drops: Option<Rc<dyn HostDrops<T::Id>>>,
+}
+
+impl<A: 'static, T: LayerTree + 'static> craft_ui::contract::View<A> for RowsView<A, T> {
+    fn body(&self, app: &A, ui: &mut Ui<'_, '_>) {
+        let RowsData { visibility_key, deletable, filter, opened, row_input, reveal, unlock_label } = &self.data;
+        let RowsFns { tree: tree_of, selection, source, trailing, handlers, sweeps, menu, drops } =
+            self.cell.borrow().fns.as_ref().map(RowsFns::clone).expect("the panel's run gives the rows' view its accessors");
+        let env = Env::of(ui);
+        let words = env.words::<LayersPanelWords>();
+        let list_words = env.words::<ListWords>();
+        let lent = LentTree { app, tree: &*tree_of };
+        let tree: &dyn TreeRead<T> = &lent;
+        let cx = PanelContext {
+            list: row_input.list,
+            document: row_input.document,
+            tree,
+            options: &row_input.options,
+            words: &words,
+            list_words: &list_words,
+            lock_column: row_input.lock_column,
+            visibility_key: *visibility_key,
+            look: row_input.look,
+            deletable: *deletable,
+            drops: drops.as_deref(),
+        };
+        let thumbs = row_input.options.thumbnail_size;
+        let rows = LazyRows { tree, filter, opened, thumbs, model: OnceCell::new() };
+        let on_event =
+            list_handler(&cx, tree_of.clone(), handlers.clone(), sweeps, (filter.clone(), opened.clone(), thumbs), unlock_label.clone(), menu);
+        let parts = ModelParts {
+            tree: tree_of.clone(),
+            selection,
+            source,
+            trailing,
+            filter: filter.clone(),
+            opened: opened.clone(),
+            row_input: row_input.clone(),
+            on_event,
+        };
+        let body = show_body(ui, app, &cx, parts, &rows, reveal.clone());
+        let preview = {
+            let mut cell = self.cell.borrow_mut();
+            cell.response = Some(body.response);
+            (body.drop_preview != cell.preview).then(|| {
+                cell.preview = body.drop_preview.clone();
+                body.drop_preview
+            })
+        };
+        if let Some(preview) = preview {
+            ui.call(&handlers, LayersEvent::DropPreview(preview));
+        }
+    }
+}
+
+impl<A, T: LayerTree> Clone for RowsFns<A, T> {
+    fn clone(&self) -> Self {
+        RowsFns {
+            tree: Rc::clone(&self.tree),
+            selection: self.selection,
+            source: self.source.clone(),
+            trailing: self.trailing.clone(),
+            handlers: self.handlers.clone(),
+            sweeps: Arc::clone(&self.sweeps),
+            menu: self.menu,
+            drops: self.drops.clone(),
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use super::super::events::LayerColumn;
 use super::super::row::{EYE, LOCK};
 use super::super::{Groups, LayerRowLook};
 use crate::ui::filter::LayerFilter;
-use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
+use crate::ui::tree::{LayerInfo, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
 
 /// One row of the display order, with what the list reads of it besides its key (its name for type-ahead and rename):
 /// taken in the walk, so the order holds no tree and is compared by value. Toggle states are not in it: the list reads
@@ -120,7 +120,7 @@ impl<T: LayerTree> LazyRows<'_, T> {
 
 fn row_text<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>) -> Option<String> {
     match key {
-        LayerRowKey::Layer(id) | LayerRowKey::Mask(id, _) => Some(tree.info(id).name),
+        LayerRowKey::Layer(id) | LayerRowKey::Mask(id, _) => Some(tree.name(id)),
         LayerRowKey::Effects(id, index) => sub_label(tree, id, SubRowGroup::Effects, *index),
         LayerRowKey::Filters(id, index) => sub_label(tree, id, SubRowGroup::SmartFilters, *index),
     }
@@ -224,9 +224,8 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
         let at = out.len();
         if shown {
             let mut row = leaf(LayerRowKey::Layer(id.clone()), level);
-            let info = tree.info(&id);
-            row.thumbnail = !(info.kind == LayerKind::Artboard && info.masks.is_empty());
-            row.text = Some(info.name);
+            row.thumbnail = tree.shows_thumbnail(&id);
+            row.text = Some(tree.name(&id));
             row.has_children = !below.is_empty();
             let row_has_children = row.has_children;
             row.open = row.has_children && open;

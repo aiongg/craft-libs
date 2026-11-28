@@ -130,7 +130,7 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                 }
             }
             CollectionEvent::EdgePressed { above: LayerRowKey::Layer(upper), .. } => {
-                let release = tree.info(&upper).clipped;
+                let release = tree.clipped(&upper);
                 events.push(LayersEvent::ClipLine { upper, release });
             }
             CollectionEvent::EmptyContextMenu { at, .. } => {

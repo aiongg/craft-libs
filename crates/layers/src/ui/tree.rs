@@ -64,6 +64,43 @@ pub trait LayerTree: PlainData {
     /// What the row of `id` shows. Cheap: called only for rows in view.
     fn info(&self, id: &Self::Id) -> LayerInfo;
 
+    /// The name of `id`'s row, which the display order holds for type-ahead and rename. By default `info(id).name`. A
+    /// tree that keeps each layer's facts in tracked values of their own reads the name alone, so the display order
+    /// reads no other fact of a layer and a write of one runs no walk.
+    fn name(&self, id: &Self::Id) -> String {
+        self.info(id).name
+    }
+
+    /// Whether `id`'s row shows a thumbnail: every row but an artboard's without masks. By default from `info(id)`; a
+    /// tree overrides it as it does [`name`](Self::name).
+    fn shows_thumbnail(&self, id: &Self::Id) -> bool {
+        let info = self.info(id);
+        !(info.kind == LayerKind::Artboard && info.masks.is_empty())
+    }
+
+    /// Whether `id` is clipped to the layer under it: what the clip line under its row reads for its cursor. By default
+    /// `info(id).clipped`; a tree overrides it as it does [`name`](Self::name).
+    fn clipped(&self, id: &Self::Id) -> bool {
+        self.info(id).clipped
+    }
+
+    /// Whether the tree keeps each layer's selected and active facts in tracked values of their own, which
+    /// [`is_selected`](Self::is_selected) and [`is_active`](Self::is_active) read: each band row then reads its own
+    /// layer's facts, so a select evaluates only the rows whose facts flip. `false` (the default): the selection is one
+    /// value, which the panel reads in one memo per write and each band row tests (`Memo`'s two levels).
+    const SELECTION_PER_LAYER: bool = false;
+
+    /// Whether `id` is selected, read by its row when [`SELECTION_PER_LAYER`](Self::SELECTION_PER_LAYER) holds.
+    fn is_selected(&self, id: &Self::Id) -> bool {
+        self.selection().layers.contains(id)
+    }
+
+    /// Whether `id` is the active layer, read by its rows when [`SELECTION_PER_LAYER`](Self::SELECTION_PER_LAYER)
+    /// holds.
+    fn is_active(&self, id: &Self::Id) -> bool {
+        self.selection().active.as_ref() == Some(id)
+    }
+
     /// Whether `id` is listed under `filter`, called for every layer while the filter is
     /// [`active`](LayerFilter::active). By default [`LayerFilter::lists`], the rule over this tree's
     /// own answers. An app overrides it for what only it knows (PhotoCraft: which linked files are

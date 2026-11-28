@@ -19,20 +19,18 @@ use std::sync::Arc;
 
 use super::context::{AppPictures, PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
 use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, clip_line, host_drop_place, layer_drop};
-use super::events::{LayerDrop, LayerMove, LayersEvent};
+use super::events::{LayerDrop, LayerMove};
 use super::row::{EYE, LOCK, NAME, build_row};
 use super::{LayerRowLook, LayersPanelWords};
 use crate::ui::filter::LayerFilter;
 use crate::ui::options::LayersOptions;
 use crate::ui::thumbs::{LayerThumb, ThumbContents};
-use crate::ui::tree::{LayerRowKey, LayerSelection, LayerTree, SubRowGroup};
+use crate::ui::tree::{LayerPart, LayerRowKey, LayerSelection, LayerTree, SubRowGroup};
 use craft_ui::contract::MemoKey;
 use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 
-/// What the rows' pass returns.
+/// What the rows' pass returns; every list event reaches the panel through the list's `on_event`.
 pub(super) struct BodyOutput<Id> {
-    /// The opens a reveal makes; every list event reaches the panel through the list's `on_event`.
-    pub(super) events: Vec<LayersEvent<Id>>,
     pub(super) response: craft_ui::contract::Response,
     pub(super) drop_preview: Option<LayerMove<Id>>,
 }
@@ -96,7 +94,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     cx: &PanelContext<'_, T>,
     parts: ModelParts<A, T>,
     rows: &LazyRows<'_, T>,
-    reveal: &RevealPlan<T::Id>,
+    reveal: Option<LayerRowKey<T::Id>>,
 ) -> BodyOutput<T::Id> {
     let eye = cx.visibility_key.map_or(ToggleColumn::sweepable(), |key| ToggleColumn::sweepable().key(key));
     let mut columns = vec![ColumnSpec::toggle(EYE, Label::Empty, eye).icon(IconId::new("eye"))];
@@ -114,6 +112,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let keys_tree = tree.clone();
     let toggled_tree = tree.clone();
     let edge_tree = tree.clone();
+    let selected_tree = tree.clone();
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
         .tree(true)
@@ -126,7 +125,10 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .keys((filter, opened, thumbs), move |app: &A, (filter, opened, thumbs): &(LayerFilter, Vec<T::Id>, ThumbSize)| {
             Arc::new(RowsModel::walk(keys_tree(app), filter, opened, *thumbs))
         })
-        .selected(move |_: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| reader.with(selection, |selection| selected_in(selection, key)))
+        .selected(move |app: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| match key {
+            LayerRowKey::Layer(id) if T::SELECTION_PER_LAYER => selected_tree(app).is_selected(id),
+            _ => reader.with(selection, |selection| selected_in(selection, key)),
+        })
         .lead(move |_: &A, reader: &mut Reader<'_>| reader.with(selection, lead_in))
         .toggled(move |app: &A, key: &LayerRowKey<T::Id>, column: &craft_behavior::ColumnKey| toggled(toggled_tree(app), key, column))
         .row_input(row_input)
@@ -154,20 +156,11 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     if let Some(drops) = cx.drops {
         list = drops.kinds(list, &host_place);
     }
-    // The reveal moves the lead, so a layer revealed with a sub-row of its own selected reveals that row.
-    if let Some(id) = reveal.target.clone() {
-        let order = rows.get().keys();
-        if order.iter().any(|key| matches!(key, LayerRowKey::Layer(k) if *k == id)) {
-            let key = match cx.selection().sub_row {
-                Some(row) if *row.layer() == id && order.contains(&row) => row,
-                _ => LayerRowKey::Layer(id),
-            };
-            list = list.reveal(key);
-        }
+    if let Some(key) = reveal {
+        list = list.reveal(key);
     }
     let out = list.show(app, ui);
 
-    let events: Vec<LayersEvent<T::Id>> = reveal.opens.iter().cloned().map(LayersEvent::Open).collect();
     let drop_preview = match &out.pending_drop {
         Some(PendingDrop::Reorder(mv)) if cx.options.preview_on_canvas_when_reordering => {
             let model = rows.get();
@@ -178,12 +171,27 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         }
         _ => None,
     };
-    BodyOutput { events, response: out.response, drop_preview }
+    BodyOutput { response: out.response, drop_preview }
 }
 
-/// A band row: its tree facts in one memo, which reads the panel's selection memo for the row's active and target
-/// facts, so the row runs again only when they move (or its selected or lead fact flips, or the row input changes);
-/// then the row the panel builds from them.
+/// The row the list reveals for the reveal plan's target in the display order `rows`: the reveal moves the lead, so a
+/// layer revealed with a sub-row of its own selected reveals that row. `None` without a target or when its row is not
+/// in the order.
+pub(super) fn reveal_key<T: LayerTree>(cx: &PanelContext<'_, T>, rows: &LazyRows<'_, T>, reveal: &RevealPlan<T::Id>) -> Option<LayerRowKey<T::Id>> {
+    let id = reveal.target.clone()?;
+    let order = rows.get().keys();
+    if !order.iter().any(|key| matches!(key, LayerRowKey::Layer(k) if *k == id)) {
+        return None;
+    }
+    Some(match cx.selection().sub_row {
+        Some(row) if *row.layer() == id && order.contains(&row) => row,
+        _ => LayerRowKey::Layer(id),
+    })
+}
+
+/// A band row: whether its layer is active in one memo, its tree facts in another, which reads the panel's selection
+/// memo for the target part only while the layer is active, so the row runs again only when they move (or its selected
+/// or lead fact flips, or the row input changes); then the row the panel builds from them.
 fn show_row<A: 'static, T: LayerTree + 'static>(
     app: &A,
     row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>,
@@ -193,18 +201,25 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
 ) {
     let Some(input) = row.row_input::<LayersRowInput<T::Id>>().cloned() else { return };
     let key = row.key().clone();
-    let facts = {
-        let (tree, source) = (tree.clone(), source.cloned());
-        let deps = (key.clone(), input.options.thumbnail_contents, selection);
-        row.ui().memo(app, deps, move |app: &A, (key, contents, selection): &FactDeps<T::Id>, reader: &mut Reader<'_>| {
-            reader.with(*selection, |selection| row_facts(tree(app), source.as_ref().map(|source| source(app)), *contents, key, selection))
-        })
-    };
-    // Whether the row's layer is the active one, which the row's paint reads (its thumbnail target, its corner mark).
+    // Whether the row's layer is the active one, which the row's paint reads (its thumbnail target, its corner mark):
+    // its own layer's fact for a tree that keeps one per layer, else a test of the panel's selection memo.
     let active = {
         let deps = (key.clone(), selection);
-        row.ui().memo_cell(app, deps, move |_: &A, (key, selection): &(LayerRowKey<T::Id>, Memo<LayerSelection<T::Id>>), reader: &mut Reader<'_>| {
-            reader.with(*selection, |selection| is_active(selection, key))
+        let tree = tree.clone();
+        row.ui().memo_cell(
+            app,
+            deps,
+            move |app: &A, (key, selection): &(LayerRowKey<T::Id>, Memo<LayerSelection<T::Id>>), reader: &mut Reader<'_>| {
+                if T::SELECTION_PER_LAYER { tree(app).is_active(key.layer()) } else { reader.with(*selection, |selection| is_active(selection, key)) }
+            },
+        )
+    };
+    let facts = {
+        let (tree, source) = (tree.clone(), source.cloned());
+        let deps = (key.clone(), input.options.thumbnail_contents, selection, active);
+        row.ui().memo(app, deps, move |app: &A, (key, contents, selection, active): &FactDeps<T::Id>, reader: &mut Reader<'_>| {
+            let target = if reader.get(*active) { reader.with(*selection, |selection| selection.target) } else { LayerPart::Pixels };
+            row_facts(tree(app), source.as_ref().map(|source| source(app)), *contents, key, target)
         })
     };
     #[cfg(feature = "screen-testing")]
@@ -238,21 +253,20 @@ fn is_active<Id: PartialEq>(selection: &LayerSelection<Id>, key: &LayerRowKey<Id
     selection.active.as_ref() == Some(key.layer())
 }
 
-/// What a band row's facts memo depends on besides the app: its key, the thumbnails' contents and the panel's selection
-/// memo.
-type FactDeps<Id> = (LayerRowKey<Id>, ThumbContents, Memo<LayerSelection<Id>>);
+/// What a band row's facts memo depends on besides the app: its key, the thumbnails' contents, the panel's selection
+/// memo and the row's active memo.
+type FactDeps<Id> = (LayerRowKey<Id>, ThumbContents, Memo<LayerSelection<Id>>, Memo<bool>);
 
-/// The facts of the row `key` in `tree` under `selection`: what [`build_row`] reads of the tree, with the revisions of
-/// its pictures.
+/// The facts of the row `key` in `tree` with the selection's `target` part (`Pixels` when the layer is not active):
+/// what [`build_row`] reads of the tree, with the revisions of its pictures.
 fn row_facts<T: LayerTree>(
     tree: &T,
     source: Option<&dyn ThumbSource<LayerThumb<T::Id>>>,
     contents: ThumbContents,
     key: &LayerRowKey<T::Id>,
-    selection: &LayerSelection<T::Id>,
+    target: LayerPart,
 ) -> RowFacts {
     let id = key.layer();
-    let active = is_active(selection, key);
     let sub = match key {
         LayerRowKey::Effects(_, index) | LayerRowKey::Filters(_, index) => {
             let group = if matches!(key, LayerRowKey::Effects(..)) { SubRowGroup::Effects } else { SubRowGroup::SmartFilters };
@@ -274,12 +288,5 @@ fn row_facts<T: LayerTree>(
         LayerRowKey::Filters(id, None) => [revision(LayerThumb::filter_mask(id.clone())), None, None, None],
         LayerRowKey::Filters(..) | LayerRowKey::Effects(..) | LayerRowKey::Mask(..) => [None; 4],
     };
-    RowFacts {
-        info: tree.info(id),
-        sub,
-        target: if active { selection.target } else { crate::ui::tree::LayerPart::Pixels },
-        hovered: tree.hovered().as_ref() == Some(id),
-        effects_open: tree.effects_open(id),
-        pictures,
-    }
+    RowFacts { info: tree.info(id), sub, target, hovered: tree.hovered().as_ref() == Some(id), effects_open: tree.effects_open(id), pictures }
 }

@@ -263,7 +263,7 @@ pub(super) fn clip_line<Id>(rows: &RowsModel<Id>, above: usize) -> bool {
 /// one below it or releases it.
 pub(super) fn clip_cursor<T: LayerTree>(tree: &T, upper: &LayerRowKey<T::Id>) -> Option<Cursor> {
     let LayerRowKey::Layer(upper) = upper else { return None };
-    let icon = if tree.info(upper).clipped { "clip_release" } else { "clip_below" };
+    let icon = if tree.clipped(upper) { "clip_release" } else { "clip_below" };
     Some(Cursor::Painted(PaintedCursor::tool(IconId::new(icon), craft_ui_rt::Vec2::from(CLIP_HOTSPOT), None)))
 }
 

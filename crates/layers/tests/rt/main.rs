@@ -15,7 +15,8 @@ use craft_layers::ui::mock::{FakeLayers, take_selection_builds};
 use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
 use craft_layers::ui::thumbs::LayerThumb;
-use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
+use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, SubRowGroup, SubRows};
+use craft_ui::contract::PlainData;
 use craft_ui_panels::contract::{
     Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_selections,
 };
@@ -26,6 +27,7 @@ use craft_ui_panels::sections::{FooterAction, FooterBar, Pick};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
 use craft_ui_platform_headless::{Contact, Input};
 use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, StepReport, Vec2};
+use std::collections::HashMap;
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
@@ -723,8 +725,8 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_one_round() {
 fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
     // With Layer 2 selected, New Layer's click reaches the panel's handler at event time, and its edit adds a selected
     // layer above Layer 2. That moves the list's order, the two rows' selection and Layer 2's edge line, not the
-    // footer's facts: the round runs the new row and Layer 2's (for its edge line; its deselect is a repaint), reaches
-    // the list from the panel's view, and leaves the footer's view kept.
+    // footer's facts: the round runs the new row and Layer 2's (for its edge line; its deselect is a repaint), restarts
+    // the list's own view, and leaves the panel's and the footer's views kept.
     let mut costs = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -744,7 +746,7 @@ fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
         expect.sort_unstable();
         assert_eq!(built, expect, "N={n}: the new row and Layer 2's, whose edge line it moves, run once each: {released:?}");
         assert_eq!(footer, 0, "N={n}: the footer's facts hold, so its view does not run: {released:?}");
-        assert!(panel <= 1, "N={n}: the panel's view runs at most once, to reach the list whose order moved: {released:?}");
+        assert_eq!(panel, 0, "N={n}: the list's own view restarts for its new order; the panel's view does not run: {released:?}");
         assert_eq!(released.frame.rounds, 1, "N={n}: the edit's round alone: {released:?}");
         costs.push((panel, released.frame.restarts, released.frame.scopes, released.frame.runs));
     }
@@ -1421,4 +1423,190 @@ fn a_select_runs_no_row_and_repaints_only_the_rows_it_flips() {
     }
     assert_eq!(painted[0], painted[1], "a select repaints and runs the same nodes at 20 and 600 layers");
     println!("painted and runs per select (press, release): {:?}", painted[0]);
+}
+
+/// A tree that keeps each layer's facts in tracked values of their own, as an app on the tracked model keeps them (the
+/// experiment's v6 glue): the order, each layer's row facts, its selected and active facts, and the selection as one
+/// value for the panel's whole-selection reads.
+#[derive(PlainData)]
+struct CellLayers {
+    order: Tracked<Vec<u32>>,
+    cells: HashMap<u32, LayerCell>,
+    selection: Tracked<LayerSelection<u32>>,
+}
+
+#[derive(PlainData)]
+struct LayerCell {
+    info: Tracked<LayerInfo>,
+    selected: Tracked<bool>,
+    active: Tracked<bool>,
+}
+
+impl CellLayers {
+    /// `n` layers, "Layer 1" at the top, selected and active.
+    fn flat(n: u32) -> Self {
+        let cell = |id: u32| LayerCell {
+            info: Tracked::new(LayerInfo::new(format!("Layer {id}"), LayerKind::Pixel)),
+            selected: Tracked::new(id == 1),
+            active: Tracked::new(id == 1),
+        };
+        CellLayers {
+            order: Tracked::new((1..=n).collect()),
+            cells: (1..=n).map(|id| (id, cell(id))).collect(),
+            selection: Tracked::new(LayerSelection::new(vec![1], Some(1), LayerPart::Pixels)),
+        }
+    }
+
+    /// Selects `id` alone: writes the facts of the layers that flip and the selection.
+    fn select(&mut self, id: u32) {
+        let before = craft_ui_rt::untracked(|| (*self.selection).clone());
+        for old in before.layers.iter().filter(|old| **old != id) {
+            self.cells.get_mut(old).expect("a selected layer").selected.edit(|on| *on = false);
+        }
+        if let Some(old) = before.active.filter(|old| *old != id) {
+            self.cells.get_mut(&old).expect("the active layer").active.edit(|on| *on = false);
+        }
+        let cell = self.cells.get_mut(&id).expect("a layer");
+        cell.selected.edit(|on| *on = true);
+        cell.active.edit(|on| *on = true);
+        self.selection.edit(|selection| *selection = LayerSelection::new(vec![id], Some(id), LayerPart::Pixels));
+    }
+
+    /// New Layer: above the active layer, selected.
+    fn add(&mut self) {
+        let id = u32::try_from(self.cells.len()).expect("few layers") + 1;
+        let at = craft_ui_rt::untracked(|| self.selection.active.and_then(|active| self.order.iter().position(|held| *held == active)));
+        let info = Tracked::new(LayerInfo::new(format!("Layer {id}"), LayerKind::Pixel));
+        self.cells.insert(id, LayerCell { info, selected: Tracked::new(false), active: Tracked::new(false) });
+        self.order.edit(|order| order.insert(at.unwrap_or(0), id));
+        self.select(id);
+    }
+}
+
+impl LayerTree for CellLayers {
+    type Id = u32;
+
+    const SELECTION_PER_LAYER: bool = true;
+
+    fn children(&self, parent: Option<&u32>) -> Vec<u32> {
+        parent.map_or_else(|| (*self.order).clone(), |_| Vec::new())
+    }
+
+    fn parent(&self, _: &u32) -> Option<u32> {
+        None
+    }
+
+    fn is_open(&self, _: &u32) -> bool {
+        false
+    }
+
+    fn effects_open(&self, _: &u32) -> bool {
+        false
+    }
+
+    fn info(&self, id: &u32) -> LayerInfo {
+        (*self.cells[id].info).clone()
+    }
+
+    fn name(&self, id: &u32) -> String {
+        self.cells[id].info.name.clone()
+    }
+
+    fn shows_thumbnail(&self, _: &u32) -> bool {
+        true
+    }
+
+    fn clipped(&self, id: &u32) -> bool {
+        self.cells[id].info.clipped
+    }
+
+    fn is_selected(&self, id: &u32) -> bool {
+        *self.cells[id].selected
+    }
+
+    fn is_active(&self, id: &u32) -> bool {
+        *self.cells[id].active
+    }
+
+    fn selection(&self) -> LayerSelection<u32> {
+        (*self.selection).clone()
+    }
+
+    fn sub_rows(&self, _: &u32, _: SubRowGroup) -> Option<SubRows> {
+        None
+    }
+
+    fn properties(&self) -> Option<LayerProperties> {
+        None
+    }
+
+    fn blend_modes(&self, _: bool, _: &str) -> Vec<Entry<String>> {
+        Vec::new()
+    }
+}
+
+struct CellApp {
+    tree: CellLayers,
+    settings: LayersSettings,
+}
+
+/// The panel over a [`CellLayers`] tree, configured as `configured` configures it but for the thumbnails.
+#[derive(PartialEq)]
+struct CellPanel;
+
+impl View<CellApp> for CellPanel {
+    fn body(&self, app: &CellApp, ui: &mut Ui<'_, '_>) {
+        let _ = LayersPanel::new(|app: &CellApp| &app.tree)
+            .settings(|app: &CellApp| &app.settings)
+            .lock_column(true)
+            .blend_rows(false)
+            .filter_bar(false)
+            .document(0u64)
+            .show(app, ui);
+    }
+}
+
+fn cell_panel(n: u32) -> Harness<CellApp> {
+    let mut settings = LayersSettings::default();
+    settings.options.thumbnail_size = ThumbSize::Medium;
+    let view = |ui: &mut Ui, app: &mut CellApp| ui.view(&*app, CellPanel);
+    let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, CellApp { tree: CellLayers::flat(n), settings });
+    h.settle();
+    h
+}
+
+#[test]
+fn with_facts_per_layer_an_add_evaluates_the_same_memos_at_any_length() {
+    // The walk reads the order and the names; each band row's memos read their own layer's facts. So an add evaluates
+    // the walk and the memos of the new row and of the rows whose facts or line it changed, not one per band row.
+    let mut counts = Vec::new();
+    for n in [20, 600] {
+        let mut h = cell_panel(n);
+        let _ = take_row_runs();
+        h.state_mut().tree.add();
+        let added = h.step().last_report();
+        let mut built = take_row_runs();
+        let mut expect = vec![layer(n + 1), layer(1)];
+        built.sort_unstable();
+        expect.sort_unstable();
+        assert_eq!(built, expect, "N={n}: the add runs the new row and the row under it: {added:?}");
+        assert!(added.frame.memo_evals < added.frame.band_rows, "N={n}: fewer memos evaluate than band rows are visited: {added:?}");
+        counts.push((added.frame.memo_evals, added.frame.runs, added.frame.restarts));
+    }
+    assert_eq!(counts[0], counts[1], "an add evaluates the same memos and runs the same nodes at 20 and 600 layers");
+}
+
+#[test]
+fn with_facts_per_layer_a_select_evaluates_the_same_memos_at_any_length() {
+    // A select writes the selected and active facts of the layers that flip and the selection: only those rows' memos
+    // and the panel's whole-selection memos evaluate, and no node runs.
+    let mut counts = Vec::new();
+    for n in [20, 600] {
+        let mut h = cell_panel(n);
+        h.state_mut().tree.select(5);
+        let selected = h.step().last_report();
+        assert_eq!(selected.frame.runs, 0, "N={n}: a select runs no node: {selected:?}");
+        counts.push(selected.frame.memo_evals);
+    }
+    assert_eq!(counts[0], counts[1], "a select evaluates the same memos at 20 and 600 layers");
 }
