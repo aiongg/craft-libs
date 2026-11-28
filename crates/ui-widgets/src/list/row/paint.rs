@@ -13,22 +13,19 @@ use crate::controls::disclosure::Disclosure;
 use crate::list::toggle::{ToggleFace, ToggleState};
 use crate::notices::tone_icon;
 use crate::primitives::{DocText, Draw, IconSpec, PaintShape, RectSide, RuleKind, Span, StrokeWidth, TextRun, Wrap};
-use crate::style::{Flags, GlyphRole, Ink, StateMix, StateSet, StyleColor};
+use crate::style::{Flags, GlyphRole, Ink, StyleColor};
 use craft_behavior::{Flow, IconId, Mixed, PartRef};
 use craft_theme::ControlSize;
 use craft_ui::CornerRadius;
 use craft_ui::geom::{Pos2, Rect, Vec2};
 
 impl ListRow<'_> {
-    /// Whether the trailing part `key` shows: a `revealed` one only on a hovered or `selected` row, while it has focus
-    /// or while the menu it opens is open. A part that does not show is neither painted nor exposed.
+    /// Whether the trailing part `key` shows whatever the pointer does: a `revealed` one only on a `selected` row, while
+    /// it has focus or while the menu it opens is open. A revealed part shows on a hovered row as well, which the
+    /// row's paint resolves from its hover (`PaintUi::while_hovered`), so a hover runs nothing; a part that shows only
+    /// then is not exposed.
     pub(super) fn part_shown(cx: &Cx<'_, Self>, key: PartRef, revealed: bool, selected: bool, menu_open: bool) -> bool {
-        !revealed
-            || cx.response.hovered()
-            || selected
-            || menu_open
-            || cx.part_state(key).has(Flags::FOCUSED)
-            || item_part_open(cx.context(), cx.id, key)
+        !revealed || selected || menu_open || cx.part_state(key).has(Flags::FOCUSED) || item_part_open(cx.context(), cx.id, key)
     }
 
     pub(super) fn paint_trailing(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed) {
@@ -56,23 +53,27 @@ impl ListRow<'_> {
                 }
                 TrailingItem::Part { part, face, enabled, revealed, .. } => {
                     let key = part.part();
-                    if !Self::part_shown(cx, key, *revealed, selected, self.menu_open) {
-                        continue;
-                    }
-                    match face {
+                    let (handle, enabled) = (handle(part), *enabled);
+                    let mut paint = |ui: &mut PaintUi<'_>| match face {
                         // A drag handle is no button (`access` names it in the row's description): its icon is a mark.
-                        TrailingFace::Icon(icon) if handle(part) => {
+                        TrailingFace::Icon(icon) if handle => {
                             let mut icon = icon.clone();
                             icon.color.get_or_insert(cx.resolve(&cx.style.trailing_icon.color));
                             ui.draw().icon(shape, &icon);
                         }
                         TrailingFace::Icon(icon) => {
-                            ui.face(key, IconButton::new(icon.clone()).focusable(false).enabled(*enabled).glyphs(GlyphRole::PanelRail))
+                            ui.face(key, IconButton::new(icon.clone()).focusable(false).enabled(enabled).glyphs(GlyphRole::PanelRail))
                         }
-                        TrailingFace::Disclosure { open } => ui.face(key, Disclosure::new(Bind::given(*open)).node(false).enabled(*enabled)),
+                        TrailingFace::Disclosure { open } => ui.face(key, Disclosure::new(Bind::given(*open)).node(false).enabled(enabled)),
                         TrailingFace::Strong(text) => {
                             ui.draw().text(*slot, &trailing_run(text, true));
                         }
+                    };
+                    if Self::part_shown(cx, key, *revealed, selected, self.menu_open) {
+                        paint(ui);
+                    } else {
+                        // Revealed on a hovered row alone: recorded once, shown by the row's hover.
+                        ui.while_hovered(None, paint);
                     }
                 }
             }
@@ -96,20 +97,19 @@ impl ListRow<'_> {
                     ui.face(part, Checkbox::new(Bind::given(value)).size(ControlSize::Sm));
                 }
                 ToggleFace::Icons { on, off } => {
-                    let shown = match toggle.state {
-                        ToggleState::On | ToggleState::Mixed => Some(on),
-                        ToggleState::Off if toggle.shows_off(cx.part(part).hovered && !self.toggle_closed(toggle)) => Some(off),
-                        ToggleState::Off => None,
+                    // The off glyph of a toggle that shows it only under the pointer is recorded once and shown by the
+                    // cell's hover and press, as its ink follows them.
+                    let (id, on_hover) = match toggle.state {
+                        ToggleState::On | ToggleState::Mixed => (on, false),
+                        ToggleState::Off if toggle.shows_off(false) => (off, false),
+                        ToggleState::Off if !self.toggle_closed(toggle) && toggle.shows_off(true) => (off, true),
+                        ToggleState::Off => continue,
                     };
-                    if let Some(id) = shown {
-                        let spec = IconSpec::svg(id.clone());
-                        let spec = if toggle.fill.is_some() {
-                            spec.ink(Ink::OnDark)
-                        } else {
-                            spec.color(glyph_ink(cx, part, toggle.state == ToggleState::On))
-                        };
-                        ui.draw().icon(Rect::from_center_size(cell.center(), Vec2::splat(icon)), &spec);
-                    }
+                    let spec = IconSpec::svg(id.clone());
+                    let spec =
+                        if toggle.fill.is_some() { spec.ink(Ink::OnDark) } else { spec.color(glyph_ink(cx, part, toggle.state == ToggleState::On)) };
+                    let glyph = |ui: &mut PaintUi<'_>| ui.draw().icon(Rect::from_center_size(cell.center(), Vec2::splat(icon)), &spec);
+                    if on_hover { ui.while_hovered(Some(part), glyph) } else { glyph(ui) }
                 }
             }
         }
@@ -218,7 +218,9 @@ impl ListRow<'_> {
             let look = if muted { &style.cell_muted } else { &style.text };
             let ink = hue.unwrap_or_else(|| cx.resolve(&look.color));
             let width = (label.width() - beside).max(0.0);
-            match (self.document_run(cx.resolved.label, ink.egui()), document, &self.document) {
+            // Only a document row lays its label out in a colour of its own, so only it reads the colour now.
+            let doc = self.document.is_some().then(|| self.document_run(cx.resolved.label, ink.egui())).flatten();
+            match (doc, document, &self.document) {
                 (Some(run), Some(height), Some(rows)) => {
                     // The document line is centred on the label's line, which is the band's middle in a row of a label
                     // alone; measure made the row tall enough for it.
@@ -407,11 +409,10 @@ fn split_field_text(room: Rect, rtl: bool, text_width: f32, gap: f32) -> (Rect, 
 }
 
 /// The ink of a toggle or link glyph that is `on` or not: its own part's hover and press, over the row's selection and
-/// lead.
+/// lead. It is kept per pointer look of the part, so the row's paint resolves it from the part's hover and press.
 fn glyph_ink(cx: &Cx<'_, ListRow<'_>>, part: PartRef, on: bool) -> StyleColor {
-    let (row, cell) = (cx.state(), cx.part_state(part));
     let look = if on { &cx.style.toggle } else { &cx.style.toggle_off };
-    StateSet::new(cell.state, row.flags(), StateMix::new(cell.t.hover, cell.t.press, row.t.on)).resolve(&look.color)
+    cx.part_state(part).with_flags(cx.state_flags()).resolve(&look.color)
 }
 
 /// The down-right clipping mark: a stem down from the top, then a leg toward the reading end with an arrowhead.

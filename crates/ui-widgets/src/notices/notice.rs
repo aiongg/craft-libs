@@ -556,7 +556,7 @@ impl Component for Notice<'_> {
             NoticeLayout::Card | NoticeLayout::Toast => {
                 let toast = key.layout == NoticeLayout::Toast;
                 let colors = &cx.tokens.color;
-                let fill = if toast { cx.color(colors.surface.inverse) } else { StyleColor(cx.surface(SurfaceKind::Floating).fill) };
+                let fill = if toast { cx.color(colors.surface.inverse) } else { StyleColor::new(cx.surface(SurfaceKind::Floating).fill) };
                 let normal = if toast { cx.color(colors.text.on_inverse) } else { normal };
                 let mut surface =
                     SurfaceLook::new(Stateful::new(fill)).kind(SurfaceKind::Floating).radius(UiTokens::corner(cx.tokens.shape.radius.surface));

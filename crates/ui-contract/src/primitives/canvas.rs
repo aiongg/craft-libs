@@ -333,6 +333,41 @@ impl<'a> Canvas<'a> {
         taken
     }
 
+    /// Records what `f` records at the current level as items shown only in the pointer looks of `of` that `shown`
+    /// marks (`Item::Shown`), resolved by the node's paint.
+    pub(crate) fn shown_in(&self, of: craft_ui_rt::LookOf, shown: [bool; 3], f: impl FnOnce()) {
+        let mark = self.mark();
+        f();
+        let items = {
+            let list = if mark.over { &self.overlay } else { &self.content };
+            let mut list = list.borrow_mut();
+            let at = mark.at.min(list.items.len());
+            list.items.split_off(at)
+        };
+        if !items.is_empty() {
+            self.push(Item::Shown { of, shown, items: items.into() });
+        }
+    }
+
+    /// Records what `emit` records, once per pointer look of `of` when its colours differ between looks, joined item by
+    /// item into `Item::Looks` ([`super::items::by_look`]).
+    pub(crate) fn by_look(&self, of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<craft_ui_rt::Look>)) {
+        if of.is_none() {
+            return emit(None);
+        }
+        let mark = self.mark();
+        let items = super::items::by_look(of, |look| {
+            emit(look);
+            let list = if mark.over { &self.overlay } else { &self.content };
+            let mut list = list.borrow_mut();
+            let at = mark.at.min(list.items.len());
+            list.items.split_off(at)
+        });
+        for item in items {
+            self.push(item);
+        }
+    }
+
     /// Records `item` (local coordinates) at the current level.
     pub fn push(&self, item: Item) {
         if self.over.get() { self.overlay.borrow_mut().items.push(item) } else { self.content.borrow_mut().items.push(item) }
@@ -392,7 +427,14 @@ impl<'a> Canvas<'a> {
 
     /// Records a laid-out text turned by `angle` radians (clockwise on screen) about its top-left corner `pos`.
     pub fn text_turned(&self, layout: &RtLayout, pos: Pos2, angle: f32) {
-        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color: layout.ink, highlight: None, angle });
+        self.text_in(layout, pos, angle, None);
+    }
+
+    /// Records a laid-out text as [`text_turned`](Self::text_turned) does, in `color` in place of its layout's ink (the
+    /// colour the text cache asked it to be drawn in): a look's colour re-inks the kept layout and never reshapes it.
+    pub(crate) fn text_in(&self, layout: &RtLayout, pos: Pos2, angle: f32, color: Option<Color32>) {
+        let color = color.map(super::items::rgba).or(layout.ink);
+        self.add(Item::Text { layout: layout.handle.clone(), origin: pos, size: layout.size, color, highlight: None, angle });
     }
 
     /// Records `image` in `rect`, its part `uv`, multiplied by `tint`.

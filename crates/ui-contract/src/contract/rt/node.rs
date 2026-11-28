@@ -19,16 +19,9 @@ use super::overlay::PopupStates;
 use super::sweep::Sweep;
 use super::tip::TipKept;
 
-/// The pointer state a paint variant was recorded for (section 8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pointer {
-    /// Neither hovered nor pressed.
-    Rest,
-    /// A mouse or pen pointer is over the node.
-    Hover,
-    /// The node holds a press.
-    Press,
-}
+/// A node's pointer look: rest, hover or press (section 8). A run records one paint, whose state-keyed values hold a
+/// value per look (`Item::Looks`); the node's paint resolves them for its interaction state.
+pub type Pointer = craft_ui_rt::Look;
 
 /// An input a node's retained half queued for its next run (section 4): step 8 senses from it.
 #[derive(Clone, Debug, PartialEq)]
@@ -461,12 +454,22 @@ pub(crate) struct Placed {
     pub(crate) size: Vec2,
 }
 
-/// One recorded paint of a node: its lists under and over its children.
+/// The recorded paint of a node: its lists under and over its children, and the pointer facts their state-keyed values
+/// vary by, which the node's paint reads.
 #[derive(Clone, Debug)]
-pub(crate) struct Variant {
-    pub(crate) look: Pointer,
+pub(crate) struct Painted {
     pub(crate) content: DisplayList,
     pub(crate) overlay: DisplayList,
+    pub(crate) varies: craft_ui_rt::Varies,
+}
+
+impl Painted {
+    /// The paint of `content` and `overlay`; a press look shows only on a node that takes presses (`takes_press`).
+    pub(crate) fn new(content: DisplayList, overlay: DisplayList, takes_press: bool) -> Painted {
+        let mut varies = content.varies().or(overlay.varies());
+        varies.press &= takes_press;
+        Painted { content, overlay, varies }
+    }
 }
 
 /// The rooms a node's size cache keeps: a measuring run's and the real run's, and one more for a
@@ -515,8 +518,8 @@ pub(crate) struct Kept {
     /// The label's rect, in node coordinates, a control that draws only its mark offers as part of its hit target
     /// (`FieldLabel::claim`): it takes the node's own sense and lies outside the node's bounds.
     pub(crate) claim: Option<craft_ui_rt::Rect>,
-    /// Empty until the first run; one entry when the paint read no pointer state.
-    pub(crate) variants: smallvec::SmallVec<[Variant; 1]>,
+    /// The last run's paint; `None` until the first run.
+    pub(crate) painted: Option<Painted>,
     /// The children the last run's paint showed, in order (15.6 rule 5): kept, or reached through the paint, while
     /// the node's outputs are kept.
     pub(crate) shown: Vec<crate::contract::paint_ui::Shown>,
@@ -678,7 +681,7 @@ impl Kept {
             size: Vec2::ZERO,
             sense: Sense::empty(),
             claim: None,
-            variants: smallvec::SmallVec::new(),
+            painted: None,
             shown: Vec::new(),
             drawn: (DisplayList::default(), DisplayList::default()),
             parts: Vec::new(),
@@ -850,26 +853,31 @@ impl Element for ComponentNode {
     /// fades between them and tweens the node's opacity at the frame's time ([`super::motion`]), and
     /// re-records the kept hit shapes: the node's own, then its parts above it.
     fn paint(&self, kept: &Kept, cx: &mut PaintCx<'_>) {
-        // Each fact is read only when a look for it was recorded, so a press does not repaint a node
-        // that keeps no press look, and a single look reads nothing.
-        let has = |look: Pointer| kept.variants.iter().any(|v| v.look == look);
-        let look = if has(Pointer::Press) && cx.interaction_fact(InteractFact::Pressed) {
+        // Each fact is read only when the paint's values vary by it, so a press does not repaint a node
+        // whose values have no press look, and a paint with no state-keyed value reads nothing.
+        let varies = kept.painted.as_ref().map(|painted| painted.varies).unwrap_or_default();
+        let node = if varies.press && cx.interaction_fact(InteractFact::Pressed) {
             Pointer::Press
-        } else if has(Pointer::Hover) && cx.interaction_fact(InteractFact::Hovered) {
+        } else if (varies.hover || varies.press) && cx.interaction_fact(InteractFact::Hovered) {
             Pointer::Hover
         } else {
             Pointer::Rest
         };
+        // A part's look reads the node's hovered part and the part that holds the press, each only when a value or a
+        // shown part follows it.
+        let hovered = if varies.part_hover || varies.part_press { cx.hovered_part() } else { None };
+        let pressed = if varies.part_press { cx.pressed_part() } else { None };
         super::motion::paint_level(kept, cx);
-        super::motion::paint_looks(kept, cx, look);
+        super::motion::paint_looks(kept, cx, craft_ui_rt::Pointed { node, hovered, pressed });
         paint_drawn(kept, cx);
         if !kept.members.is_empty() {
             // Member rows: each row's sub-list for the pointer's place; the read flips only when the
-            // hovered row changes, and the press is read only while a row is hovered.
+            // hovered row or part changes, and the press is read only while a row is hovered.
             let hovered = cx.hovered_part();
             let pressed = hovered.is_some() && cx.interaction_fact(InteractFact::Pressed);
-            for list in super::items::member_lists(&kept.members, hovered, pressed) {
-                cx.extend(list);
+            let pressed_part = if pressed && kept.members.iter().any(|row| row.varies.part_press) { cx.pressed_part() } else { None };
+            for (list, at) in super::items::member_lists(&kept.members, hovered, pressed, pressed_part) {
+                cx.extend_at(list, at);
             }
         }
         if let Some(edit) = &kept.ime.edit {

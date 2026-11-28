@@ -24,10 +24,10 @@ pub use craft_ui_macros::{ComponentStyle, TokenGroup};
 pub use cx::{GlyphRole, StyleCx, VariantParts};
 pub(crate) use cx::{MeasuringHost, control_metrics};
 pub use key::{EnvKey, Ink, StyleKey};
-pub(crate) use look::StyleView;
 pub use look::{
     ComponentStyle, Corners, DataColor, FieldLook, FocusLook, IconLook, StyleColor, SurfaceKind, SurfaceLook, TextLook, TrackFill, TrackLook,
 };
+pub(crate) use look::{StyleView, shared_looks};
 pub use paint::{
     AutoScrollMarkLook, HandleLook, MarkerLook, ResetMarkLook, ResizeLineLook, RuleKind, RuleLook, RuleWidth, ScrollBarKind, ScrollBarLook,
     resize_line_look,
@@ -36,7 +36,7 @@ pub(crate) use paint::{auto_scroll_mark_look, min_thumb, scroll_bar_look};
 pub use replacements::{DuplicateStyle, StyleReplacements};
 pub use span::Span;
 pub use state::StateSet;
-pub(crate) use state::{PointerReads, note_pointer_read, pointer_reads, recording_look};
+pub(crate) use state::{PointerReads, note_part_read, note_pointer_read, pointer_reads, recording_look};
 pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};
 pub use surround::SurroundLook;
 pub use tokens::UiTokens;

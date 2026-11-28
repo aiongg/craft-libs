@@ -653,6 +653,29 @@ impl Runtime {
         Some(cell)
     }
 
+    /// The cell of the part of `node` that holds the press: `Some(part)` from the press on one of the node's shapes
+    /// (0 for its own shape) until it ends, `None` otherwise.
+    pub(crate) fn pressed_part_cell(&mut self, node: NodeId) -> Option<State<Option<u64>>> {
+        if let Some(cell) = self.pressed_parts.get(&node) {
+            return Some(*cell);
+        }
+        let value = self.pressed_part(node);
+        let n = self.tree.nodes.get_mut(&node)?;
+        let cell = self.store.create(value);
+        n.owned.push(cell.slot_ref());
+        self.pressed_parts.insert(node, cell);
+        Some(cell)
+    }
+
+    /// The part of `node` that holds the press (0 for its own shape), as of now, without recording a read.
+    pub fn pressed_part(&self, node: NodeId) -> Option<u64> {
+        self.windows.keys().find_map(|&w| {
+            let input = self.input(w)?;
+            input.press?;
+            input.press_hit.filter(|(h, _)| h.node == node).map(|(h, _)| h.part)
+        })
+    }
+
     /// The cell of whether the pointer hovers `part` of `node`, created on first use and owned by
     /// the node.
     pub(crate) fn part_hover_cell(&mut self, node: NodeId, part: u64) -> Option<State<bool>> {
@@ -811,6 +834,13 @@ impl Runtime {
         let mut touched = std::mem::replace(&mut input.pressed, nodes);
         touched.extend_from_slice(&input.pressed);
         self.refresh_interact(&touched);
+        // The press's own node is on both paths, so its pressed-part cell follows the press here.
+        for id in touched {
+            if let Some(cell) = self.pressed_parts.get(&id).copied() {
+                let part = self.pressed_part(id);
+                cell.set_if_changed(&mut self.store, part);
+            }
+        }
     }
 
     fn slop(&self, kind: PointerKind) -> f32 {
@@ -1489,6 +1519,7 @@ impl Runtime {
         self.interact.remove(&id);
         self.interact_facts.remove(&id);
         self.hovered_parts.remove(&id);
+        self.pressed_parts.remove(&id);
         self.part_hovers.remove(&id);
         if let Some(input) = self.input_mut(window) {
             input.key_captures.retain(|(node, _)| *node != id);
@@ -1681,6 +1712,16 @@ impl crate::paint::PaintCx<'_> {
         }
     }
 
+    /// The part of this node that holds the press: its ui-rt part id, 0 for the node's own shape, `None` while no press
+    /// on the node's shapes is held. The read flips only when the press starts or ends.
+    pub fn pressed_part(&mut self) -> Option<u64> {
+        let node = self.node();
+        match self.runtime_mut().pressed_part_cell(node) {
+            Some(cell) => cell.get(self),
+            None => None,
+        }
+    }
+
     /// Another node's interaction state (a row painting its focus ring while its list has focus).
     pub fn interaction_of(&mut self, node: NodeId) -> Interact {
         match self.runtime_mut().interaction_cell(node) {
@@ -1758,6 +1799,20 @@ impl crate::build::BuildCx<'_> {
     /// recording a build read that flips only when `node`'s hovered part changes.
     pub fn read_hovered_part(&mut self, node: NodeId) -> Option<u64> {
         match self.runtime_mut().hovered_part_cell(node) {
+            Some(cell) => cell.get(self),
+            None => None,
+        }
+    }
+
+    /// The part of `node` that holds the press, as of now, without recording a read.
+    pub fn pressed_part(&self, node: NodeId) -> Option<u64> {
+        self.runtime().pressed_part(node)
+    }
+
+    /// The part of `node` that holds the press (as `PaintCx::pressed_part` reads it for its own node), recording a
+    /// build read that flips only when the press starts or ends.
+    pub fn read_pressed_part(&mut self, node: NodeId) -> Option<u64> {
+        match self.runtime_mut().pressed_part_cell(node) {
             Some(cell) => cell.get(self),
             None => None,
         }

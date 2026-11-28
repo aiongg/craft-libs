@@ -191,7 +191,7 @@ impl CanvasTool for Overpaint {
     fn cancel(&mut self, _: CancelReason, _: &mut ToolContext<'_>) {}
 
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
-        draw.fill(&PaintShape::Rect(cx.rect.expand(PAST), CornerRadius::ZERO), StyleColor(Color32::RED));
+        draw.fill(&PaintShape::Rect(cx.rect.expand(PAST), CornerRadius::ZERO), StyleColor::new(Color32::RED));
     }
 
     fn command_form(&self) -> ToolPath {

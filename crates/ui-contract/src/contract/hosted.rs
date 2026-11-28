@@ -13,9 +13,8 @@ pub trait Hosted<H: Component> {
     /// The leaf's size at `proposal`, as `show` will show it under `key`.
     fn measure(&mut self, cx: &MeasureCx<'_, H>, key: HostedKey, proposal: Proposal) -> Vec2;
 
-    /// Shows the leaf at `rect` under `key` and hands its output on. The host's paint calls it in each pointer look
-    /// it records: the first call shows the leaf and hands its output on, a later one keeps the child the first
-    /// showed (docs/contract-rt.md 15.6 rule 5).
+    /// Shows the leaf at `rect` under `key` and hands its output on. The host's paint, which runs once per run, calls
+    /// it once.
     fn show(&mut self, ui: &mut PaintUi<'_>, key: HostedKey, rect: Rect);
 
     /// The leaf's kind of component, for a host that places some kinds apart (a link only as wide as its text).
@@ -55,9 +54,8 @@ impl<H: Component, C: Show, F: FnOnce(C::Output)> Hosted<H> for Hosting<C, F> {
         if !self.shown {
             return;
         }
-        match self.component.take() {
-            Some((component, output)) => output(ui.child(key, rect, component)),
-            None => ui.keep_shown(key, rect),
+        if let Some((component, output)) = self.component.take() {
+            output(ui.child(key, rect, component));
         }
     }
 

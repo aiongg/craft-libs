@@ -12,7 +12,7 @@ use craft_ui_contract::runtime::windows::{WindowEnv, window_root_with};
 use craft_ui_contract::style::StyleCx;
 use craft_ui_platform_headless::Input;
 use craft_ui_rt::record::RecordingRenderer;
-use craft_ui_rt::{Key, Mods, Rect, StepReport, Vec2};
+use craft_ui_rt::{Key, Mods, Pos2, Rect, StepReport, Vec2};
 use craft_ui_test_kit::contract::PlainStyle;
 use craft_ui_test_kit::rt::Rig;
 
@@ -302,14 +302,20 @@ impl Component for Bound {
     }
 }
 
-/// The chip, the bound leaf, then the buttons: the chip's rect and whether it was clicked.
-fn beside(props: &mut Beside, ui: &mut Ui<'_, '_>) -> (Rect, bool) {
+/// The chip, the bound leaf, then the buttons: the chip's rect, whether it was clicked, the first button's rect and
+/// the union of every shown rect.
+fn beside(props: &mut Beside, ui: &mut Ui<'_, '_>) -> (Rect, bool, Rect, Rect) {
     let chip = Chip::new("Chip").show(ui);
-    Bound { common: Common::new(), enabled: props.enabled.clone() }.command(Go::Go.id()).show(ui);
-    for _ in 0..props.buttons {
-        IconButton::new(craft_behavior::IconId::new("plus"), "Other").show(ui);
+    let bound = Bound { common: Common::new(), enabled: props.enabled.clone() }.command(Go::Go.id()).show(ui);
+    let (mut first, mut all) = (Rect::NOTHING, chip.rect.union(bound.rect));
+    for at in 0..props.buttons {
+        let button = IconButton::new(craft_behavior::IconId::new("plus"), "Other").show(ui);
+        if at == 0 {
+            first = button.rect;
+        }
+        all = all.union(button.rect);
     }
-    (chip.rect, chip.clicked())
+    (chip.rect, chip.clicked(), first, all)
 }
 
 /// A window with a command board for `Go` that shows the `beside` view.
@@ -317,6 +323,8 @@ struct Thin {
     board: CommandBoard,
     buttons: usize,
     chip: Rect,
+    first: Rect,
+    all: Rect,
     clicks: u32,
     enabled: Rc<Cell<bool>>,
 }
@@ -325,7 +333,7 @@ impl Thin {
     fn new(rig: &Rig<RecordingRenderer>, buttons: usize) -> Thin {
         let def = CommandDef::new(Go::Go.id(), "Go", Scope::app());
         let board = CommandBoard::new(Keymap::new(vec![def], Scopes::new(), rig.driver.runtime.os()));
-        Thin { board, buttons, chip: Rect::NOTHING, clicks: 0, enabled: Rc::new(Cell::new(false)) }
+        Thin { board, buttons, chip: Rect::NOTHING, first: Rect::NOTHING, all: Rect::NOTHING, clicks: 0, enabled: Rc::new(Cell::new(false)) }
     }
 
     /// A click on the chip: its move, press and release, each a step.
@@ -353,8 +361,10 @@ fn thin_step(rig: &mut Rig<RecordingRenderer>, app: &mut Thin, input: Option<Inp
             }
         })
     });
-    if let Some((chip, clicked)) = shown {
+    if let Some((chip, clicked, first, all)) = shown {
         app.chip = chip;
+        app.first = first;
+        app.all = all;
         app.clicks += u32::from(clicked);
     }
     report
@@ -378,6 +388,34 @@ fn a_pass_that_delivers_a_click_through_kept_leaves_runs_no_env_step_or_style_lo
     let [(env_few, style_few, thin_few), (env_many, style_many, thin_many)] = counts[..] else { unreachable!() };
     assert!(thin_many >= thin_few + 580, "the second click's passes keep every button thin: {counts:?}");
     assert_eq!((env_many, style_many), (env_few, style_few), "the thin-kept buttons run no env step and no style lookup: {counts:?}");
+}
+
+/// A thin keep leaves the node's display list, with its values per pointer look, and its interaction reads in place:
+/// a hover on a thin-kept button repaints that button alone and runs nothing.
+#[test]
+fn hover_over_a_thin_kept_button_repaints_one_node_and_runs_nothing() {
+    use craft_ui_contract::contract::take_thin_keeps;
+    let mut hovers = Vec::new();
+    for buttons in [20, 600] {
+        let mut rig = Rig::inline(Vec2::new(400.0, 300.0), 1.0, RecordingRenderer::default());
+        let mut app = Thin::new(&rig, buttons);
+        settle(&mut rig, &mut app, thin_step);
+        app.click(&mut rig);
+        let _ = take_thin_keeps();
+        app.click(&mut rig);
+        assert!(take_thin_keeps() >= buttons as u32, "{buttons} buttons: the second click keeps every button thin");
+        // The pointer leaves the chip for a place with no node, and the chip's fade ends.
+        let off = [Pos2::new(399.0, 1.0), Pos2::new(1.0, 299.0)].into_iter().find(|p| !app.all.contains(*p)).expect("room beside the view");
+        thin_step(&mut rig, &mut app, Some(Input::mouse_move(off)));
+        rig.driver.platform.advance(1.0);
+        thin_step(&mut rig, &mut app, None);
+        let at = app.first.center();
+        let entered = thin_step(&mut rig, &mut app, Some(Input::mouse_move(at)));
+        let frame = &entered.frame;
+        hovers.push((frame.painted, frame.runs, frame.built, frame.paints));
+    }
+    assert_eq!(hovers[0], (1, 0, 0, 0), "the hovered button repaints with its hover values; nothing runs: {hovers:?}");
+    assert_eq!(hovers[0], hovers[1], "the same at 20 and 600 buttons: {hovers:?}");
 }
 
 #[test]

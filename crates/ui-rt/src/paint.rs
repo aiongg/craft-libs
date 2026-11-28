@@ -250,11 +250,23 @@ impl PaintCx<'_> {
     }
 
     /// Appends a recorded list's items at the current level: a node replaying display lists it
-    /// recorded earlier (the contract bridge's paint variants).
+    /// recorded earlier. Its [`Item::Looks`] and [`Item::Shown`] stay unresolved; [`Self::extend_at`] resolves them.
     pub fn extend(&mut self, list: &DisplayList) {
         match self.part {
             Part::Content => self.content.items.extend(list.items.iter().cloned()),
             Part::Overlay => self.overlay.items.extend(list.items.iter().cloned()),
+        }
+    }
+
+    /// Appends a recorded list's items at the current level for the pointer facts `at`: each [`Item::Looks`] and
+    /// [`Item::Shown`] resolved for the look it follows (the contract bridge's state-keyed paint values).
+    pub fn extend_at(&mut self, list: &DisplayList, at: crate::Pointed) {
+        let out = match self.part {
+            Part::Content => &mut self.content.items,
+            Part::Overlay => &mut self.overlay.items,
+        };
+        for item in &list.items {
+            item.resolve_into(at, out);
         }
     }
 

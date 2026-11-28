@@ -227,7 +227,7 @@ impl Component for ReferencePoint<'_> {
         let surface = if squares {
             SurfaceLook::new(Stateful::new(cx.color(Rgba::TRANSPARENT)))
         } else {
-            SurfaceLook::new(Stateful::new(StyleColor(sunken.fill)))
+            SurfaceLook::new(Stateful::new(StyleColor::new(sunken.fill)))
                 .kind(SurfaceKind::Sunken)
                 .radius(sunken.radius)
                 .border(edge, cx.tokens.stroke.thin)

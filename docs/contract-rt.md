@@ -20,7 +20,7 @@ So a component value exists only while its enclosing scope's build runs. Every h
 - **Hooks run in the scope's build; outputs are retained per node.** A node whose inputs did not change does not run: it keeps its size, display lists, hit shapes, focus records, access node and memory. One that changed runs its whole pipeline, as today, inside the build.
 - **A nested scope runs only inside the run of the scope around it.** Its props borrow from that scope's closure. A scope that must run therefore needs every enclosing scope up to the window root to run its closure; their other children cost a key check each.
 - **Layout of contract content happens in the build,** top-down, with the room the parent gives, as today. That keeps `show()`'s output exact (its rect is this frame's) and lets the pipeline's layout code (`layout/body.rs`, `contract/body/*`) stay. ui-rt's layout phase places nodes at the offsets the build computed and moves scroll content.
-- **Pointer feedback is paint-only.** A run records its display list once per pointer state its paint read (rest, hover, press), and ui-rt's paint phase picks the list by the node's `Interact` cell (section 8). Hover and press over a kept node repaint that node and run nothing.
+- **Pointer feedback is paint-only.** A run records its display list once. A value that depends on the pointer state is a small table indexed by pointer look (rest, hover, press), which ui-rt's paint phase resolves from the node's `Interact` cell (section 8). Hover and press over a kept node repaint that node and run nothing.
 
 ## 2. Nodes, scopes and containers
 
@@ -123,7 +123,7 @@ Inputs a node's retained half resolves alone stay there: a wheel on a scroll bod
 | size and child offsets | layout in the run | `Element::layout` |
 | style (`Arc` of `C::Style` behind `dyn StyleView`) and the kept `CxCore` facts | steps 2, 6, 12 | the settled `Cx` |
 | parts, hit shapes (local coordinates), roving groups, focus stops and scopes | steps 7, 8 | `Element::paint` (re-records the hits), the focus service |
-| paint variants: content and overlay lists per pointer state, with the state bits the run read | steps 12, 13 and faces (section 8) | `Element::paint` |
+| paint: content and overlay lists with their state-keyed values, and the pointer facts those vary by | steps 12, 13 and faces (section 8) | `Element::paint` |
 | focus ring shape and look | step 13 | `Element::paint` |
 | AccessKit node and sub-nodes | step 16 | `Element::access` |
 | input queue | `Element::event` | step 8 of the next run |
@@ -134,7 +134,7 @@ Its `Element` hooks:
 
 - `props_key`: the component key the bridge stored; `build` never runs on its own.
 - `layout`: returns the kept size and places the children at the kept offsets. It is a relayout boundary: its size is decided in the build.
-- `paint`: picks the variant for the current `Interact` (it reads the cell only when its variants differ), blends variants during a state fade (`time_until` until the fade ends), paints the focus ring when `focus_visible`, and re-records the kept hit shapes.
+- `paint`: resolves the state-keyed values for the current `Interact` (it reads a fact only when a value varies by it), blends the two looks' values during a state fade (`time_until` until the fade ends), paints the focus ring when `focus_visible`, and re-records the kept hit shapes.
 - `event`: queues and marks (section 4). A layer child's `Dismiss` is queued the same way and the owner's run closes it.
 - `access`: the kept node.
 - `focusable`: false. The craft focus service owns Tab order, Tab layers, roving and F6 (section 10) and moves ui-rt's key focus.
@@ -160,23 +160,26 @@ A type whose key cannot be derived is marked `#[component(unkeyed)]` and runs at
 | `parts(rect)`, `sense()`, `wheel_notch`, roving groups, focus stops | the run, after the rect is known | parts, hit shapes, stops | key, size |
 | step 8 sensing (press machine, clicks, drags, long press) | ui-rt event routing (`Gesture` from its `PressMachine`) into the queue; consumed by step 8 of the next run | input queue | input |
 | `update`, `bind`, `scrub`, `activated`, Escape, `overlay` | the run | bound-value writes, layer children, output fields | queued input, key |
-| surface, state fill, faces, `paint`, `paint_over`, disabled veil | the run, once per pointer state read (section 8) | content and overlay lists per state | key, size, paint reads other than pointer state (focus, selection, flags, tokens, frame time) |
+| surface, state fill, faces, `paint`, `paint_over`, disabled veil | the run, once (section 8) | content and overlay lists, with state-keyed values | key, size, paint reads other than the pointer looks its values hold (focus, selection, flags, tokens, frame time, a branch on hover or press) |
 | pointer look (hover, press, their fades) | ui-rt paint phase | | `Interact` hover and press; the frame time during a fade |
 | focus ring | ui-rt paint phase | | `Interact::focus_visible` |
 | `access`, `value_text`, `Access` sub-nodes, `announce` | the run | AccessKit node and sub-nodes | the node ran; ui-rt sends bounds for moves |
 | `finish(self, cx)` | every `show`: after the run, or on the settled `Cx` of a kept node | | |
 | `Inner::settle` | the end of the container's body in the build | | |
 
-## 8. Paint variants
+## 8. One paint per run, state-keyed values
 
-The paint steps (surface, state fill, faces, `paint`, `paint_over`, veil) resolve looks against the `StateSet`. The bridge tracks what a run's paint read from it: `StateSet::resolve` on a `Stateful` look with a hover or press entry reads the pointer state; `Styled::state()` reads all of it.
+The paint steps (surface, state fill, faces, `paint`, `paint_over`, veil) run once per run, in the current pointer state, and record one display list under the node's children and one over them.
 
-- When paint read no pointer state, the run records one variant.
-- When it read hover or press, the run records `Rest`, `Hover` and `Press` (only the ones reachable: `Press` when the component senses presses). Each is a full paint with that state, so what each variant shows is exactly what a run in that state paints.
-- A fade between states (`StateMix`) blends the two lists item by item when their structure matches (same items, different colours), which is what `Mix` does for colours; otherwise it switches at the midpoint.
+- **State-keyed values.** While the paint records, `StateSet::resolve` on a `Stateful` look that varies by hover or press resolves it in each pointer look the node can show: rest, hover, and press when the node takes presses (`StateSet` carries each look's state and blend from step 12). A theme colour (`StyleColor`) keeps all three values (`Mix::by_look`). What `Draw` records with such a colour (fills, strokes, surfaces and state fills, a one-colour text run, an icon) is one `Item::Looks` per item: the same item in each look's colour (`items::by_look`, `Canvas::by_look`).
+- **Part-keyed values.** A part's state set (`part_state`, `resolve_part`, a face's state, a part's state-layer fill) carries the looks of that part: rest, hover and press, where press is the part holding the node's press (`steps::part_looks`, from the part's ui-rt id in `PartResult::on_node`). Its values record as `Item::Looks` of `LookOf::Part(id)`; a node's own values are of `LookOf::Node`. Colours of two owners drawn together, or blended, record the look shown now and become build reads.
+- **Resolved in ui-rt's paint phase.** A node's paint resolves each `Item::Looks` for the look it follows (`PaintCx::extend_at` with `Pointed`): the node's own look is `Press` when its values vary by press and `Pressed` is set, `Hover` when `Hovered` is set, otherwise `Rest`; a part's look is `Press` while its part holds the press (ui-rt's pressed-part cell), `Hover` while the pointer is on it (the hovered-part cell), otherwise `Rest`. It reads a fact only when a value varies by it (`DisplayList::varies`), so a press does not repaint a node whose values have no press look, and a pointer moving between parts repaints only a node with part-keyed values. A member row's values are resolved by the row's part in the same way, its members' parts by the collection node's hovered and pressed parts.
+- **Fades.** A fade between pointer looks (`StateMix`) blends the two looks' lists item by item (`motion::blend_lists`); their structure is the same by construction.
+- **What a value cannot hold becomes a build read.** A paint that branches on the pointer state (`Response::hovered`, `Styled::state`), a value of another type than a theme colour, a colour taken out through `StyleColor::egui` for arithmetic, a text run with spans in other colours, or emissions whose looks differ in kind or number record the look shown now and register the pointer facts they read as build reads (15.6 rule 2): the node runs when such a fact flips; a part's look that a value cannot hold reads the node's hovered and pressed parts.
+- **A part shown in one state only** (a trailing part shown on a hovered row, a toggle's off glyph under the pointer) is recorded once inside `PaintUi::while_hovered`, as an `Item::Shown`: items bound to the hover and press looks of the node or of one part. The node's paint resolves it as it resolves `Item::Looks`, so the part appears and goes with no run. Children shown inside it are not hidden with it. Access is built in the run, so a part shown only on hover is not exposed; one shown by a build fact (selection, focus, an open menu) is.
 - Other state bits (focus, selection, open, checked, disabled) are build reads: their change runs the node. The focus ring is the exception: the node paints it in the paint phase from its kept shape.
 
-Cost: a node that reads pointer state paints up to three times per run. A hover or press over a kept node costs one paint of that node (a variant swap plus its hits) and no run.
+Cost: one paint per run. A hover or press over a kept node costs one paint of that node (its lists copied with their values resolved, plus its hits) and no run.
 
 ## 9. What ui-rt gains
 
@@ -188,7 +191,7 @@ No frozen trait changes. Additions:
 | `BuildCx::inline(el, f)`: reconciles `el`, clears its marks and calls `f` with the node's `Local`, an `InlineState` (new, key moved, `BUILD`, `PATH`) and a nested `BuildCx`; `f` decides to run or keep, and `BuildCx::keep_children` leaves the subtree as it was, `BuildCx::keep_unreached` keeps the children `f` does not reach (a kept child still on the path builds the node again in a later round); otherwise children `f` did not reach go. `keyed_child(key)` gives a keyed inline child's node and whether it is on the path (`BUILD` or `PATH`). `keep_keyed(key)` keeps one keyed inline child as it is, among the children a build reconciles (a collection's row whose inputs held). `reach_only` declares a build that runs only to reach the marked nodes below (its reads, key and place held); `reaching` is true for it and for each inline child it reconciles that is neither new, moved nor marked. `mark_changed` and `request_layout` queue only what changed. `inline_layer(layer, key, spec, el, f)` does the same for a layer child the building node owns, and `peek_layer` reads one's `Local` | `build.rs` | ~150 |
 | `Runtime::set_inline_root`, `Runtime::frame_with(text, roots)`; the build pass calls `roots` for queued inline roots and skips other inline nodes | `runtime.rs` | ~70 |
 | `Driver::step_with(time, roots)`, `Driver::open_inline_window` | `driver.rs` | ~25 |
-| `PaintCx::extend(&DisplayList)` for variants; later an `Arc` swap that skips the copy | `paint.rs` | ~10 |
+| `PaintCx::extend(&DisplayList)` for a node's kept lists; `Item::Looks`, `Look`, `DisplayList::{varies, at}` and `PaintCx::extend_at` for state-keyed values (section 8); later an `Arc` swap that skips the copy | `paint.rs`, `display.rs` | ~90 |
 | counters `runs` and `scopes` beside `built` (`BuildCx::count_run`, `count_scope`) | `runtime.rs`, `build.rs` | ~20 |
 | `InteractFact` and per-fact interaction cells; `BuildCx::interaction` (no read), `interaction_cell`, `read_interaction(node, fact)` (a build read of one fact, so a scope reading `hovered()` does not rerun on a press), `BuildCx::peek_state` (a cell's value without a read) | `input.rs`, `build.rs`, `runtime.rs` | ~75 |
 | `EventCx::hit(pos, accept)`, `tag_of(node)`, `request_build_of(node)`: a press owner hit-tests along its drag and marks what it crosses (toggle sweeps) | `event.rs` | ~20 |
@@ -213,7 +216,7 @@ No frozen trait changes. Additions:
 | Commands (`runtime/commands`) | board, per-frame state, queue, gate | `rt/commands.rs`: one `CommandBoard` per runtime from the host's keymap, given through `WindowEnv::commands`. The window root looks up a chord no node took (typing when the focused stop types, so the keymap's typing rule holds back typing chords; `KeyUse::command_keys` lets command and function keys through) and runs the bound command's handler at event time with the store: a command changes app state by writing cells, so only their readers run. Each command's `CommandState` is a cell: a disabled command's bindings are passed over, read without recording; `Ui::command_state` reads it, so a state change runs exactly its readers |
 | IME engine (`runtime/ime.rs`, `primitives/text_input.rs`) | egui IME events plus fork patches | `rt/ime.rs`: ui-rt's platform IME session per window follows the focused node's `Component::text_input` and the caret rect its run reports (`Cx::ime_cursor`); preedits and commits are queued on the node (`EditorInput`), a commit's text follows as `Intent::Text`; the node holds every key while composing and commits its composition itself when it loses focus (a click elsewhere), before ui-rt stops the session. Typed and pasted text reach a typing or type-ahead node as `Intent::Text`. `Cx::editor_input` gives an editor its IME input and intents in arrival order; `rt/text.rs` has the editor state and the stand-in `TextField`. The type tool uses the same engine (owner rule) |
 | Drag (`runtime/drag.rs`) | one session per context with payload and preview | payload sessions on ui-rt input (A2); the ghost on the drag layer |
-| Motion (`runtime/motion.rs`) | tweens over one clock, one repaint per viewport | a run names targets (`Cx::fade_to`, the pointer variants); the node's paint evaluates the tween at the frame time (`rt/motion.rs`): hover fades blend the kept variants, an opacity tween wraps the node. A running animation reads the frame time in paint, so ui-rt repaints that node per frame and asks for frames; the paint that finds it finished reads nothing and nothing is asked for. The mode and durations are env cells read in paint |
+| Motion (`runtime/motion.rs`) | tweens over one clock, one repaint per viewport | a run names targets (`Cx::fade_to`, the pointer looks); the node's paint evaluates the tween at the frame time (`rt/motion.rs`): hover fades blend the two looks' state-keyed values, an opacity tween wraps the node. A running animation reads the frame time in paint, so ui-rt repaints that node per frame and asks for frames; the paint that finds it finished reads nothing and nothing is asked for. The mode and durations are env cells read in paint |
 | Overlay (`runtime/overlay.rs`, `contract/overlay*`) | egui layers, order, open modal | ui-rt layers per window; layer children are inline nodes of the component that shows them; outside-press dismissal from ui-rt |
 | Cursor (`runtime/cursor.rs`) | requests collected per pass | the node's kept cursor (`Component::cursor`, `PartBuilder::cursor`) recorded with its hit shapes; ui-rt picks it on hover and sets it through `Platform::set_cursor` only when it differs (`rt/cursor.rs`) |
 | Memory (`runtime/memory.rs`) | slots in egui's `IdTypeMap`, eviction by seen marks | slots in the node's `Local` (`rt/memory.rs`), freed with the node; cells a scope or job needs are `BuildCx::slot` cells owned by the node; the saved tier stays in the host store keyed by `Id` |
@@ -244,15 +247,15 @@ Line counts are non-test code (`_tests.rs`, `_trials.rs`, `tests/` and `testing`
 
 | Module | Lines | Change | Estimate | Task |
 |---|---|---|---|---|
-| `contract/rt/*` (new) | 0 | `Ui` cursor 700, reconcile and id map 300, scopes 500, `ComponentNode` 700, queue 200, variant recording 300, host 300, `Response` and read log 250 | +3.3k | B1 skeleton (about 1.5k), rest B3, B4, B6 |
+| `contract/rt/*` (new) | 0 | `Ui` cursor 700, reconcile and id map 300, scopes 500, `ComponentNode` 700, queue 200, paint recording 300, host 300, `Response` and read log 250 | +3.3k | B1 skeleton (about 1.5k), rest B3, B4, B6 |
 | ui-rt additions | 0 | section 9 | +0.35k | B1 |
 | `runtime/egui/*` | 8461 | deleted; textures go to B2, input, clipboard, files, IME to B6 and B10, access to B8, fixture and injection to B11, viewports to B10 | -8.5k | B2, B6, B8, B10, B11 |
 | `contract/run.rs`, `run/typed.rs` | 3041 | keep decision first; hosts become nodes and layer children; the measuring flow stays | 1.2k | B1 (leaf path), B3, B4 |
-| `contract/steps/*` | 2374 | sense from the queue (B3); paint into variants (B2); report into the node (B8); place and id on the cursor and reconcile (B1, B4) | 1.2k | B2, B3, B8 |
+| `contract/steps/*` | 2374 | sense from the queue (B3); paint with state-keyed values (B2); report into the node (B8); place and id on the cursor and reconcile (B1, B4) | 1.2k | B2, B3, B8 |
 | `contract/cx/*`, `cx.rs` | 2932 | `CxCore` response, ctx and memory on the node; settled `Cx` | 0.6k | B3 |
 | `contract/body/*`, `body.rs`, `container.rs` | 6785 | cursor; layout memory to the size cache; measuring run served by the cache | 1.8k | B4 |
 | `layout/*` | 2786 | cursor; size cache | 0.6k | B4 |
-| `contract/items/*`, `items.rs`, `collection/*` | 8104 | rows as keyed nodes in the band; `MEMBERS` rows as parts and variants of one node; reveal by kept extents | 2.5k | B5 |
+| `contract/items/*`, `items.rs`, `collection/*` | 8104 | rows as keyed nodes in the band; `MEMBERS` rows as parts and sub-lists of one node; reveal by kept extents | 2.5k | B5 |
 | `contract/label/*` | 1715 | text through `TextEngine` | 0.4k | B2 |
 | `contract/overlay/*`, `runtime/overlay.rs`, `tooltip.rs`, `contract/toast.rs`, `runtime/toast.rs` | 5158 | layer children on ui-rt layers, dismissal | 2.0k | B7 |
 | `contract/memo_view.rs`, `contract/lazy.rs` | 649 | scope nodes; replayed becomes kept | 0.4k | B1 |
@@ -326,7 +329,7 @@ Sources: `contract/mod.rs` (the real traits), `contract/cx*`, `contract/paint_ui
 
 Unchanged from `contract/mod.rs`, with `Ui` the craft `Ui`. `Show::measure_in(&mut self, ui: &mut Ui, proposal: Proposal) -> Vec2` and `ShowContainer::measure_in(&mut self, ui: &mut Ui, proposal)` stay (a measuring run needs `&mut BuildCx`); they run a measuring run through the node's size cache (B4). `show_at_taking_room` stays.
 
-Backed by: `Meta` is a plain trait (no rt state). The `Show*` entry points call the rt driver (`contract/rt/run.rs`: keep decision, `Kept`, variants, size cache) with the real steps (INT-1b, INT-2, INT-4).
+Backed by: `Meta` is a plain trait (no rt state). The `Show*` entry points call the rt driver (`contract/rt/run.rs`: keep decision, `Kept`, the paint, size cache) with the real steps (INT-1b, INT-2, INT-4).
 
 #### `Component`
 
@@ -405,8 +408,8 @@ pub trait Component: Meta + Sized {
 | `close_guard` | `Kept.close_guard`, `PaintCx::close_guard` (B10) |
 | `sweep_value` | `Kept.toggle`, `rt/sweep.rs` |
 | `text_input` | `Kept.ime` (`ImeKept`, `rt/ime.rs`) |
-| `paint`, `paint_over` | variant recording (section 8, 15.6) into `Kept.variants` |
-| `access`, `value_text` | built once per run, never per variant, into `Kept.access`, `Kept.access_subs` |
+| `paint`, `paint_over` | one recording with state-keyed values (section 8, 15.6) into `Kept.painted` |
+| `access`, `value_text` | built once per run, outside the paint, into `Kept.access`, `Kept.access_subs` |
 | `finish` | every `show`; for a kept node `finish` gets an owned settled `Cx` built from the kept facts |
 
 `DragSource`, `DropRule` and `ImePurpose` are re-exported from `contract` (15.10).
@@ -506,7 +509,7 @@ impl PaintUi<'_> {
 }
 ```
 
-Deleted: `slot_here`, `take_after` (item 10: `Canvas::mark`/`take_since`), the `ui: &mut egui::Ui`, `kids: Option<egui::Ui>` and `response: &egui::Response` fields. Backed by: the rt `Paint` fields (the variant's `Canvas` and `PaintRecord`, the variant's pointer state, the pointer-read flag, `EnvSnapshot`), plus `host: &'a mut (dyn UiHost + 'a)` for children (15.0). Faces record into their host's canvas at the call position (spike-v4 5d7dece500). The rt `Paint` is deleted.
+Deleted: `slot_here`, `take_after` (item 10: `Canvas::mark`/`take_since`), the `ui: &mut egui::Ui`, `kids: Option<egui::Ui>` and `response: &egui::Response` fields. Backed by: the rt `Paint` fields (the paint's `Canvas` and `PaintRecord`, its pointer look, the pointer-read flag, `EnvSnapshot`), plus `host: &'a mut (dyn UiHost + 'a)` for children (15.0). Faces record into their host's canvas at the call position (spike-v4 5d7dece500). The rt `Paint` is deleted.
 
 #### `OverlayUi<'a>`
 
@@ -692,7 +695,7 @@ Input facts (`clicked` to `interact_pointer_pos`, `gained_focus`, `lost_focus`) 
 - **The first row in view keeps its place.** The collection records the first row in view and its top in the layout each time it places its rows. When rows before it come, go or change height, step 5 moves the offset by as much as that row moved in the new layout, before it chooses the band and places any row, and the rows view takes the move (`ScrollKept::keep_place`; the rows view keeps no anchor of its own). The rows that stay keep their rects, so they keep their keys and run nothing. A bound offset, a reveal's glide and a drag's edge scroll set the offset themselves.
 - **Band rows** (`MEMBERS = false`): each row is a `ComponentNode` child of the collection node, ui-rt key `Keyed(hash(Key), 0)`, craft `Id = item_node(collection_id, key)`. A row outside the band has no node. A row's facts (`RowState`: selected, lead, dragging, renaming, emphasized, current, striped) reach it only through `dress(item, &RowState)`, so they are part of its component key. A row never reads the selection model, the list's interaction or another row.
   - a row's place in the set (index, count, tree level) is not a row fact. The collection sets it in its place step for each band row it shows (`rt::ids::set_place`, keyed by the row's `Id`), and the row's access node takes it when ui-rt builds it; a move patches the place on the row's kept access node (`BuildCx::patch_access_of`, `Element::patch_access`) and builds nothing. An insertion or deletion above a row runs nothing in it: a top insertion runs the new row alone. Member rows take theirs on their sub-nodes in the collection's run;
-  - hover over a row: the row's `Interact` cell; a variant swap of that row; runs 0;
+  - hover over a row: the row's `Interact` cell; that row repaints with its values resolved for the new look; runs 0;
   - select: the list runs (its binding changed); a band row whose inputs hold is kept before it is built (below); the item fn is called for the other band rows, and only rows whose `dress`ed key moved run; the rest are kept (`finish` on a settled `Cx`);
   - a node beside the list (a footer button) marked, in a memo view that holds: the view reaches the list, whose content holds (15.4, reach): no band row is visited, nothing is measured;
   - a row, its thumbnail or its rename field marked: the list's content runs, each band row is visited once, the marked rows are built and the others are kept by version;
@@ -702,7 +705,7 @@ Input facts (`clicked` to `interact_pointer_pos`, `gained_focus`, `lost_focus`) 
 - **Row keep before the item fn.** A source that reports `ItemSource::row_version(at)` (a number that moves whenever anything the item fn builds for the row moves, apart from what the collection hands it) lets the collection decide a band row's keep from cheap inputs: the version, `dress_inputs`, the row's `RowState`, flags, depth and cell widths (`RowInputs`), and the row's rect. The row's place in the set is not an input (it goes to the access node, above), so an item fn that reads `ItemCx::set`, `row_index` or `row_count` folds them into its version. The facts go to the row first; when the inputs and rect equal those of the row's last build and its node carries no mark and no path, the node is kept as it is (`BuildCx::keep_keyed`, placed at its rect) and the item fn, the measure and the component key are skipped. A band row's last build is recorded once (`KeptRow`: its versioned inputs, rect, label rect and opener parts; not recorded when it has a detail body or its measure moved its rect after the build, since its node holds the cells of the old rect), and the keep reads what the collection needs of its output from it. A kept row reports no event, since an input marks the row. A row that renames, has a detail body or serves a column fit is built. In debug builds a kept row is built anyway and its key compared with the node's: a version that misses an input fails there. A source without versions (`None`) builds every band row each time the content runs. The Layers panel's rows report one from `LayerTree::layer_revision`, hashed with the panel's stamp (options, words, row look, lock column, pictures, list and document), whether the layer is the active one (and its target part), the canvas hover, the row's thumbnail pixel revisions and its display-order facts; `None` while the host's trailing component is set or Cmd/Ctrl is held (a thumbnail's load cursor follows the modifiers).
 - **Row measures.** An auto row's height is kept by key with the `RowInputs` it was measured under (from the known state, before the pass's gestures) and the width: the measure step measures a row again only when they moved, and the content step takes the measure step's height instead of measuring again. A band row that is not a shape runs no step 5 of its own: the rect its collection places it at is its size, and the collection's measure made its cell and column reports. So a row's `parts` and `paint` take nothing from a `measure` of their own run: what they place by (hosted children's sizes, chip widths) is measured in `parts`. Every node's size cache keys by proposal and room, and `measure_under` fills it for each proposal it measures on a node that holds its key.
 - **The layout is kept while its inputs hold.** Step 5 keeps the last pass's `ItemLayout`, with the row sizes it took, while the source's `revision()` and rows stamp, the item count, the width, the largest item's measure and the row height in the env (`LayoutStamp`) are unchanged; only then does it skip `Collection::item_layout_from` and the walk that gives a new layout the kept row sizes (`restore_sizes`, `ItemLayout::measured`). A source without a revision builds the layout every pass. A row measured in a pass sets its size in the kept layout as in a new one. The layout, its stamp and the row sizes are taken from the node's memory at the read step (not copied) and kept again by the settle step, or by the settled step of a kept collection that a build reaches.
-- **Member rows** (`MEMBERS = true`): rows are parts of the collection's one node, not nodes. Each row declares its hit shape as a part `(ROW part key, row index)` with its own sense and cursor. The collection's paint records one sub-variant per row and pointer state the row's paint read (keyed by row index), so a hover over a member row repaints that row's sub-list and runs nothing. A row's `RowState` change runs the collection.
+- **Member rows** (`MEMBERS = true`): rows are parts of the collection's one node, not nodes. Each row declares its hit shape as a part `(ROW part key, row index)` with its own sense and cursor. The collection's paint records one sub-list per row (keyed by row index) with its state-keyed values, resolved by the row's part's pointer look, so a hover over a member row repaints that row's sub-list and runs nothing. A row's `RowState` change runs the collection.
 - **Selection, rename, reorder, columns, type-ahead** stay in the collection's own run (item step); the rename editor is a row-scoped child node created by `rename_editor` while renaming.
 
 ### 15.6 Pointer reads and children shown from `paint` (Q3, A7e)
@@ -710,18 +713,16 @@ Input facts (`clicked` to `interact_pointer_pos`, `gained_focus`, `lost_focus`) 
 These rules apply the same way in INT-1b (leaf steps), INT-2 (body chrome) and INT-4 (rows):
 
 1. **Per-fact reads.** A read of interaction state is a read of one `InteractFact` (`Hovered`, `Pressed`, `Focused`, `FocusVisible`, `FocusWithin`). `StateSet::resolve` on a `Stateful` look reads `Hovered` only if the look has a hover entry and `Pressed` only if it has a press entry. `Styled::state()` reads all pointer facts. `Response::hovered`/`contains_pointer` read `Hovered`; `is_pointer_button_down_on` reads `Pressed`; `has_focus` reads `Focused`.
-2. **Where the read happens decides its effect.** In `paint`, `paint_over`, faces, surface, state fill and veil, a `Hovered`/`Pressed` read makes the run record variants. Everywhere else (sense, update, overlay, measure, parts, access, finish, app code reading a `Response`), the read is a build read: `BuildCx::read_interaction(node, fact)` for the reading scope.
-3. **Which variants.** `Rest` always. `Hover` when paint read `Hovered`. `Press` only when paint read `Pressed` and the node takes presses (its `sense` or a part's has click or drag). At most three paints per run. During a variant's recording, the pointer facts answer that variant's state.
+2. **Where the read happens decides its effect.** In `paint`, `paint_over`, faces, surface, state fill and veil, a `Hovered`/`Pressed` read through `StateSet::resolve` of a theme colour is held as a state-keyed value (section 8); any other pointer read there is a build read of that fact. Everywhere else (sense, update, overlay, measure, parts, access, finish, app code reading a `Response`), the read is a build read: `BuildCx::read_interaction(node, fact)` for the reading scope.
+3. **Which looks.** `Rest` always, `Hover`, and `Press` only when the node takes presses (its `sense` or a part's has click or drag). The paint runs once, in the current pointer state; the pointer facts answer that state.
 4. **Focus in paint.** `Focused`, `FocusWithin` and selection, open, checked and disabled bits read in paint are build reads (the node reruns). `FocusVisible` is read only by the focus ring in ui-rt's paint phase (`PaintCx::interaction_fact`).
 5. **Children shown from `paint`** (`PaintUi::child`, `inner`, `labelled`, `child_with_tip`, the 65 sites):
-   - children are reconciled only in the first recording, the one in the current pointer state. In later recordings, the same `child` call returns `C::finish` on the child's settled `Cx` at the rect the first recording gave it, without reconciling (the keep path); `labelled` keeps its label step from the first recording too;
-   - a paint that shows children still records its other looks (rule 3). The run compares each later look's children (their ids and the rects the paint gave, in order) with the first look's. While they are the same, the looks are kept and a pointer flip repaints only;
-   - when a later look's children differ (a hover that shows, hides or moves a child), the run keeps the first recording alone, as its `Rest` look, and registers each pointer fact the paint read as a build read (rule 2), so the flip reruns the node;
-   - faces (`face`, `face_in`, `face_faded`) are not children: they record into the host's canvas and stay variants.
+   - children are reconciled in the run's one paint. A paint that shows, hides or moves a child by the pointer state branches on it, which is a build read (rule 2): the flip reruns the node;
+   - faces (`face`, `face_in`, `face_faded`) are not children: they record into the host's canvas with their values.
    - a node whose outputs are kept keeps the children its last run's paint showed (`Kept::shown`: their ids and rects, in order). When it carries `PATH` because one of them is marked, that child's component exists only in the paint, so the paint runs once on the node's settled `Cx` in the current pointer state: the marked child runs, the others keep their outputs, and what the paint draws is dropped (the kept looks stay; the node does not run). A paint that shows other children on the settled `Cx` than in its run makes the node run in a later round of the frame. With no shown child on the path (`BuildCx::keyed_child`), the build keeps the children it does not reach (`BuildCx::keep_unreached`) while the node reaches its layer children;
-   - `paint` and `paint_over` give the same result each time they run: they run once per look, so a paint never moves a prop out of the component (no `take()` of a child's props). A child's props are borrowed or rebuilt in each look; a hosted leaf (`Hosted::show`) shows its component in the first look and keeps it in the later ones (`PaintUi::keep_shown`).
+   - `paint` and `paint_over` give the same result each time they run: a kept node's reach runs the paint again on its settled `Cx`. A hosted leaf (`Hosted::show`) shows its component once per paint.
    - an output never comes from `paint`: a kept node's `finish` runs without it, so a rect the output reports is a part `parts` declares and `finish` reads back (section 3's settled `Cx`).
-6. **Access** is built once per run, outside variant recording; reads in `access` follow rule 2.
+6. **Access** is built once per run, outside the paint; reads in `access` follow rule 2.
 
 ### 15.7 Style cache
 
@@ -865,7 +866,7 @@ Out of scope for INT-3 (crate-local services that take a context; their owners p
 | `Cx`, `CxCore` | `contract/cx/context.rs` | `Kept`, `EnvSnapshot`, B6b queue, `Memory` | `CxCore.ctx`, rt `Cx` |
 | `MeasureCx` | `contract/cx/measure.rs` | rt room, tokens, env; `TextEngine` | `MeasureCx.ui`, rt `MeasureCx` |
 | `PartsCx`, `PartBuilder` | `contract/cx/parts.rs` | `KeptPart` | rt copies |
-| `PaintUi` | `contract/paint_ui.rs` | rt `Paint` fields, variant recording, `UiHost` | rt `Paint`, `slot_here`, `take_after` |
+| `PaintUi` | `contract/paint_ui.rs` | rt `Paint` fields, the paint's recording, `UiHost` | rt `Paint`, `slot_here`, `take_after` |
 | `OverlayUi`, `PopupHandle`, `Overlay` | `contract/overlay/*` | `rt/overlay.rs` layers, `PopupStates` | rt `OverlayUi` open/close methods, rt `PopupHandle` |
 | `Response`, `Outcome`, `EditResponse` | `contract/values.rs` (`Response` from `rt/response.rs`) | read log, `InteractFact` | `egui::Response`, rt `Outcome`/`EditResponse` |
 | `Container`, `BodyCx`, `Inner` | `contract/mod.rs`, `contract/cx/body.rs`, `contract/container.rs` | `rt/container.rs`, `rt/scroll.rs`, plan and size cache | rt `Container`, public `show_container` |

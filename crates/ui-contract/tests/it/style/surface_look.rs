@@ -8,7 +8,7 @@ use egui::Color32;
 
 #[trial]
 fn a_toggle_look_sinks_while_on_or_pressed_and_a_mixed_one_stays_raised() {
-    let look = SurfaceLook::new(Stateful::new(StyleColor(Color32::GRAY)))
+    let look = SurfaceLook::new(Stateful::new(StyleColor::new(Color32::GRAY)))
         .kind(SurfaceKind::Raised)
         .kind_down(SurfaceKind::Pressed)
         .kind_on(SurfaceKind::Pressed);
@@ -17,7 +17,7 @@ fn a_toggle_look_sinks_while_on_or_pressed_and_a_mixed_one_stays_raised() {
     assert_eq!(at(State::Pressed, Flags::empty()), Some(SurfaceKind::Pressed), "a press sinks it");
     assert_eq!(at(State::Hover, Flags::CHECKED), Some(SurfaceKind::Pressed), "on sinks it");
     assert_eq!(at(State::Rest, Flags::CHECKED | Flags::MIXED), Some(SurfaceKind::Raised), "mixed shows the off look");
-    let segment = SurfaceLook::new(Stateful::new(StyleColor(Color32::GRAY))).kind_on(SurfaceKind::Raised);
+    let segment = SurfaceLook::new(Stateful::new(StyleColor::new(Color32::GRAY))).kind_on(SurfaceKind::Raised);
     let at = |state: State, flags: Flags| segment.kind_in(&StateSet::new(state, flags, StateMix::REST));
     assert_eq!(at(State::Pressed, Flags::empty()), None, "a pressed off segment draws no surface");
     assert_eq!(at(State::Rest, Flags::SELECTED), Some(SurfaceKind::Raised), "the selected segment rises");

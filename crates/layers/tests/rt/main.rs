@@ -163,7 +163,29 @@ fn a_hover_repaints_the_rows_it_leaves_and_enters_and_runs_nothing() {
         hover(&mut h, "Layer 2");
         let moved = hover(&mut h, "Layer 3");
         assert_eq!(moved.frame.painted, 2, "N={n}: only the row the pointer left and the hovered row repaint: {moved:?}");
-        assert_eq!((moved.frame.runs, moved.frame.scopes, moved.frame.built), (0, 0, 0), "N={n}: a hover is a kept variant: {moved:?}");
+        assert_eq!(
+            (moved.frame.runs, moved.frame.scopes, moved.frame.built, moved.frame.paints),
+            (0, 0, 0, 0),
+            "N={n}: a hover resolves the rows' state-keyed values in ui-rt's paint phase: {moved:?}"
+        );
+    }
+}
+
+#[test]
+fn hovering_a_rows_eye_repaints_the_row_and_runs_nothing() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        hover(&mut h, "Layer 3");
+        let eye = h.get_by_label("Visibility Layer 3");
+        h.hover(&eye);
+        let onto = h.last_report();
+        // The eye's ink is kept per look of its part: the row's paint resolves it from the row's hovered part.
+        assert_eq!(onto.frame.painted, 1, "N={n}: only the row under the pointer repaints: {onto:?}");
+        assert_eq!(
+            (onto.frame.runs, onto.frame.scopes, onto.frame.built, onto.frame.paints),
+            (0, 0, 0, 0),
+            "N={n}: a part hover resolves the row's part-keyed values in ui-rt's paint phase: {onto:?}"
+        );
     }
 }
 
@@ -183,6 +205,9 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
             selects.frame.runs + 1,
             "N={n}: moving the selection also runs the row it leaves, and no other row: {selects:?} then {moves:?}"
         );
+        // One paint per run: a row records its look once, with its hover and press values as state-keyed values, so
+        // the children its paint shows (its RowThumb) show once.
+        assert_eq!(moves.frame.paints, moves.frame.runs, "N={n}: each run paints once: {moves:?}");
         first.push(selects.frame.runs);
     }
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");

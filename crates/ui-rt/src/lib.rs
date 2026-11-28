@@ -52,8 +52,8 @@ pub use access::{AccessCx, AccessEntry, Politeness as AnnouncePoliteness, access
 pub use build::{BuildCx, InlineState, KeyedChild, Peek};
 pub use cursor::PaintedPointer;
 pub use display::{
-    Clip, Dash, DisplayList, Fill, FillRule, Filter, ImageChange, ImageKey, ImageOptions, ImageStore, Item, Media, Mesh, RgbaImage, Stroke,
-    StrokeAlign, SurfaceKey, TextHighlight, UPLOAD_BUDGET, Vertex, Wrap,
+    Clip, Dash, DisplayList, Fill, FillRule, Filter, ImageChange, ImageKey, ImageOptions, ImageStore, Item, Look, LookOf, Media, Mesh, Pointed,
+    RgbaImage, Stroke, StrokeAlign, SurfaceKey, TextHighlight, UPLOAD_BUDGET, Varies, Vertex, Wrap,
 };
 pub use drag::{DragData, DragGhost, DragInfo, DragOutcome, DragPointer, DragStart, DropInput, DropPhase};
 pub use driver::{Driver, InputFilter, StepReport, WakeHandler};

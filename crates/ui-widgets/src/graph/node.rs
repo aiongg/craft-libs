@@ -131,7 +131,7 @@ impl<E: 'static> Component for Node<'_, E> {
         let color = &cx.tokens.color;
         let raised = cx.surface(SurfaceKind::Raised);
         let edge = Stateful::new(cx.color(color.line.border)).when(Flags::SELECTED, cx.color(color.accent.solid));
-        let surface = SurfaceLook::new(Stateful::new(StyleColor(raised.fill)))
+        let surface = SurfaceLook::new(Stateful::new(StyleColor::new(raised.fill)))
             .kind(SurfaceKind::Raised)
             .radius(raised.radius)
             .border(edge, cx.tokens.stroke.medium);

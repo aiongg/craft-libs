@@ -86,8 +86,18 @@ pub(crate) fn paint_part_layers(canvas: &Canvas<'_>, env: &Env, core: &CxCore<'_
     for &(key, index) in &core.state_layer_parts {
         let part = craft_behavior::PartRef { key, index };
         let fill = core.part_state(part).resolve(&look);
-        if fill.egui().a() > 0 {
-            canvas.extend(StateLayer::items(StateLayerKind::Fill, fill, core.part(part).rect, radius, 0.0));
+        // A fill kept per look of the part records in each look, transparent where the look has none.
+        let shows = |at: Option<craft_ui_rt::Look>| fill.looks_of().map_or_else(|| fill.egui(), |_| fill.in_look(at)).a() > 0;
+        let any = match fill.looks_of() {
+            Some(_) => [craft_ui_rt::Look::Rest, craft_ui_rt::Look::Hover, craft_ui_rt::Look::Press].into_iter().any(|at| shows(Some(at))),
+            None => shows(None),
+        };
+        if any {
+            let rect = core.part(part).rect;
+            canvas.by_look(fill.looks_of(), |at| {
+                let fill = crate::style::StyleColor::new(fill.in_look(at));
+                canvas.extend(StateLayer::items(StateLayerKind::Fill, fill, rect, radius, 0.0));
+            });
         }
     }
 }

@@ -293,7 +293,7 @@ impl<'a> StyleCx<'a> {
     /// The constructor of `StyleColor` for styles: a semantic token read or a token-group field becomes a style colour
     /// here. Content paint picks a role through `Draw::role`.
     pub fn color(&self, color: Rgba) -> StyleColor {
-        StyleColor(egui_color(color))
+        StyleColor::new(egui_color(color))
     }
 
     /// The ink for text on a user colour: the higher-contrast of `text.normal` and `text.on_strong` on the fill,
@@ -500,7 +500,7 @@ impl<'a> StyleCx<'a> {
         let (rest, disabled) = if flat { (colors.line.control_edge, colors.line.divider) } else { (Rgba::TRANSPARENT, Rgba::TRANSPARENT) };
         let (rest, disabled) = (self.color(rest), self.color(disabled));
         let edge = Stateful::new(rest).off(States::new(rest, rest, rest, disabled)).when(Flags::FOCUSED, self.color(colors.line.focus));
-        let (fill, off) = (StyleColor(well.fill), self.color(self.tokens.color.state.disabled_fill));
+        let (fill, off) = (StyleColor::new(well.fill), self.color(self.tokens.color.state.disabled_fill));
         SurfaceLook::new(Stateful::new(fill).off(States::new(fill, fill, fill, off)))
             .kind(SurfaceKind::Well)
             .radius(well.radius)

@@ -6,7 +6,7 @@ use craft_behavior::IconId;
 use craft_ui_contract::contract::*;
 use craft_ui_contract::primitives::PaintShape;
 use craft_ui_contract::runtime::windows::window_root;
-use craft_ui_contract::style::{StyleColor, StyleCx, rgba_color};
+use craft_ui_contract::style::{Stateful, States, StyleColor, StyleCx, rgba_color};
 use craft_ui_platform_headless::Input;
 use craft_ui_rt::record::RecordingRenderer;
 use craft_ui_rt::{Pos2, Rect, Sense, StepReport, Vec2};
@@ -301,8 +301,8 @@ fn a_rerun_composite_measures_its_unchanged_child_from_the_size_cache() {
     assert_eq!(entered.frame.measures, 1, "the composite measures; its child answers from its size cache: {entered:?}");
 }
 
-/// A row that shows a child from its paint and paints its hover look (contract-rt 15.6 rule 5). With `reveal`, its
-/// paint also shows a second child while hovered, so its looks show different children.
+/// A row that shows a child from its paint and fills its hover look as a state-keyed value (contract-rt 8). With
+/// `reveal`, its paint also shows a second child while hovered: a branch on its hover state.
 #[derive(Component)]
 struct HoverRow {
     #[common]
@@ -328,14 +328,13 @@ impl Component for HoverRow {
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
-        let hovered = cx.response.hovered();
-        if hovered {
-            let fill = ui.env.tokens.tokens().color.state.hover;
-            ui.draw().fill(&PaintShape::Rect(cx.rect, Default::default()), StyleColor(rgba_color(fill)));
-        }
+        let hover = StyleColor::new(rgba_color(ui.env.tokens.tokens().color.state.hover));
+        let clear = StyleColor::new(rgba_color(ui.env.tokens.tokens().color.state.hover).gamma_multiply(0.0));
+        let fill = cx.resolve(&Stateful::new(clear).off(States::new(clear, hover, hover, clear)));
+        ui.draw().fill(&PaintShape::Rect(cx.rect, Default::default()), fill);
         let thumb = Rect::from_min_size(cx.rect.min, Vec2::splat(24.0));
         let _ = ui.child("thumb", thumb, IconButton::new(IconId::new("plus"), "Thumb"));
-        if self.reveal && hovered {
+        if self.reveal && cx.response.hovered() {
             let close = Rect::from_min_size(cx.rect.min + Vec2::new(30.0, 0.0), Vec2::splat(24.0));
             let _ = ui.child("close", close, IconButton::new(IconId::new("plus"), "Close"));
         }
@@ -347,7 +346,7 @@ impl Component for HoverRow {
 }
 
 #[test]
-fn a_row_that_shows_a_child_from_its_paint_keeps_its_hover_look_unless_the_hover_changes_its_children() {
+fn a_row_whose_hover_changes_only_a_value_repaints_and_one_whose_hover_shows_a_child_runs() {
     let step = |rig: &mut Rig<RecordingRenderer>, reveal: bool, row: &mut Rect| {
         rig.step_with(&mut |_, cx| window_root(cx, |ui| *row = Show::show(HoverRow { common: Common::new(), reveal }, ui).rect))
     };
@@ -362,11 +361,11 @@ fn a_row_that_shows_a_child_from_its_paint_keeps_its_hover_look_unless_the_hover
         rig.inject(main, Input::mouse_move(Pos2::new(390.0, 290.0)));
         let left = step(&mut rig, reveal, &mut row);
         if reveal {
-            assert!(entered.frame.runs >= 1, "the hover look shows another child: the row runs: {entered:?}");
-            assert!(left.frame.runs >= 1, "the rest look shows another child: the row runs: {left:?}");
+            assert!(entered.frame.runs >= 1, "the hover shows another child: the row runs: {entered:?}");
+            assert!(left.frame.runs >= 1, "leaving hides the child: the row runs: {left:?}");
         } else {
-            assert_eq!((entered.frame.runs, entered.frame.painted), (0, 1), "the row swaps to its kept hover look: {entered:?}");
-            assert_eq!((left.frame.runs, left.frame.painted), (0, 1), "the row swaps back to its kept rest look: {left:?}");
+            assert_eq!((entered.frame.runs, entered.frame.painted), (0, 1), "the row repaints its fill in the hover look: {entered:?}");
+            assert_eq!((left.frame.runs, left.frame.painted), (0, 1), "the row repaints its fill in the rest look: {left:?}");
         }
     }
 }
