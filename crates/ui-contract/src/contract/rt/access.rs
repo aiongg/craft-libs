@@ -41,7 +41,7 @@ pub(crate) fn finish(mut access: Access, default: NodeRole, facts: &NodeFacts<'_
         None => default,
     };
     let mut subs = Vec::with_capacity(access.nodes.len());
-    let mut claimed = Vec::new();
+    let mut claimed = std::mem::take(&mut access.claims);
     for sub in std::mem::take(&mut access.nodes) {
         // A sub-node declared `Role::None` claims its part for no node: another node reports it, and the requests on
         // it still reach this node's run on that part.

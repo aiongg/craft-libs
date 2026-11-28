@@ -23,7 +23,6 @@ use crate::contract::{
     Bind, Collection, Context, Cx, Internal, ItemCx, ItemOutput as _, PaintUi, PartsCx, Props, Scroll, Show as _, Sizing, Ui, UiBuilder,
 };
 use crate::primitives::Id;
-use crate::runtime::access::Role;
 use crate::runtime::env::{AppValues, Env, ItemFacts};
 use crate::runtime::focus;
 use crate::runtime::memory::{MemoryStage, sub};
@@ -400,6 +399,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // A section row the component declares as its own `section_part` reports its own node; any other one is the
         // collection's sub-node: a heading named by the row's text.
         self.sub_nodes.clear();
+        self.claims.clear();
         let sections: Vec<usize> = order.iter().copied().filter(|&at| self.source.section_stop(at) && layout.shown(at)).collect();
         for at in sections {
             if crate::contract::cx::Pointer::part_if_declared(cx, super::section_part(&self.source.key(at))).is_none() {
@@ -476,7 +476,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             None
         };
         let toggle_count = self.header.toggle_columns().count();
-        self.sub_nodes.reserve(order.len() * toggle_count);
+        self.claims.reserve(order.len() * toggle_count);
         // On the model every band row has the cells of `common`: the toggle columns among them are each row's claims.
         let band_model = on_model && self.app.is_some() && common.is_some();
         let claimed_columns: Vec<craft_behavior::ColumnKey> = match &common {
@@ -546,10 +546,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                         ids.set_place(ui.build_cx(), item_id, position);
                     }
                     // The collection claims the parts of the row's toggle cells, which the row reports under its cells.
-                    for column in &claimed_columns {
-                        let part = super::TOGGLE_CELL.at(key_hash(&(&key, column)));
-                        self.sub_nodes.push(crate::runtime::access::SubNode::new(part, Role::None));
-                    }
+                    self.claims.extend(claimed_columns.iter().map(|column| super::TOGGLE_CELL.at(key_hash(&(&key, column)))));
                     debug_assert!(
                         row_cells.len() == common.cells.len()
                             && row_cells.iter().zip(&common.cells).all(|((column, cell), (held, span))| {

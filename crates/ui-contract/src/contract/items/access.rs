@@ -42,7 +42,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 node.shortcut(chord.display(ctx.os()));
             }
             node.served_by(owner, part);
-            self.sub_nodes.push(access::SubNode::new(part, Role::None));
+            self.claims.push(part);
             nodes.push((column, node));
         }
         nodes
@@ -99,10 +99,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         self.sub_nodes.push(node);
     }
 
-    /// The sub-nodes the rows declared this run (the toggle cells the band rows report, as claims; section rows the
-    /// component does not lay out), for the collection's access hook on the driver seam.
+    /// The sub-nodes the rows declared this run (section rows the component does not lay out) and the parts of the
+    /// toggle cells the band rows report, as claims, for the collection's access hook on the driver seam.
     pub(super) fn access_nodes(&self, access: &mut access::Access) {
         access.nodes.extend(self.sub_nodes.iter().cloned());
+        access.claims.extend_from_slice(&self.claims);
     }
 
     /// The rows the last build reached, as the rows view at the kept offset bands them, with the rows a gesture holds:

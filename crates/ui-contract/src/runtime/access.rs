@@ -249,6 +249,8 @@ pub struct Access {
     pub(crate) busy: bool,
     pub(crate) pans: (bool, bool),
     pub(crate) nodes: Vec<SubNode>,
+    /// Parts other nodes report sub-nodes for, served by this node: what a `Role::None` sub-node claims, without one.
+    pub(crate) claims: Vec<PartRef>,
     pub(crate) text_selection: Option<(TextEnd, TextEnd)>,
 }
 

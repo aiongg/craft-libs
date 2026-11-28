@@ -343,6 +343,8 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     zones_glide: bool,
     /// The access sub-nodes the rows declared this run (toggle cells, the collection's section headings).
     sub_nodes: Vec<crate::runtime::access::SubNode>,
+    /// The parts of the toggle cells the band rows report under their cells, which the collection serves.
+    claims: Vec<craft_behavior::PartRef>,
     /// The app the host lends to a collection shown on the model (`ShowCollection::show_model`).
     app: Option<&'s dyn std::any::Any>,
     /// The model of this run: the band rows are views built from it.
@@ -414,6 +416,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             row_parts: Vec::new(),
             member_looks: Vec::new(),
             sub_nodes: Vec::new(),
+            claims: Vec::new(),
             edge_rate: 0.0,
             glide: None,
             zones_glide: false,
