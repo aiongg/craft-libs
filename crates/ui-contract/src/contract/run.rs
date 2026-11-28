@@ -33,11 +33,6 @@ pub(crate) trait ShapeHooks<C: Component> {
         true
     }
 
-    /// Before step 5: whether this reach of the node only reaches the marked nodes below it (its node is kept and
-    /// its build is `BuildCx::reaching`). Its step 5 and `content` then take what its last run built for whatever
-    /// is not on the path: a collection measures no row ahead and builds only the rows on the path.
-    fn reach(&mut self, _reach: bool) {}
-
     /// Step 8: the sense of the node's own shape, from the component's.
     fn sense(&self, _comp: &C, own: Sense) -> Sense {
         own
@@ -134,6 +129,17 @@ pub(crate) trait ShapeHooks<C: Component> {
     /// On a kept node, after `content`: the outputs `finish` reports on the settled `Cx`, from what the last run kept
     /// and the content this build reached (a collection's visible rows, latch and drop preview).
     fn settled(&mut self, _comp: &mut C, _cx: &mut super::Cx<'_, C>) {}
+
+    /// After the settle step of a run, or `settled` on a kept node: what the node reported this pass, which the
+    /// driver keeps on the node for a later kept visit that reaches nothing below it (`report_kept`).
+    fn take_kept(&mut self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
+    /// A kept visit that reaches nothing below the node (its content holds: docs/contract-rt.md 15.5): no step 4, no
+    /// step 5 and no `content` ran. Reports on the settled `Cx` what the node's last pass reported, `held` as
+    /// `take_kept` gave it.
+    fn report_kept(&mut self, _comp: &C, _cx: &mut super::Cx<'_, C>, _held: &dyn std::any::Any) {}
 }
 
 /// A leaf adds nothing to its run.

@@ -531,7 +531,7 @@ pub(crate) struct Kept {
     pub(crate) access_active: bool,
     pub(crate) queue: Vec<NodeInput>,
     pub(crate) placed: Vec<Placed>,
-    /// A scope's returned value.
+    /// A scope's returned value; for a shaped component node, what its last pass reported (`ShapeHooks::take_kept`).
     pub(crate) value: Option<Box<dyn Any>>,
     /// The node size cache: the size the node takes for each proposal and room it was measured or
     /// shown in since its last run. It holds while the node keeps its key and carries no mark: a

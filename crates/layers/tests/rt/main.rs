@@ -6,7 +6,8 @@
 //! that marks only a node under the panel (a footer button's click, a pressed row) reaches it through the memoized view
 //! and builds only the band rows on its path. Every count assertion is a relation between counts, never a time. A
 //! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
-//! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved.
+//! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved. An edit
+//! visits each band row once.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -17,7 +18,9 @@ use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{MemoProps, MemoView, Tracked, Ui, take_row_items};
+use craft_ui_panels::contract::{
+    MemoProps, MemoView, Tracked, Ui, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_visits,
+};
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
@@ -215,6 +218,33 @@ fn a_rename_and_a_select_build_only_the_rows_whose_layer_or_facts_moved() {
         assert_eq!(h.state().tree.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
         assert_eq!(second, 2, "N={n}: the rows of Layers 3 and 5 are built, and no other");
     }
+}
+
+/// Empties every count log of the collection's rows.
+fn take_row_counts() {
+    let _ = (take_row_items(), take_row_builds(), take_row_visits(), take_row_measures(), take_collection_measures());
+}
+
+#[test]
+fn an_edit_visits_each_band_row_once_and_calls_the_item_fn_only_for_the_row_whose_version_moved() {
+    // 20 layers fit in the band; 100 and 600 fill it.
+    let mut visited = Vec::new();
+    for n in [20, 100, 600] {
+        let mut h = panel(n);
+        take_row_counts();
+        h.state_mut().tree.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
+        h.step();
+        let visits = take_row_visits();
+        let built = take_row_items();
+        let measured = take_row_builds();
+        let _ = row(&h, "Renamed");
+        assert!(!visits.is_empty() && visits.iter().all(|(_, times)| *times == 1), "N={n}: each band row is visited once: {visits:?}");
+        assert_eq!(built.len(), 1, "N={n}: the item fn builds the renamed row alone: {built:?}");
+        assert!(measured.iter().all(|(id, _)| *id == built[0].0), "N={n}: only the renamed row is built to be measured: {measured:?}");
+        visited.push(visits.len());
+    }
+    assert_eq!(visited[0], 20, "an edit visits each of 20 layers' rows: {visited:?}");
+    assert_eq!(visited[1], visited[2], "an edit visits the band, not the list, at 100 and 600 layers: {visited:?}");
 }
 
 #[test]

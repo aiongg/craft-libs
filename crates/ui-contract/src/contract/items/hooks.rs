@@ -36,10 +36,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
-    fn reach(&mut self, reach: bool) {
-        self.reach = reach;
-    }
-
     fn watches_presses(&self) -> bool {
         true
     }
@@ -157,6 +153,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     /// Step 5 in both runs: what the rows take in the room `at` gives.
     fn pass_extent(&mut self, comp: &mut C, at: &Measuring<'_, '_>, _style: &C::Style, _shown: Option<Arc<ValueOf<C>>>) -> Vec2 {
         let id = at.resolved.id;
+        #[cfg(feature = "testing")]
+        super::measure::counts::count(&super::measure::counts::COLLECTION_MEASURES, id);
         self.record_largest(comp, at, id);
         self.items_extent(comp, at, id)
     }
@@ -402,17 +400,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             map.glide = crate::contract::rt::scroll::glide_cell(ui.build_cx(), id);
             map.stale = Some(stale);
         }
-        // Reached only for the marked nodes below it, the collection builds the band rows on the path (and the renamed
-        // row, whose editor's input it takes) and keeps the others as their last build left them (`KeptRow`): their
-        // nodes, facts, places, labels and openers.
-        let reach = self.reach && !C::MEMBERS && self.header.fit.is_none();
+        // Each band row is visited once: a row whose versioned inputs and rect hold since its last build keeps its
+        // node unbuilt (`KeptRow`), the others are built. A child the build no longer produces (the editor of a rename
+        // that ended, a row that left the band) goes.
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
-            // The rows' content node is reached so too unless it is marked itself (a row it kept was still marked).
-            // It keeps only the rows it keeps by name: a child its build no longer produces (the editor of a rename
-            // that ended, a row that left the band) goes.
-            let keep_rows = reach && ui.build_cx().reaching();
             for at in order {
                 if self.source.section_stop(at) {
                     continue;
@@ -420,6 +413,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let key = self.source.key(at);
                 let hash = key_hash(&key);
                 let item_id = sub(id, ("key", hash));
+                #[cfg(feature = "testing")]
+                super::measure::counts::count(&super::measure::counts::ROW_VISITS, item_id);
                 let row = view.row_rect(&*layout, at);
                 let odd = striped && {
                     let run = self.stripe_run(stripe, at);
@@ -444,27 +439,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 layout.cells(at, ScrollPos::default(), &mut cells);
                 for (_, cell) in &mut cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
-                }
-                // The reach builds on its last build's app inputs, but the collection's own row state may have moved
-                // since (a rename ended in its last run): such a row is built, as one on the path is.
-                if keep_rows
-                    && !state.renaming
-                    && let Some(facts) = facts
-                    && let Some(kept) = self
-                        .sizes
-                        .kept
-                        .get(&hash)
-                        .filter(|kept| kept.inputs.collection_holds(comp.dress_inputs(), (&state, flags), self.source.depth(at), &cells))
-                        .cloned()
-                    && crate::contract::rt::run::keep_row(ui, item_id, row)
-                {
-                    facts.keep(item_id);
-                    self.slow_click_label(&key, kept.label.translate(row.min - kept.rect.min));
-                    let mut shown = ShownRow::new(key, item_id, row, cells);
-                    shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, kept.openers.clone());
-                    shown_rows.push(shown);
-                    next_kept.insert(hash, kept);
-                    continue;
                 }
                 let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells).versioned());
                 let position = self.row_position(at, columns.len(), tree);
@@ -634,12 +608,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     shown.openers = self.item_openers(ui, cx.core.input(), cx.core.resolved.enabled, openers);
                 }
                 self.report_item_output(cx.core, id, &key, out);
-                // A row with a detail body is always built when the content runs (its body is not a node); a reach
-                // still keeps it off the path. A row shown at another rect than the one its cells were taken at is
-                // built again in the next round (its height or width moved), so it is not kept by its inputs: its
-                // node holds the cells of the old rect.
-                let inputs = if has_detail || row != built_at { inputs.unversioned() } else { inputs };
-                next_kept.insert(hash, KeptRow { inputs, rect: row, label, openers: kept_openers });
+                // A row with a detail body is built whenever the content runs (its body is not a node). A row shown at
+                // another rect than the one its cells were taken at is built again in the next round (its height or
+                // width moved): its node holds the cells of the old rect. Neither is kept by its inputs.
+                if !has_detail && row == built_at {
+                    next_kept.insert(hash, KeptRow { inputs, rect: row, label, openers: kept_openers });
+                }
                 if state.renaming {
                     self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
                 }
@@ -696,6 +670,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             self.ended_rename = true;
         }
         if self.ended_rename {
+            // The rows of this pass were built with the rename's state: the next round builds the renamed row again,
+            // without its editor, whatever the round reaches.
+            if !ui.is_measuring() {
+                ui.build_cx().rebuild();
+            }
             self.renaming = Renaming::default();
             if self.refocus {
                 ui.request_focus(focus::FocusTarget::Id(id));
@@ -770,6 +749,56 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         self.keep_layout(cx, cx.core.id);
         self.outputs(comp, cx);
     }
+
+    fn take_kept(&mut self) -> Option<Box<dyn std::any::Any>> {
+        self.reported.take().map(|reported| Box::new(reported) as Box<dyn std::any::Any>)
+    }
+
+    /// The selection, shown rows, visible positions, drop and menu the last pass reported, moved with the collection's
+    /// rect; no events.
+    fn report_kept(&mut self, comp: &C, cx: &mut Cx<'_, C>, held: &dyn std::any::Any) {
+        let Some(held) = held.downcast_ref::<Reported<C::Key, C::Selection>>() else { return };
+        let by = cx.core.rect.min - held.origin;
+        let moved = |rect: Rect| rect.translate(by);
+        let shown = held
+            .shown
+            .iter()
+            .map(|row| {
+                let mut row = row.clone();
+                row.rect = moved(row.rect);
+                row.cells.iter_mut().for_each(|(_, cell)| *cell = moved(*cell));
+                row.openers.iter_mut().for_each(|(_, response)| response.rect = moved(response.rect));
+                row
+            })
+            .collect();
+        let mut menu = held.menu.clone();
+        if let Some(menu) = &mut menu {
+            menu.at += by;
+        }
+        cx.core.collection_selection = Some(Box::new(held.selection.clone()));
+        cx.core.collection_events = Some(Box::new(ItemsOut::<C::Key, C::ItemEvent> {
+            events: Vec::new(),
+            shown,
+            activation_clicks: 0,
+            pending_drop: held.pending_drop.clone(),
+            menu,
+            auto_scrolling: held.auto_scrolling,
+        }));
+        cx.core.visible_rows = held.visible.clone();
+        cx.core.gestures = Gestures::of(comp.items());
+    }
+}
+
+/// What a collection reported at the end of a pass, at `origin`, its rect's corner then: a later kept visit whose
+/// content holds reports it again (`ShapeHooks::report_kept`).
+pub(super) struct Reported<K, S> {
+    origin: Pos2,
+    selection: S,
+    shown: Vec<ShownRow<K>>,
+    visible: std::ops::Range<usize>,
+    pending_drop: Option<crate::contract::collection::PendingDrop<K>>,
+    menu: Option<crate::contract::collection::ContextMenuRequest<K>>,
+    auto_scrolling: bool,
 }
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
@@ -784,13 +813,24 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
 impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// The collection's response parts `finish` takes (`Cx::collection_response`).
     fn outputs(&mut self, comp: &C, cx: &mut Cx<'_, C>) {
+        let shown = std::mem::take(&mut self.shown);
+        let menu = self.drags.menu.clone().filter(|request| self.index_of(&request.key).is_some());
+        self.reported = Some(Reported {
+            origin: cx.core.rect.min,
+            selection: self.selection.clone(),
+            shown: shown.clone(),
+            visible: self.visible.clone(),
+            pending_drop: self.drags.pending.clone(),
+            menu: menu.clone(),
+            auto_scrolling: self.auto_scrolling(),
+        });
         cx.core.collection_selection = Some(Box::new(self.selection.clone()));
         cx.core.collection_events = Some(Box::new(ItemsOut {
             events: std::mem::take(&mut self.events),
-            shown: std::mem::take(&mut self.shown),
+            shown,
             activation_clicks: self.activation_clicks,
             pending_drop: self.drags.pending.clone(),
-            menu: self.drags.menu.clone().filter(|request| self.index_of(&request.key).is_some()),
+            menu,
             auto_scrolling: self.auto_scrolling(),
         }));
         cx.core.visible_rows = self.visible.clone();

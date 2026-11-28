@@ -251,8 +251,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     /// bounded room, at the offset step 4 read. It repeats while measured rows bring other unmeasured rows into view;
     /// each row is measured at most once.
     pub(super) fn measure_ahead(&mut self, comp: &C, at: &Measuring<'_, '_>, id: Id, layout: &mut C::ItemLayout, (width, room): (f32, Vec2)) {
-        // A reach keeps the rows its last run measured: their sizes come back from the size cache.
-        if self.source.is_empty() || self.reach {
+        if self.source.is_empty() {
             return;
         }
         let tolerance = measure_tolerance(at.with_ui(|ui| ui.pixels_per_point()));
@@ -494,38 +493,13 @@ impl RowInputs {
     pub(super) fn keeps(&self, now: &Self) -> bool {
         self.version.is_some() && self == now
     }
-
-    /// Whether the collection's own inputs of a row built under `self` hold now, whatever the source's version: a
-    /// reach, which builds on its last build's app inputs, keeps the row only then. A row state the collection
-    /// changed since (a rename that ended, a lead that moved) builds the row.
-    pub(super) fn collection_holds(
-        &self,
-        dress: u64,
-        (state, flags): (&RowState, Flags),
-        depth: usize,
-        cells: &[(craft_behavior::ColumnKey, Rect)],
-    ) -> bool {
-        self.dress == dress
-            && self.state == *state
-            && self.flags == flags
-            && self.depth == depth
-            && self.cells.len() == cells.len()
-            && self.cells.iter().zip(cells).all(|((key, width), (now, cell))| key == now && *width == cell.width())
-    }
-
-    /// The inputs with no version, so that only a reach keeps the row they were built under.
-    pub(super) fn unversioned(self) -> Self {
-        Self { version: None, ..self }
-    }
 }
 
 /// A band row as its last build left it (docs/contract-rt.md 15.5): what the collection reads of the row's output. A
-/// later run keeps the row without building it while its inputs and rect hold, and a reach keeps it while it is off
-/// the path.
+/// later pass keeps the row without building it while its versioned inputs and rect hold. A row whose source reports
+/// no version, that has a detail body, or whose measure moved its rect after its build has none.
 #[derive(Clone)]
 pub(super) struct KeptRow {
-    /// Without a version when the source reports none, the row has a detail body or its measure moved its rect after
-    /// its build: only a reach keeps it then.
     pub(super) inputs: RowInputs,
     pub(super) rect: Rect,
     /// The rect of the row's label, where a rename editor and a slow click go.
@@ -717,6 +691,8 @@ pub(crate) mod counts {
         pub(super) static ROW_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_ITEMS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static ROW_VISITS: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
     }
 
     pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
@@ -752,6 +728,20 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_layout_builds() -> Vec<(Id, u32)> {
         LAYOUT_BUILDS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The band rows the collections' content steps walked since the last take, kept or built, by item id, with how
+    /// many times.
+    #[doc(hidden)]
+    pub fn take_row_visits() -> Vec<(Id, u32)> {
+        ROW_VISITS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The collections whose step 5 ran since the last take, in a run, a measuring run or a kept visit, by collection
+    /// id, with how many times.
+    #[doc(hidden)]
+    pub fn take_collection_measures() -> Vec<(Id, u32)> {
+        COLLECTION_MEASURES.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The auto rows whose height was measured since the last take, with how many times.

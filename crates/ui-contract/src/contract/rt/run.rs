@@ -286,13 +286,15 @@ pub(crate) fn show_shaped<C: Component>(
     if let Some(under) = ui.flow.measuring {
         let peeked = under.and_then(|u| ui.cx.peek::<ComponentNode>(u, child));
         let node = peeked.as_ref().map(|p| p.node);
-        // A kept node answers from its size cache and hands the open column groups its captured reports.
-        hooks.reach(peeked.as_ref().is_some_and(|p| holds(p.local, key, p.state)) && ui.cx.reaching());
-        let cached = peeked.filter(|p| !shaped && !begun.env.least && holds(p.local, key, p.state)).and_then(|p| {
-            let size = p.local.cached(Proposal::Ideal, room)?;
-            crate::layout::replay(&ui.ctx, &p.local.column_reports);
-            Some(size)
-        });
+        // A kept node answers from its size cache and hands the open column groups its captured reports. A shaped
+        // node does so only while its content holds (`content_holds`).
+        let reaching = ui.cx.reaching();
+        let cached =
+            peeked.filter(|p| !begun.env.least && holds(p.local, key, p.state) && (!shaped || content_holds(p.state, reaching))).and_then(|p| {
+                let size = p.local.cached(Proposal::Ideal, room)?;
+                crate::layout::replay(&ui.ctx, &p.local.column_reports);
+                Some(size)
+            });
         let mut stage = MemoryStage::open_peek(&ui.ctx, id);
         let value = steps::value(&mut component, &mut stage, id, command.as_deref());
         hooks.read(&mut component, &mut stage, id, &begun.env);
@@ -317,11 +319,21 @@ pub(crate) fn show_shaped<C: Component>(
             kept.memory = std::mem::take(&mut kept.memory).within(&context, id).appearing(state.new);
             let out = (|| {
                 let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
+                // A kept shape whose content holds keeps its children and reports what its last pass reported: no
+                // step 4, no step 5, no content (15.5).
+                if shaped
+                    && kept_outputs
+                    && content_holds(state, cx.reaching())
+                    && let Some(size) = kept.cached(shown_proposal(&begun.env), room).filter(|size| *size == kept.size)
+                {
+                    let rect = place_in(flow, Some(cx.node()), at, size);
+                    crate::layout::replay(&context, &kept.column_reports);
+                    cx.keep_children();
+                    return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
+                }
                 hooks.read(&mut component, &mut kept.memory, id, &begun.env);
-                // A shape's step 5 runs whenever the build reaches it: its content (a collection's rows)
-                // lays out from what step 5 found (15.4). Reached only for the marked nodes below it, the
-                // shape keeps what is not on the path.
-                hooks.reach(kept_outputs && cx.reaching());
+                // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
+                // collection's rows) lays out from what step 5 found (15.4).
                 let cached = kept.cached(shown_proposal(&begun.env), room).filter(|_| kept_outputs && !shaped);
                 let size = match cached {
                     Some(size) => size,
@@ -351,7 +363,6 @@ pub(crate) fn show_shaped<C: Component>(
                     }
                     return settle(component, kept, cx, rect, &begun, value, context);
                 }
-                hooks.reach(false);
                 let tokens = super::env::tokens(cx);
                 let capture = context.clone();
                 crate::layout::begin_capture(&capture);
@@ -382,6 +393,40 @@ pub(crate) fn show_shaped<C: Component>(
             out
         })
     })
+}
+
+/// Whether a kept shaped node's content holds: the build reaches it only for marked nodes elsewhere (`reaching`: the
+/// scopes above it read nothing that changed, so its source and item fn build what they built), and no node under it
+/// is marked (`state.path`). Its rows view and rows then stay as they are (15.5).
+fn content_holds(state: InlineState, reaching: bool) -> bool {
+    reaching && !state.path
+}
+
+/// The output of a kept shaped node whose content holds (`content_holds`): `finish` on the settled `Cx` with what its
+/// last pass reported (`ShapeHooks::report_kept`). Its children are kept by the caller; nothing below it is reached.
+#[allow(clippy::too_many_arguments)]
+fn keep_shaped<C: Component>(
+    component: C,
+    kept: &mut Kept,
+    cx: &mut BuildCx<'_>,
+    rect: Rect,
+    begun: &Begun<C>,
+    value: ValueStep<ValueOf<C>>,
+    context: Context,
+    hooks: &mut dyn ShapeHooks<C>,
+) -> C::Output {
+    let node = cx.node();
+    let response = Response::new(kept.id, rect, Some(node), cx.interaction(node), kept.dragging, InputFacts::default());
+    let resolved = begun.resolved(kept.id);
+    let mut core =
+        settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, RunIo::settled(context));
+    place_core(&mut core, &component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
+    let mut cxx =
+        Cx { core: &mut core, style: &*begun.style, shown: value.value, mixed: value.mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
+    if let Some(held) = kept.value.as_deref() {
+        hooks.report_kept(&component, &mut cxx, held);
+    }
+    component.finish(cxx)
 }
 
 /// Step 6: the rect the node takes: the next place in the flow, or the rect it is shown at.
@@ -818,6 +863,9 @@ pub(crate) fn run_shaped<C: Component>(
     // 15 settle: edits a paint adopted reach the binding; a reveal goes to the scroll owner.
     let settled = steps::settle(&mut component, &mut cxx);
     hooks.settle(&mut component, &mut cxx);
+    if shaped {
+        kept.value = hooks.take_kept();
+    }
     let wrote = wrote || settled.wrote();
     let reveal = cxx.core.reveal.take();
 
@@ -1242,6 +1290,7 @@ fn settle_shaped<C: Component>(
         crate::contract::paint_ui::host_ui(&mut lent, |ui| hooks.content(&mut component, ui, &begun.env, &mut cxx, &values));
     }
     hooks.settled(&mut component, &mut cxx);
+    kept.value = hooks.take_kept();
     let mut flow = host.into_flow();
     let drawn = flow.take_drawn(rect.min);
     let out = component.finish(cxx);
