@@ -122,7 +122,7 @@ pub use overlay::{Overlay, OverlayUi, Overlays, Popup, PopupHandle, SizeLimits, 
 pub use pages::Pages;
 pub use paint_ui::PaintUi;
 pub use props::{Common, Props, Resolved, Tooltip, TooltipAt, TooltipSpec, TooltipWhen};
-pub use reader::{Memo, PaintFact, Reader};
+pub use reader::{LiveCursor, Memo, PaintFact, Reader};
 #[doc(hidden)]
 pub use registry::{CollectionEntry, ContainerEntry, Exemption, LeafEntry, PatternKind, PatternProbe, Probe, Registration, ShowEntry};
 pub use sampler::{CanvasGesture, Sampler};

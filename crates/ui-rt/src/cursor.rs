@@ -146,6 +146,11 @@ impl Runtime {
         }
     }
 
+    /// The painted pointer `window` shows now, if any.
+    pub fn painted_pointer(&self, window: WindowId) -> Option<&PaintedPointer> {
+        self.windows.get(&window)?.input.painted.as_ref().map(|shown| &shown.pointer)
+    }
+
     /// The cursor of the nearest node from `node` up that names one, with that node.
     fn node_cursor(&self, node: NodeId) -> Option<(NodeId, ShapeCursor)> {
         let mut cur = Some(node);

@@ -13,7 +13,10 @@
 //! paint hands the drawing to ui-rt with the shape. A brush tip is a mark on its canvas: it shows
 //! clipped to the naming node, under every layer above it.
 
+use std::cell::RefCell;
 use std::sync::Arc;
+
+use craft_i18n::Direction;
 
 use craft_behavior::{Cursor, CursorIcon, ModClaims, PaintedCursor};
 use craft_ui_rt::{HitShape, PaintCx, PaintedPointer, Pos2, Rect, Sense};
@@ -23,6 +26,7 @@ use crate::primitives::Canvas;
 use crate::primitives::Services;
 use crate::primitives::pointer_art::{Art, pointer_art};
 use crate::runtime::env::Env;
+use crate::style::UiTokens;
 
 /// Records the node's own hit shape: its sense and, when the component names one, its cursor. A node
 /// that only names a cursor senses hover, so the pointer over it finds the shape.
@@ -37,9 +41,17 @@ pub(crate) fn record_own_shape(kept: &Kept, cx: &mut PaintCx<'_>) {
 
 /// Records a declared part's hit shape with its cursors and the modifiers it takes hits under. A part
 /// that senses nothing and names no cursor only names a rect the run's `finish` reads back
-/// (`Pointer::part`).
+/// (`Pointer::part`). A part with a live cursor reads it here, so a change repaints the node: while it
+/// gives none, the part records no hit shape.
 pub(crate) fn record_part(kept: &Kept, cx: &mut PaintCx<'_>, part: &KeptPart) {
-    match &part.cursor {
+    let live = match &part.live {
+        Some(live) => match live.read(cx) {
+            Some(cursor) => Some(cursor),
+            None => return,
+        },
+        None => None,
+    };
+    match live.as_ref().or(part.cursor.as_ref()) {
         Some(cursor) => record(kept, cx, part.shape, part.sense, part.id, cursor),
         None if part.sense.is_empty() => return,
         None => cx.hit(part.shape, part.sense, part.id),
@@ -64,10 +76,43 @@ pub(crate) fn record(kept: &Kept, cx: &mut PaintCx<'_>, shape: HitShape, sense: 
     match cursor {
         Cursor::Painted(painted) => match kept.pointers.iter().find(|(c, _)| c == painted) {
             Some((_, pointer)) => cx.hit_painted(shape, sense, part, pointer.clone()),
-            None => cx.hit_cursor(shape, sense, part, base(painted)),
+            None => match live_pointer(kept, cx, painted) {
+                Some(pointer) => cx.hit_painted(shape, sense, part, pointer),
+                None => cx.hit_cursor(shape, sense, part, base(painted)),
+            },
         },
         cursor => cx.hit_cursor(shape, sense, part, platform(cursor)),
     }
+}
+
+/// The drawings of the painted cursors a node's live cursors gave after its last run (`PartBuilder::live_cursor`), and
+/// what the run's env gives their art: a live cursor changes without a run, so the node's paint draws one its run did
+/// not and keeps it until the next run.
+pub(crate) struct LiveArt {
+    tokens: Arc<UiTokens>,
+    direction: Direction,
+    drawn: RefCell<Vec<(PaintedCursor, PaintedPointer)>>,
+}
+
+impl LiveArt {
+    /// The art of a node whose run had `env`.
+    pub(crate) fn new(env: &Env) -> Self {
+        LiveArt { tokens: Arc::clone(&env.tokens), direction: env.direction, drawn: RefCell::default() }
+    }
+}
+
+/// The drawing of `painted`, a live cursor's value the node's run did not draw: drawn at the first paint that shows it.
+fn live_pointer(kept: &Kept, cx: &mut PaintCx<'_>, painted: &PaintedCursor) -> Option<PaintedPointer> {
+    let art = kept.live_art.as_ref()?;
+    if let Some((_, pointer)) = art.drawn.borrow().iter().find(|(c, _)| c == painted) {
+        return Some(pointer.clone());
+    }
+    let scale = cx.scale();
+    let (text, images) = cx.paint_services();
+    let services = crate::primitives::FrameServices::new(Some(text), images, scale, crate::fonts::StackFacts::default());
+    let pointer = pointer_of(&services, &art.tokens, art.direction, painted)?;
+    art.drawn.borrow_mut().push((painted.clone(), pointer.clone()));
+    Some(pointer)
 }
 
 /// The platform cursor for a system cursor.
@@ -100,23 +145,29 @@ pub(crate) fn painted_pointers<'c>(
         if out.iter().any(|(c, _)| c == painted) {
             continue;
         }
-        let open = pointer_art(env, painted, false, false);
-        let Some(mut bounds) = open.bounds() else { continue };
-        let closed = matches!(painted, PaintedCursor::Hand).then(|| pointer_art(env, painted, true, false));
-        if let Some(b) = closed.as_ref().and_then(|art| art.bounds()) {
-            bounds = bounds.union(b);
+        if let Some(pointer) = pointer_of(services, &env.tokens, env.direction, painted) {
+            out.push((painted.clone(), pointer));
         }
-        let pointer = PaintedPointer {
-            base: base(painted),
-            art: drawing(services, &open, bounds),
-            pressed: closed.map(|art| drawing(services, &art, bounds)),
-            offset: bounds.min.to_vec2(),
-            size: bounds.size(),
-            confined: matches!(painted, PaintedCursor::Circle { .. } | PaintedCursor::Outline { .. }),
-        };
-        out.push((painted.clone(), pointer));
     }
     out
+}
+
+/// The drawing of the painted cursor `painted` in the env of `tokens` and `direction`; `None` when it draws nothing.
+fn pointer_of(services: &dyn Services, tokens: &UiTokens, direction: Direction, painted: &PaintedCursor) -> Option<PaintedPointer> {
+    let open = pointer_art(tokens, direction, painted, false, false);
+    let mut bounds = open.bounds()?;
+    let closed = matches!(painted, PaintedCursor::Hand).then(|| pointer_art(tokens, direction, painted, true, false));
+    if let Some(b) = closed.as_ref().and_then(|art| art.bounds()) {
+        bounds = bounds.union(b);
+    }
+    Some(PaintedPointer {
+        base: base(painted),
+        art: drawing(services, &open, bounds),
+        pressed: closed.map(|art| drawing(services, &art, bounds)),
+        offset: bounds.min.to_vec2(),
+        size: bounds.size(),
+        confined: matches!(painted, PaintedCursor::Circle { .. } | PaintedCursor::Outline { .. }),
+    })
 }
 
 /// `art` recorded with the top left of `bounds` (around the hotspot) at the origin.

@@ -116,6 +116,9 @@ pub(crate) struct Node {
     pub(crate) keyed: Vec<KeyedCell>,
     /// Values this node provides to itself and what it owns ([`crate::BuildCx::provide`]).
     pub(crate) provided: Vec<(std::any::TypeId, std::rc::Rc<dyn Any>)>,
+    /// The nearest node above this one that provides values, as of the tree's provider generation it was found in
+    /// (`Tree::providers`): a lookup follows these links past the nodes that provide nothing.
+    pub(crate) provider: std::cell::Cell<(u64, Option<NodeId>)>,
     pub(crate) outbox: Option<Box<dyn Any>>,
     /// The items of its paint slots by key, in local coordinates ([`crate::BuildCx::fill_slot`]): kept while its
     /// display lists reserve the slot, put in place of each [`crate::Item::Slot`] when it paints.
@@ -181,6 +184,7 @@ impl Node {
             slots: Vec::new(),
             keyed: Vec::new(),
             provided: Vec::new(),
+            provider: std::cell::Cell::new((STALE, None)),
             outbox: None,
             slot_lists: Vec::new(),
             hits: Vec::new(),
@@ -206,7 +210,13 @@ pub(crate) struct Tree {
     /// Relayout boundaries with a dirty node at or below them.
     pub(crate) layout_q: Vec<NodeId>,
     pub(crate) paint_q: Vec<NodeId>,
+    /// The provider generation: it moves when a node starts providing values or a node that provides them goes, so
+    /// the provider links found before it are stale (`Node::provider`).
+    pub(crate) providers: u64,
 }
+
+/// A provider link no generation matches.
+const STALE: u64 = u64::MAX;
 
 impl Tree {
     /// The nearest value of type `T` provided by `node` or the nodes above it (the owner of a
@@ -219,9 +229,38 @@ impl Tree {
             if let Some((_, v)) = n.provided.iter().find(|(t, _)| *t == want) {
                 return v.downcast_ref::<T>().cloned();
             }
-            cur = n.owner.or(n.parent);
+            cur = self.provider_above(n);
         }
         None
+    }
+
+    /// The nearest node above `n` (its owner, else its parent, and on up) that provides values: its link when it is
+    /// of this generation, else found by walking up to the first provider or the first node whose link is, and kept.
+    fn provider_above(&self, n: &Node) -> Option<NodeId> {
+        let (generation, link) = n.provider.get();
+        if generation == self.providers {
+            return link;
+        }
+        let mut cur = n.owner.or(n.parent);
+        let found = loop {
+            let Some(id) = cur else { break None };
+            let Some(up) = self.nodes.get(&id) else { break None };
+            if !up.provided.is_empty() {
+                break Some(id);
+            }
+            let (generation, link) = up.provider.get();
+            if generation == self.providers {
+                break link;
+            }
+            cur = up.owner.or(up.parent);
+        };
+        n.provider.set((self.providers, found));
+        found
+    }
+
+    /// A node started providing values or one that provided them went: every provider link is stale.
+    pub(crate) fn providers_moved(&mut self) {
+        self.providers = self.providers.wrapping_add(1) % STALE;
     }
 
     /// The nearest value of type `T` provided by a node above `node` (its owner, else its parent, and on up),

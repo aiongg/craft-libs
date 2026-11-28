@@ -846,9 +846,10 @@ impl ListRow<'_> {
         self.closed_toggles.contains(&toggle.column)
     }
 
-    /// The band of the edge line at the row's top, when its collection gives it one: across the row but for its toggle
-    /// cells (a toggle keeps its press), over the row's children, taking hits only under the rule's modifiers. A press
-    /// on it goes on to the collection as an edge press (`EDGE_BAND`), which picks no row.
+    /// The band of the edge line at the row's top, on a collection with an edge press: across the row but for its
+    /// toggle cells (a toggle keeps its press), over the row's children, taking hits only under the rule's modifiers and
+    /// while the band's live cursor gives one (an edge line lies above the row). A press on it goes on to the collection
+    /// as an edge press (`EDGE_BAND`), which picks no row.
     fn edge_parts(&self, placed: &Placed, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(band) = &self.edge else { return };
         let cut = placed.toggles.iter().map(|(_, cell)| cell.x_range());
@@ -857,7 +858,7 @@ impl ListRow<'_> {
                 .part(EDGE_BAND.at(at as u64), shape)
                 .sense(Sense::CLICK | Sense::HANDED_ON)
                 .only_with(ModClaims::NONE.with(band.mods))
-                .cursor(band.cursor.clone())
+                .live_cursor(band.cursor.clone())
                 .over()
                 .exact_hit()
                 .pointer_only("The edge press is a pointer shortcut; the app's commands do the same from the keyboard");

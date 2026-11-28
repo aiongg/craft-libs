@@ -651,6 +651,9 @@ pub(crate) struct KeptPart {
     pub(crate) only: craft_behavior::ModClaims,
     /// The cursors while modifiers are held, ahead of `cursor` (`PartBuilder::cursor_with`).
     pub(crate) held_cursors: Vec<(craft_behavior::ModClaims, craft_behavior::Cursor)>,
+    /// The cursor the node's paint reads in place of `cursor`; the part takes hits only while it gives one
+    /// (`PartBuilder::live_cursor`).
+    pub(crate) live: Option<crate::contract::LiveCursor>,
 }
 
 /// The ui-rt part id of `part`: never 0, which names the node's own shape.
@@ -783,6 +786,9 @@ pub(crate) struct Kept {
     /// The drawings of the painted cursors the node and its parts name, recorded by the last run
     /// (`cursor::painted_pointers`).
     pub(crate) pointers: Vec<(craft_behavior::PaintedCursor, craft_ui_rt::PaintedPointer)>,
+    /// What the paint draws a live cursor's painted value with when the last run did not draw it; `None` when no part
+    /// has a live cursor (`PartBuilder::live_cursor`).
+    pub(crate) live_art: Option<super::cursor::LiveArt>,
     /// The distance of one wheel line over the node (`Component::wheel_notch`).
     pub(crate) notch: craft_behavior::WheelNotch,
     /// The node registered as its window's menu bar (`Focus::register_menu_bar`), `Some(true)` when it claims a
@@ -909,6 +915,7 @@ impl Kept {
             commands: None,
             cursor: None,
             pointers: Vec::new(),
+            live_art: None,
             notch: craft_behavior::WheelNotch::DEFAULT,
             menu_bar: None,
             lone_alt: false,

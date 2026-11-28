@@ -1180,7 +1180,13 @@ pub(crate) fn run_shaped<C: Component>(
         crate::contract::paint_ui::host_ui(&mut lent, |ui| hooks.content(&mut component, ui, &begun.env, &mut cxx, &values));
         kept.members = hooks.take_member_looks();
     }
-    let cursors = kept.cursor.iter().chain(
+    // A live cursor is drawn for its value now; one it takes later without a run is drawn by the paint that shows it.
+    let live: Vec<craft_behavior::Cursor> = {
+        let build = host.cx();
+        let store = build.runtime().store();
+        kept.parts.iter().chain(kept.members.iter().flat_map(|row| &row.parts)).filter_map(|p| p.live.as_ref()?.peek(store)).collect()
+    };
+    let cursors = kept.cursor.iter().chain(live.iter()).chain(
         kept.parts
             .iter()
             .chain(kept.members.iter().flat_map(|row| &row.parts))
@@ -1188,6 +1194,8 @@ pub(crate) fn run_shaped<C: Component>(
     );
     let pointers = super::cursor::painted_pointers(&host, &begun.env, cursors);
     kept.pointers = pointers;
+    let lives = kept.parts.iter().chain(kept.members.iter().flat_map(|row| &row.parts)).any(|p| p.live.is_some());
+    kept.live_art = lives.then(|| super::cursor::LiveArt::new(&begun.env));
     let mut flow = host.into_flow();
     super::node::set_drawn(&mut kept.drawn, &mut build.borrow_mut(), flow.take_drawn(rect.min));
     kept.placed = flow.placed;

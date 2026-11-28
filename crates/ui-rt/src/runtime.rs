@@ -1247,6 +1247,9 @@ impl Runtime {
             };
             stack.extend(node.children.iter().copied());
             stack.extend(node.layered.iter().copied());
+            if !node.provided.is_empty() {
+                self.tree.providers_moved();
+            }
             if let Some(parent) = node.parent
                 && let Some(p) = self.tree.nodes.get_mut(&parent)
                 && p.is_fixed()

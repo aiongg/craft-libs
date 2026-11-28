@@ -23,13 +23,20 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// The window image of the painted pointer `cursor` at `scale` device pixels per point, rasterised from the art the
 /// ghost paints; `None` when the art does not fit a cursor image.
 pub fn painted_image(env: &Env, cursor: &PaintedCursor, scale: f32) -> Option<CursorBitmap> {
-    pointer_art(env, cursor, false, false).rasterise(scale, MAX_SIDE)
+    pointer_art(&env.tokens, env.direction, cursor, false, false).rasterise(scale, MAX_SIDE)
+}
+
+/// What the art reads of the env it is drawn in.
+struct PointerEnv<'t> {
+    tokens: &'t UiTokens,
+    direction: Direction,
 }
 
 /// The art of `cursor`: the hand as a fist while `closed`; with `marks_only`, a brush tip's centre cross and badge
 /// without its ring. The ghost paints it and the window's cursor image is rasterised from it, so both look the same.
-pub(crate) fn pointer_art(env: &Env, cursor: &PaintedCursor, closed: bool, marks_only: bool) -> Art {
+pub(crate) fn pointer_art(tokens: &UiTokens, direction: Direction, cursor: &PaintedCursor, closed: bool, marks_only: bool) -> Art {
     use craft_behavior::PointerGlyph;
+    let env = PointerEnv { tokens, direction };
     let overlay = &env.tokens.color.overlay;
     let pen = Pen {
         art: RefCell::new(Art::default()),

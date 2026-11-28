@@ -819,6 +819,11 @@ impl<S: 'static, R: Renderer> Harness<S, R> {
         self.driver.platform.cursor(self.window)
     }
 
+    /// The painted pointer the last step showed at the pointer, if any.
+    pub fn painted_pointer(&self) -> Option<craft_ui_rt::PaintedPointer> {
+        self.driver.runtime.painted_pointer(self.window).cloned()
+    }
+
     /// The texts the last step put on the clipboard (the latest one, when it put several).
     pub fn copied(&self) -> Option<String> {
         self.driver.platform.clipboard_text().map(str::to_owned)

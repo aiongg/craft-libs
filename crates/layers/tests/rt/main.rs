@@ -400,8 +400,9 @@ fn a_character_typed_in_the_rename_field_runs_nothing_and_enter_takes_at_most_tw
 #[test]
 fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
-    // rects; their places in the set move on their kept access nodes, patched in place. So the click runs the new
-    // row and the row under it, whose edge line now lies under the new layer, and builds no access node of another.
+    // rects; their places in the set move on their kept access nodes, patched in place. The row under the new one
+    // gains its first edge line, whose band its paint reads from its cursor memo. So the click runs the new row alone
+    // and builds no access node of another.
     let mut runs = Vec::new();
     let mut access = Vec::new();
     for n in [20, 600] {
@@ -415,13 +416,10 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         let added = click(&mut h, target);
         let mut built = take_row_runs();
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
-        // The rows that stay keep their facts, selection and edge line but the old top row, whose edge line now lies
-        // under the new layer; the reconcile visits the band.
+        // The rows that stay keep their facts and selection; the old top row's new edge line is a repaint.
         let new = layer(u32::try_from(n + 1).expect("few layers"));
-        let mut expect = vec![new, layer(1)];
         built.sort_unstable();
-        expect.sort_unstable();
-        assert_eq!(built, expect, "N={n}: the click runs the new layer's row and the row under it once, and no other");
+        assert_eq!(built, vec![new], "N={n}: the click runs the new layer's row once, and no other");
         // The band: the rows in view, the overscan beyond them (half as many) and the row the new one pushes out.
         assert!(added.frame.band_rows <= rows + rows / 2 + 1, "N={n}: the reconcile visits at most the band: {added:?}");
         assert_eq!(place(&h, top), Some(1), "N={n}: {top} moves one place down the set");
@@ -437,11 +435,11 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 }
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
-/// layer, at the top) and is selected, so each click runs the new row and the row under it, which gains its first edge
-/// line (the deselect repaints); the frame after a click restarts the new thumbnail's view alone. The same nodes at 20
-/// and 600 layers.
+/// layer, at the top) and is selected, so each click runs the new row alone: the row under it gains its first edge
+/// line, which its paint reads from its cursor memo, and its deselect repaints. The frame after a click restarts the
+/// new thumbnail's view alone. The same nodes at 20 and 600 layers.
 #[test]
-fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
+fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
     let mut counts = Vec::new();
     for n in [20u32, 600] {
         let mut h = panel(n as usize);
@@ -454,12 +452,8 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
             let next = h.step_dt(FRAME);
             assert_eq!(h.state().doc.layers.len() as u32, n + 1 + k, "N={n}: click {k} adds one layer");
             // The row under the new one (the old top row, then the last new layer) was the top row, with no edge line
-            // above it: it runs to declare the line that now lies under the new layer. Its deselect is a repaint.
-            let under = if k == 0 { layer(1) } else { layer(n + k) };
-            let mut expect = vec![layer(n + 1 + k), under];
-            built.sort_unstable();
-            expect.sort_unstable();
-            assert_eq!(built, expect, "N={n}: click {k} runs the new row and the row under it: {added:?}");
+            // above it: the line that now lies under the new layer and its deselect are repaints.
+            assert_eq!(built, vec![layer(n + 1 + k)], "N={n}: click {k} runs the new row alone: {added:?}");
             // The new layer's thumbnail lands in the next frame: the thumbnail is a view of its own in the row, which
             // restarts alone and runs its one component; no row's view runs.
             assert_eq!((next.frame.restarts, next.frame.runs), (1, 1), "N={n}: the frame after click {k} runs the new thumbnail alone: {next:?}");
@@ -473,6 +467,42 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
         counts.push(clicks);
     }
     assert_eq!(counts[0], counts[1], "repeated footer clicks run the same nodes at 20 and 600 layers");
+}
+
+#[test]
+fn a_top_add_gives_the_row_under_its_line_band_without_running_it() {
+    // Layer 1 is the top row, with no edge line above it. New Layer puts a layer above it: the line between them is
+    // new, and Layer 1's paint reads its band from its cursor memo. So the add runs the new row alone, and the line then
+    // shows the clip cursor under Alt and takes an Alt click, which clips the new layer, with no run of Layer 1's row.
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let target = h.get_by_label(NEW_LAYER);
+        let _ = take_row_runs();
+        let _ = click(&mut h, target);
+        let new = n + 1;
+        assert_eq!(take_row_runs(), vec![layer(new)], "N={n}: the add runs the new row alone");
+        // The first row in view keeps its place, so the new row lies above the view, in the band: scroll it in.
+        let first = row(&h, "Layer 1").rect();
+        h.wheel_at(first.center(), Vec2::new(0.0, first.height() * 4.0));
+        h.settle();
+        assert!(!take_row_runs().contains(&layer(1)), "N={n}: scrolling the new row in does not run Layer 1's row");
+        let (upper, lower, point) = line(&h, &format!("Layer {new}"), "Layer 1");
+        assert_eq!((upper, lower), (new, 1), "N={n}: the new layer lies above Layer 1");
+        let at = Target::area(Rect::from_center_size(point, Vec2::splat(1.0)));
+        h.hold(Mods::ALT);
+        h.hover(&at);
+        h.settle();
+        assert_eq!(h.cursor_icon(), craft_ui_rt::Cursor::Hidden, "N={n}: under Alt the new line hides the platform cursor");
+        assert!(h.painted_pointer().is_some(), "N={n}: under Alt the new line shows the painted clip cursor");
+        assert_eq!(take_row_runs(), Vec::<u64>::new(), "N={n}: hovering the new line runs no row");
+        let before = selected(&h);
+        h.click_at(point);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert!(clipped(&h, new), "N={n}: an Alt click on the new line clips the new layer");
+        assert_eq!(selected(&h), before, "N={n}: the Alt click picks no row");
+        assert!(!take_row_runs().contains(&layer(1)), "N={n}: Layer 1's row does not run for the line or its clip");
+    }
 }
 
 #[test]
@@ -791,11 +821,8 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_one_round() {
         let mut built = take_row_runs();
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
         assert_eq!(released.frame.rounds, 1, "N={n}: the handler runs at the click, so the edit's round is the only one: {released:?}");
-        // The old top row runs for its edge line, which now lies under the new layer.
-        let mut expect = vec![layer(u32::try_from(n + 1).expect("few layers")), layer(1)];
-        built.sort_unstable();
-        expect.sort_unstable();
-        assert_eq!(built, expect, "N={n}: the release runs the new layer's row and the row under it: {built:?}");
+        // The old top row's edge line, which now lies under the new layer, is a repaint.
+        assert_eq!(built, vec![layer(u32::try_from(n + 1).expect("few layers"))], "N={n}: the release runs the new layer's row alone: {built:?}");
     }
 }
 
@@ -1376,12 +1403,11 @@ fn an_alt_click_on_the_line_between_two_layers_clips_the_upper_and_a_plain_click
 fn the_line_band_takes_an_alt_press_on_either_side_of_the_line_and_over_the_rows_parts() {
     // The band's half above the line lies over the upper row, shown before the lower one; the half below lies over the
     // lower row's own parts, the pixel thumbnail (which takes Alt clicks of its own) among them. An Alt press anywhere
-    // on the band clips or releases the upper layer and picks no row; the press runs only the rows the clip changes.
+    // on the band clips or releases the upper layer and picks no row; the press runs only the clipped row.
     for n in [20, 600] {
         let mut h = panel(n);
-        let (upper, lower, point) = line(&h, "Layer 3", "Layer 4");
-        let mut expect = vec![layer(upper), layer(lower)];
-        expect.sort_unstable();
+        let (upper, _, point) = line(&h, "Layer 3", "Layer 4");
+        let expect = vec![layer(upper)];
         let line_y = point.y - 1.0;
         let thumb_x = row(&h, "Layer 4").rect().min.x + 72.0;
         let before = selected(&h);
@@ -1401,11 +1427,11 @@ fn the_line_band_takes_an_alt_press_on_either_side_of_the_line_and_over_the_rows
             clip = !clip;
             assert_eq!(clipped(&h, upper), clip, "N={n}: an Alt click at ({x}, line {dy:+}) clips or releases Layer {upper}");
             assert_eq!(selected(&h), before, "N={n}: an Alt click at ({x}, line {dy:+}) picks no row");
-            // The edge press is reported at the press: its clip runs the two rows it changes, and the press itself runs
-            // no row of its own (the lower row runs once, for its cursor). The band's phases are the collection's
+            // The edge press is reported at the press: its clip runs the clipped row, and the press itself runs no row
+            // of its own (the lower row's cursor is a repaint). The band's phases are the collection's
             // (`Sense::HANDED_ON`), so the release runs no row.
             pressed.sort_unstable();
-            assert_eq!(pressed, expect, "N={n}: an Alt press at ({x}, line {dy:+}) runs the rows its clip changes, once each");
+            assert_eq!(pressed, expect, "N={n}: an Alt press at ({x}, line {dy:+}) runs the clipped row once");
             assert_eq!(released, Vec::<u64>::new(), "N={n}: the release at ({x}, line {dy:+}) runs no row");
         }
     }
@@ -1434,24 +1460,34 @@ fn a_modifier_change_over_the_line_runs_no_node_and_shows_the_clip_cursor_only_u
 }
 
 #[test]
-fn a_clip_runs_only_the_clipped_row_and_the_row_under_its_line() {
-    // The clipped layer's row shows its clip, and the row under the line reads the line's cursor from the clipped
-    // layer: those two rows run, and no other.
+fn a_clip_runs_only_the_clipped_row() {
+    // The clipped layer's row shows its clip and runs; the row under the line reads the line's cursor from the clipped
+    // layer in its paint, so its new cursor repaints it and runs nothing.
     let mut counts = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let (upper, lower, point) = line(&h, "Layer 6", "Layer 7");
+        let probe = Target::area(Rect::from_center_size(point, Vec2::splat(1.0)));
+        h.hold(Mods::ALT);
+        h.hover(&probe);
+        h.settle();
+        let before = h.painted_pointer();
         let _ = take_row_runs();
         h.hold(Mods::ALT);
         h.click_at(point);
         h.hold(Mods::NONE);
         h.settle();
         assert!(clipped(&h, upper), "N={n}: the Alt click clips Layer {upper}");
-        let mut ran = take_row_runs();
-        ran.sort_unstable();
-        let mut expect = vec![layer(upper), layer(lower)];
-        expect.sort_unstable();
-        assert_eq!(ran, expect, "N={n}: the clip runs the clipped layer's row and the row under its line, once each");
+        let ran = take_row_runs();
+        assert_eq!(ran, vec![layer(upper)], "N={n}: the clip runs the clipped layer's row once, and Layer {lower}'s not at all");
+        h.hold(Mods::ALT);
+        h.hover(&probe);
+        h.settle();
+        let after = h.painted_pointer();
+        assert!(before.is_some() && after.is_some(), "N={n}: the line shows a painted clip cursor under Alt before and after");
+        assert_ne!(before, after, "N={n}: after the clip the line shows the release cursor, drawn without a run");
+        h.hold(Mods::NONE);
+        h.settle();
         counts.push(ran.len());
     }
     assert_eq!(counts[0], counts[1], "a clip runs the same rows at 20 and 600 layers");
@@ -1726,10 +1762,7 @@ fn with_facts_per_layer_an_add_evaluates_the_same_memos_at_any_length() {
         // layer, and at most one more.
         let cursors = take_edge_cursors();
         assert!(cursors <= 2, "N={n}: the add evaluates at most two cursor memos: {cursors}");
-        let mut expect = vec![layer(n + 1), layer(1)];
-        built.sort_unstable();
-        expect.sort_unstable();
-        assert_eq!(built, expect, "N={n}: the add runs the new row and the row under it: {added:?}");
+        assert_eq!(built, vec![layer(n + 1)], "N={n}: the add runs the new row alone: {added:?}");
         assert!(added.frame.memo_evals < added.frame.band_rows, "N={n}: fewer memos evaluate than band rows are visited: {added:?}");
         counts.push((added.frame.memo_evals, added.frame.runs, added.frame.restarts));
     }

@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use craft_behavior::{ColumnKey, DisplayOrder, ItemSource, TypeAhead};
+use craft_behavior::{ColumnKey, Cursor, DisplayOrder, ItemSource, TypeAhead};
 use craft_keymap::Mods;
 use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rect, Runtime, State};
 
@@ -20,7 +20,7 @@ use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, OpenChange, RowCells, RowState};
 use crate::contract::run::RunAt;
-use crate::contract::{Handlers, ItemOutput, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
+use crate::contract::{Handlers, ItemOutput, LiveCursor, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
 use crate::runtime::access::{Name, Role, SubNode};
 use crate::runtime::env::ItemFacts;
@@ -437,7 +437,7 @@ struct Lent<K> {
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
     order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, OrderFn<K>) -> MemoCell<Order<K>>,
     follow: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Option<K>>>, LeadFn<K>) -> MemoCell<Option<K>>,
-    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<EdgeBand>>,
+    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<Cursor>>,
 }
 
 impl<K> Clone for Lent<K> {
@@ -789,7 +789,7 @@ pub(crate) struct ModelRun<K> {
     pub(crate) shared: Option<Rc<ModelShared<K>>>,
     pub(crate) order: Arc<dyn RowOrder<K>>,
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
-    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<EdgeBand>>,
+    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<Cursor>>,
     inputs: RowInputs,
     /// The lead as the input calls left it, for the run's own steps (the rename key, a reveal).
     pub(crate) lead: Option<K>,
@@ -943,9 +943,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
 
     /// Shows the band row `key` at `place.rect` as a view keyed by `key`: kept, it moves without a run. The row's
     /// props hold what the placement knows of it, inline, and the facts every band row shares (`common`), so placing a
-    /// kept row allocates nothing. Its own-lead cell and the cursor memo of the edge line above it (`above`: the key of
-    /// the row above that line) are keyed cells of the rows' content node, which the row's props hold by handle: a new
-    /// row above with an equal cursor leaves the row's props equal.
+    /// kept row allocates nothing. Its own-lead cell and, on a collection with an edge press (`above` is `Some`), its
+    /// cursor memo are keyed cells of the rows' content node, which the row's props hold by handle. The memo's deps are
+    /// the key of the row above the edge line at the row's top (`None` at the top or where the line is none): a line
+    /// that appears, moves or goes changes the memo's value, which the row's paint reads, and leaves its props equal.
     pub(crate) fn place_row(
         &self,
         ui: &mut Ui<'_, '_>,
@@ -953,7 +954,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         (key, hash): (K, u64),
         place: RowPlace<'_>,
         common: &Arc<RowCommon>,
-        above: Option<K>,
+        above: Option<Option<K>>,
     ) {
         let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
         let cx = ui.build_cx();
@@ -1081,14 +1082,15 @@ fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held:
     }
 }
 
-/// The cursor memo of the edge line above the band row `hash`: a keyed memo of the rows' content node, given the key of
-/// the row above at each placement. A new key above evaluates it then, and the row runs only when the cursor changed.
+/// The cursor memo of the band row `hash`: a keyed memo of the rows' content node, given the key of the row above its
+/// top edge line at each placement. A new key above evaluates it then, and the row's paint, which reads it, repaints
+/// only when the cursor changed.
 fn edge_memo<A: 'static, K: Clone + PartialEq + 'static>(
     cx: &mut BuildCx<'_>,
     app: &dyn Any,
     hash: u64,
     deps: EdgeDeps<K>,
-) -> MemoCell<Option<EdgeBand>> {
+) -> MemoCell<Option<Cursor>> {
     cx.keyed_memo(("craft-list-edge", hash), lent::<A>(app), deps, |deps: &EdgeDeps<K>| {
         let deps = deps.clone();
         move |app: &A, _: &mut craft_ui_rt::MemoCx<'_>| deps.read(app)
@@ -1116,9 +1118,9 @@ pub(crate) struct BandRow<K> {
     enabled: bool,
     /// The row's cell of the list's own lead (`ListState::lead_cells`).
     lead: State<bool>,
-    /// The cursor memo of the edge line at the row's top, where one lies there (`EdgeRule::line`): the row declares
-    /// that line's band with the memo's cursor.
-    edge: Option<MemoCell<Option<EdgeBand>>>,
+    /// The row's cursor memo, on a collection with an edge press: the cursor of the edge line at the row's top, `None`
+    /// where none lies there. The row declares that line's band with the memo as its live cursor.
+    edge: Option<MemoCell<Option<Cursor>>>,
     shared: Rc<ModelShared<K>>,
     inputs: RowInputs,
     reads_focus: bool,
@@ -1257,10 +1259,10 @@ impl<K: Clone + PartialEq + 'static> ToggleDeps<K> {
     }
 }
 
-/// What a band row's edge memo depends on besides the app: the key of the row above its edge line and its collection's
-/// model, whose rule gives the cursor.
+/// What a band row's cursor memo depends on besides the app: the key of the row above its top edge line (`None` at the
+/// top or where the line is none) and its collection's model, whose rule gives the cursor.
 pub(crate) struct EdgeDeps<K> {
-    above: K,
+    above: Option<K>,
     shared: Rc<ModelShared<K>>,
 }
 
@@ -1277,12 +1279,14 @@ impl<K: PartialEq> PartialEq for EdgeDeps<K> {
 }
 
 impl<K> EdgeDeps<K> {
-    /// The band of the line above the row: the rule's cursor for the row above, `None` where it gives none.
-    fn read(&self, app: &dyn Any) -> Option<EdgeBand> {
+    /// The cursor of the line above the row: the rule's cursor for the row above, `None` without a line or where the
+    /// rule gives none.
+    fn read(&self, app: &dyn Any) -> Option<Cursor> {
+        let above = self.above.as_ref()?;
         #[cfg(feature = "testing")]
         super::measure::counts::count_edge_cursor();
-        let rule = self.shared.fns.borrow().edge.clone()?;
-        Some(EdgeBand { cursor: (rule.cursor)(app, &self.above)?, mods: rule.mods })
+        let cursor = Rc::clone(&self.shared.fns.borrow().edge.as_ref()?.cursor);
+        cursor(app, above)
     }
 }
 
@@ -1308,8 +1312,12 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         let selection = ui.memo_cell(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
         let deps = ToggleDeps { key: row.key.clone(), common: Arc::clone(&row.common), section: row.section, shared: Rc::clone(&row.shared) };
         let toggles = ui.memo(app, deps, |app: &A, deps: &ToggleDeps<K>, _: &mut Reader<'_>| deps.read(app));
-        // The edge memo is the collection's, given the key above at placement: the row reads its cursor.
-        let edge = row.edge.and_then(|cell| ui.read(Memo(cell)));
+        // The cursor memo is the collection's, given the key above at placement: the row's paint reads it, the run
+        // only hands it on, so a line that appears or goes above the row repaints it and runs nothing.
+        let edge = row.edge.and_then(|cell| {
+            let mods = row.shared.fns.borrow().edge.as_ref()?.mods;
+            Some(EdgeBand { cursor: LiveCursor::project(cell.state(), Clone::clone), mods })
+        });
         let common = &row.common;
         let mut facts = ItemFacts {
             item: row.item,

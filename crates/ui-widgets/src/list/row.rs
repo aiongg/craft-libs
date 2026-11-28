@@ -490,7 +490,8 @@ pub struct ListRow<'a> {
     #[key(skip)]
     pub(super) cell_bounds: Vec<(PartRef, Rect)>,
     /// The band of the edge line at the row's top (`ListModel::edge_press`), from the item facts its collection gives
-    /// it: declared as the `EDGE_BAND` part. Left out of the key: other facts run the row.
+    /// it: declared as the `EDGE_BAND` part, whose cursor the row's paint reads. Left out of the key: other facts run
+    /// the row.
     #[key(skip)]
     pub(super) edge: Option<crate::contract::EdgeBand>,
 }

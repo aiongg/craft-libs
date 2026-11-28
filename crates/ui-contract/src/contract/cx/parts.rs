@@ -136,6 +136,14 @@ impl PartBuilder<'_> {
         self
     }
 
+    /// The cursor over the part read while ui-rt paints the node, in place of `cursor`: the part takes hits only while
+    /// it gives one. The paint records the part's hit shape from it, so a write that changes it repaints the node and
+    /// runs nothing (a band row's edge band, whose line comes and goes with the rows above it).
+    pub fn live_cursor(self, cursor: crate::contract::LiveCursor) -> Self {
+        self.decl.live = Some(cursor);
+        self
+    }
+
     /// The part takes hits only while one of the modifier combinations in `mods` is held (default: always); with any
     /// other, presses and hovers go to what lies under it. ui-rt tests it with the modifiers held at the hit, so no
     /// run follows a modifier change.

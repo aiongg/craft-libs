@@ -413,9 +413,13 @@ impl BuildCx<'_> {
         let ty = std::any::TypeId::of::<T>();
         if let Some(n) = self.rt.tree.nodes.get_mut(&self.node) {
             let value: std::rc::Rc<dyn std::any::Any> = std::rc::Rc::new(value);
+            let first = n.provided.is_empty();
             match n.provided.iter_mut().find(|(t, _)| *t == ty) {
                 Some(entry) => entry.1 = value,
                 None => n.provided.push((ty, value)),
+            }
+            if first {
+                self.rt.tree.providers_moved();
             }
         }
     }

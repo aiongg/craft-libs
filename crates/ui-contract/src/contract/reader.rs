@@ -147,3 +147,65 @@ impl std::fmt::Debug for PaintFact {
         write!(f, "PaintFact({cell}.{tag})")
     }
 }
+
+/// A part's cursor a component's node reads while ui-rt paints it (contract-rt 10): a cell of the framework through a
+/// projection, `None` while the part takes no hits. The paint records the part's hit shape with the cursor it reads,
+/// so a write that changes it repaints the node and runs nothing (Compose's draw-phase read). A band row's edge band
+/// reads the cursor memo of the line at its top this way (`EdgeBand`).
+#[derive(Clone)]
+pub struct LiveCursor(std::rc::Rc<dyn CursorCell>);
+
+/// The cell a [`LiveCursor`] reads and its projection, type-erased.
+trait CursorCell {
+    fn read(&self, cx: &mut dyn Reads) -> Option<craft_behavior::Cursor>;
+    fn peek(&self, store: &Store) -> Option<craft_behavior::Cursor>;
+    fn key(&self) -> u64;
+}
+
+struct ProjectedCursor<T> {
+    state: State<T>,
+    project: fn(&T) -> Option<craft_behavior::Cursor>,
+}
+
+impl<T: 'static> CursorCell for ProjectedCursor<T> {
+    fn read(&self, mut cx: &mut dyn Reads) -> Option<craft_behavior::Cursor> {
+        self.state.with(&mut cx, self.project)
+    }
+
+    fn peek(&self, store: &Store) -> Option<craft_behavior::Cursor> {
+        (self.project)(store.peek(self.state))
+    }
+
+    fn key(&self) -> u64 {
+        self.state.id()
+    }
+}
+
+impl LiveCursor {
+    /// The cursor `project` takes from `state`.
+    pub(crate) fn project<T: 'static>(state: State<T>, project: fn(&T) -> Option<craft_behavior::Cursor>) -> Self {
+        LiveCursor(std::rc::Rc::new(ProjectedCursor { state, project }))
+    }
+
+    /// The cursor now, read by `cx`'s reader: a paint read repaints the node when it changes.
+    pub(crate) fn read(&self, cx: &mut dyn Reads) -> Option<craft_behavior::Cursor> {
+        self.0.read(cx)
+    }
+
+    /// The cursor now, read by no one.
+    pub(crate) fn peek(&self, store: &Store) -> Option<craft_behavior::Cursor> {
+        self.0.peek(store)
+    }
+}
+
+impl PartialEq for LiveCursor {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.key() == other.0.key()
+    }
+}
+
+impl std::fmt::Debug for LiveCursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LiveCursor({})", self.0.key())
+    }
+}

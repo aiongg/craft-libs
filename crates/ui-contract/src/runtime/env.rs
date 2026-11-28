@@ -416,7 +416,8 @@ pub struct ItemFacts {
     /// nothing (contract-rt 8).
     pub(crate) paint_flags: Vec<(crate::style::Flags, crate::contract::PaintFact)>,
     /// The band of the edge line at the item's top (`ListModel::edge_press`), which a band row declares as its
-    /// `EDGE_BAND` part; `None` where no edge line lies above it.
+    /// `EDGE_BAND` part: on every band row of a collection with an edge press, its cursor read at paint time and `None`
+    /// while no edge line lies above the row; `None` on other collections.
     #[doc(hidden)]
     pub edge: Option<crate::contract::EdgeBand>,
 }

@@ -127,6 +127,9 @@ pub(crate) struct PartDecl {
     pub only: ModClaims,
     /// The cursors while modifiers are held, ahead of `cursor` (`PartBuilder::cursor_with`).
     pub held_cursors: Vec<(ModClaims, Cursor)>,
+    /// The cursor the node's paint reads, in place of `cursor`: the part takes hits only while it gives one
+    /// (`PartBuilder::live_cursor`).
+    pub live: Option<crate::contract::LiveCursor>,
 }
 
 impl PartDecl {
@@ -149,6 +152,7 @@ impl PartDecl {
             claims: ModClaims::default(),
             only: ModClaims::ANY,
             held_cursors: Vec::new(),
+            live: None,
         }
     }
 }

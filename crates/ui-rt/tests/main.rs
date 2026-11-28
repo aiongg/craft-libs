@@ -6,6 +6,7 @@ mod common;
 mod frames;
 mod input;
 mod keyed;
+mod provided;
 mod routing;
 mod text_edit;
 mod windows;
