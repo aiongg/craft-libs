@@ -480,15 +480,14 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     }
 }
 
-/// The interaction state of a collection on the model: the lead and whether the collection shows it, in cells of its
-/// node that the band rows' memos read (a lead move flips the old and the new lead row alone), and the anchor of
-/// range picks, which no row reads.
+/// The interaction state of a collection on the model: the lead, in cells of its node that the band rows' memos read
+/// (a lead move flips the old and the new lead row alone), and the anchor of range picks, which no row reads.
 pub(crate) struct ListState<K> {
-    /// The list's own lead, when the app gives no `ListModel::lead`.
-    pub(crate) lead: State<Option<K>>,
-    /// The memo of the app's lead (`ListModel::lead`), which is the lead when it is set.
+    /// The lead the list's input moved, with the app's lead (`ListModel::lead`) as it was then.
+    pub(crate) lead: State<Option<OwnLead<K>>>,
+    /// The memo of the app's lead (`ListModel::lead`). The lead follows it whenever it moves; in between, the list's
+    /// input moves the lead on its own (a Cmd click on a row that leaves the active item where it is).
     pub(crate) follow: Cell<Option<MemoCell<Option<K>>>>,
-    pub(crate) shows_lead: State<bool>,
     pub(crate) anchor: RefCell<Option<K>>,
     /// The collection node's focus, which the lead shows only with, for a collection that takes focus on press.
     pub(crate) focused: Cell<Option<State<bool>>>,
@@ -498,8 +497,16 @@ pub(crate) struct ListState<K> {
     pub(crate) reveal_key: RefCell<Option<K>>,
     pub(crate) reveal_seen: Cell<u64>,
     pub(crate) typing: RefCell<TypeAhead>,
-    /// A plain press on a selected row, which a release as a click narrows the selection to: its key and modifiers.
+    /// A plain press whose release as a click picks its row (a selected row: narrows the selection to it): its key and
+    /// modifiers. A drag drops it.
     pub(crate) held: RefCell<Option<(K, Mods)>>,
+    /// A second click on the rename column, whose release as a click asks the collection's run for the row's rename.
+    pub(crate) rename_press: RefCell<Option<K>>,
+    /// The renames asked for, counted: the collection's run reads the count, so an ask runs it once, and the key it
+    /// renames. `rename_asks_seen` is the count its last run took.
+    pub(crate) rename_asks: State<u64>,
+    pub(crate) rename_ask: RefCell<Option<K>>,
+    pub(crate) rename_asks_seen: Cell<u64>,
     /// The sweep a press on a sweepable toggle cell began, until a run takes it over or the release ends it.
     pub(crate) sweep: RefCell<Option<SweepStart<K>>>,
     /// Where the label of the row being renamed lies, row-relative (`RowUi::label`).
@@ -513,13 +520,54 @@ pub(crate) struct ListState<K> {
     pub(crate) rename_seen: Cell<u64>,
 }
 
+/// The lead the list's input moved (`key`), and the version of the app's lead memo then (`app`; 0 when the app gives
+/// no lead).
+#[derive(Clone, PartialEq)]
+pub(crate) struct OwnLead<K> {
+    pub(crate) key: K,
+    pub(crate) app: u64,
+}
+
+/// The lead: the list's own while the app's lead has not moved since the list moved its own, else the app's. `app` is
+/// the app's lead and its memo's version.
+fn lead_of<K: Clone>(own: Option<&OwnLead<K>>, app: Option<(&Option<K>, u64)>) -> Option<K> {
+    match (own, app) {
+        (Some(own), Some((_, version))) if own.app == version => Some(own.key.clone()),
+        (Some(own), None) => Some(own.key.clone()),
+        (_, app) => app.and_then(|(lead, _)| lead.clone()),
+    }
+}
+
 impl<K: Clone + 'static> ListState<K> {
-    /// The lead now: the app's (`ListModel::lead`) when it gives one, else the list's own.
+    /// The lead now, read with no tracking (the input calls, a run's own steps).
     pub(crate) fn lead_now(&self, store: &craft_ui_rt::Store) -> Option<K> {
-        match self.follow.get() {
-            Some(follow) => store.peek(follow.state()).clone(),
-            None => store.peek(self.lead).clone(),
-        }
+        let app = self.follow.get().map(|follow| (store.peek(follow.state()), follow.state().version(store)));
+        lead_of(store.peek(self.lead).as_ref(), app)
+    }
+
+    /// Asks the collection's next run to rename the row `key` (a double click on its name).
+    pub(crate) fn ask_rename(&self, store: &mut craft_ui_rt::Store, key: K) {
+        *self.rename_ask.borrow_mut() = Some(key);
+        self.rename_asks.update(store, |count| *count += 1);
+    }
+
+    /// The list's input moves the lead to `key`, until the app's lead moves.
+    pub(crate) fn move_lead(&self, store: &mut craft_ui_rt::Store, key: K)
+    where
+        K: PartialEq,
+    {
+        let app = self.follow.get().map_or(0, |follow| follow.state().version(store));
+        self.lead.set_if_changed(store, Some(OwnLead { key, app }));
+    }
+
+    /// Whether `key` is the lead, read in a memo: it runs again when the list's own lead or the app's lead moves.
+    fn is_lead(&self, cx: &mut MemoCx<'_>, key: &K) -> bool
+    where
+        K: PartialEq,
+    {
+        let own = self.lead.get(cx);
+        let app = self.follow.get().map(|follow| (follow.get(cx), follow.state().read_version(cx)));
+        lead_of(own.as_ref(), app.as_ref().map(|(lead, version)| (lead, *version))).as_ref() == Some(key)
     }
 }
 
@@ -610,6 +658,8 @@ pub(crate) struct ModelRun<K> {
     /// The open rename ended at event time since the last run: the run drops its rename state, so the renamed row
     /// shows without its editor.
     pub(crate) rename_ended: bool,
+    /// The row a double click on its name asked to rename since the last run.
+    pub(crate) rename_ask: Option<K>,
     /// The lead shows only while the collection has focus (`CollectionProps::focus_on_press`).
     reads_focus: bool,
 }
@@ -626,18 +676,17 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
     pub(crate) fn begin(model: &ListModel<K>, app: &dyn Any, reads_focus: bool, at: RunAt<'_, '_>, typed: TypedFns<K>) -> ModelRun<K> {
         let lent = model.lent.clone().expect("a collection on the model has typed setters");
         let keys = model.fns.keys.clone().expect("a collection on the model has its keys");
-        let (mut lead_now, mut reveal, mut rename_ended) = (None, None, false);
+        let (mut lead_now, mut reveal, mut rename_ended, mut rename_ask) = (None, None, false, None);
         let (shared, order) = match at {
             RunAt::Node(cx, handlers) => {
-                let lead = cx.slot("craft-list-lead", || None::<K>);
-                let shows_lead = cx.slot("craft-list-shows-lead", || false);
+                let lead = cx.slot("craft-list-lead", || None::<OwnLead<K>>);
                 let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
                 let renames_ended = cx.slot("craft-list-renames-ended", || 0_u64);
+                let rename_asks = cx.slot("craft-list-rename-asks", || 0_u64);
                 let slot = cx.slot("craft-list-model", || {
                     let state = ListState {
                         lead,
                         follow: Cell::new(None),
-                        shows_lead,
                         anchor: RefCell::new(None),
                         focused: Cell::new(None),
                         reveal: reveal_count,
@@ -645,6 +694,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                         reveal_seen: Cell::new(0),
                         typing: RefCell::new(TypeAhead::new()),
                         held: RefCell::new(None),
+                        rename_press: RefCell::new(None),
+                        rename_asks,
+                        rename_ask: RefCell::new(None),
+                        rename_asks_seen: Cell::new(0),
                         sweep: RefCell::new(None),
                         label: Cell::new(None),
                         renaming: RefCell::new(None),
@@ -680,6 +733,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 }
                 let ended = renames_ended.get(&mut *cx);
                 rename_ended = shared.state.rename_seen.replace(ended) != ended;
+                let asks = rename_asks.get(&mut *cx);
+                if shared.state.rename_asks_seen.replace(asks) != asks {
+                    rename_ask = shared.state.rename_ask.borrow_mut().take();
+                }
                 let holder = cx.slot(ORDER_SLOT, || None::<MemoCell<Order<K>>>);
                 let held = *cx.peek_state(holder);
                 let cell = (lent.order)(cx, app, held, keys);
@@ -698,7 +755,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 }
             }
         };
-        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, reads_focus }
+        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, rename_ask, reads_focus }
     }
 
     /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.
@@ -850,7 +907,7 @@ impl<K: PartialEq> PartialEq for SelDeps<K> {
     }
 }
 
-impl<K: PartialEq + 'static> SelDeps<K> {
+impl<K: Clone + PartialEq + 'static> SelDeps<K> {
     fn read(&self, app: &dyn Any, cx: &mut MemoCx<'_>) -> RowSel {
         let fns = self.shared.fns.borrow();
         let selected = fns.selected.as_ref().is_some_and(|selected| selected(app, &self.key));
@@ -868,13 +925,7 @@ impl<K: PartialEq + 'static> SelDeps<K> {
         // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
         // popup list: the host forwards its keys) shows it always.
         let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| focused.get(cx));
-        let is_lead = |lead: &Option<K>| lead.as_ref() == Some(&self.key);
-        let lead = focused
-            && state.shows_lead.get(cx)
-            && match state.follow.get() {
-                Some(follow) => follow.with(cx, is_lead),
-                None => state.lead.with(cx, is_lead),
-            };
+        let lead = focused && state.is_lead(cx, &self.key);
         RowSel { selected, lead, toggles }
     }
 }

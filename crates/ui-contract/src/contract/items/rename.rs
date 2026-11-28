@@ -38,6 +38,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             self.begin_rename(comp, cx, at);
         }
     }
+
+    /// On the model, a double click on a row's name (`ListState::ask_rename`): the row's rename field opens when the
+    /// row can be renamed, else the double click activates the row.
+    pub(super) fn pressed_rename(&mut self, comp: &C, cx: &mut Cx<'_, C>, props: &CollectionProps) {
+        let Some(key) = self.model.as_mut().and_then(|run| run.rename_ask.take()) else { return };
+        let Some(at) = self.index_of(&key) else { return };
+        if props.rename && comp.can_rename(&key) {
+            self.begin_rename(comp, cx, at);
+        } else {
+            self.events.push(CollectionEvent::Activate(key));
+        }
+    }
 }
 
 /// How a rename editor's edit ended at event time.

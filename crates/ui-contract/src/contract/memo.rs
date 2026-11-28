@@ -1125,6 +1125,13 @@ impl MemoProps for craft_behavior::IconId {
     }
 }
 
+/// A set of modifier combinations: its derived `Hash` covers the whole set.
+impl MemoProps for craft_behavior::ModClaims {
+    fn key(&self, key: &mut MemoKey) {
+        key.feed_hash(self);
+    }
+}
+
 /// Derived `Hash` (`#[non_exhaustive]`).
 /// Every field (`#[non_exhaustive]`, so a field added later is listed here by hand): the screen rect, the document
 /// point at its centre, the zoom, the turn, the mirror and the pixel aspect.

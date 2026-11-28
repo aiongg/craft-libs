@@ -357,8 +357,7 @@ pub struct ListRow<'a> {
     /// The parts that drag instead of the row, each with what starts its drag session.
     pub(super) drags: Vec<(RowDragSpot, ThumbPayload)>,
     /// The modifier sets a press on a thumbnail claims (`thumb_claims`); a thumbnail not listed claims every modified
-    /// press. Like the cursors, they follow from what the row shows and are no key of its memo.
-    #[key(skip)]
+    /// press. A key of the row: they can change while the row shows the same (Layers' `thumb_loads_selection`).
     pub(super) claims: Vec<(ThumbTarget, craft_behavior::ModClaims)>,
     /// The cursors over thumbnails.
     #[key(skip)]

@@ -260,8 +260,7 @@ fn row_center(h: &Harness<App>, at: usize) -> Pos2 {
     Pos2::new(rect.center().x, rect.min.y + ROW_H * (at as f32 + 0.5))
 }
 
-/// The report of the press on row `at` (the pick resolves at the press) and the keys the rows built in it; the release
-/// follows.
+/// The report of the press on row `at` and the keys the rows built in it; the release follows.
 fn press(h: &mut Harness<App>, at: usize) -> (FrameReport, Vec<usize>) {
     press_at(h, row_center(h, at))
 }
@@ -298,9 +297,9 @@ fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
         press(&mut h, 3);
         assert_eq!(*h.state().selected, vec![3], "the press selects row 3 (n = {n})");
         let (moved, mut built) = press(&mut h, 5);
-        assert_eq!(*h.state().selected, vec![5], "the press on row 5 narrows the selection to it (n = {n})");
+        assert_eq!(*h.state().selected, vec![5], "the click on row 5 narrows the selection to it (n = {n})");
         built.sort_unstable();
-        assert_eq!(built, vec![3, 5], "the row closure runs for row 3 (deselected, lead gone) and row 5 alone (n = {n}): {moved:?}");
+        assert_eq!(built, vec![3, 5], "the press runs the row closure for row 3 (lead gone) and row 5 alone (n = {n}): {moved:?}");
         assert_eq!(moved.restarts, 2, "the two row views restart alone (n = {n}): {moved:?}");
         assert_eq!(moved.band_rows, 0, "the list's content does not run (n = {n}): {moved:?}");
         assert!(moved.memo_evals > 0 && moved.memo_evals <= 20, "the press evaluates the band's row memos, no more (n = {n}): {moved:?}");
@@ -421,6 +420,23 @@ fn a_plain_press_on_a_selected_row_narrows_the_selection_on_release() {
         assert_eq!(*h.state().selected, vec![3, 5], "the press on a selected row leaves the selection whole (n = {n})");
         h.send(Input::mouse_up(three));
         assert_eq!(*h.state().selected, vec![3], "its release as a click narrows the selection to the row (n = {n})");
+    }
+}
+
+#[test]
+fn a_press_on_an_unselected_row_picks_it_at_the_release_and_a_drag_from_it_picks_nothing() {
+    for n in SIZES {
+        let mut h = harness(n, Vec2::new(300.0, 160.0));
+        press(&mut h, 3);
+        let five = row_center(&h, 5);
+        h.send(Input::mouse_move(five));
+        h.send(Input::mouse_down(five));
+        assert_eq!(*h.state().selected, vec![3], "the press on row 5 leaves the selection as it was (n = {n})");
+        h.send(Input::mouse_up(five));
+        assert_eq!(*h.state().selected, vec![5], "its release as a click picks row 5 (n = {n})");
+        let two = row_center(&h, 2);
+        h.drag_at(two, Vec2::new(0.0, 40.0));
+        assert_eq!(*h.state().selected, vec![5], "a drag from row 2 picks nothing (n = {n})");
     }
 }
 

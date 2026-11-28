@@ -247,7 +247,13 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let rect = self.rows_rect(cx);
         let view = rect.height();
         let rtl = cx.core.flow.is_rtl();
+        let unclamped = self.offset;
         self.offset = self.offset.clamp(0.0, self.max_offset(view));
+        // The rows view moves by as much as the anchor moved the offset and the clamp kept: rows that fit after an
+        // insert above the first row in view stay at the top.
+        if self.keep_place != 0.0 {
+            self.keep_place -= (unclamped - self.offset) as f32;
+        }
         let header_held = self.header_step(cx);
         self.offset_x = self.offset_x.clamp(0.0, f64::from((self.content.x - rect.width()).max(0.0)));
         // On the model the lead is the list's cell, which the input calls move: the run's own steps start from it.
@@ -304,6 +310,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         self.node_by_access(comp, cx, &props, &layout, at);
         self.reorder_and_rename(comp, cx, &props, lead_at);
         self.requested_rename(comp, cx, &props, &layout);
+        self.pressed_rename(comp, cx, &props);
         self.requested_reveal(comp, &layout);
         self.type_ahead(comp, cx, &layout, lead_at);
         request::record_lead(cx.context(), cx.core.id, self.lead.key.as_ref().and_then(|key| self.index_of(key)));

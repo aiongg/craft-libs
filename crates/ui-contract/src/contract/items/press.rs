@@ -647,6 +647,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 },
                 label: cx.core.label_arc(),
                 toggles: self.header.toggle_columns().collect(),
+                rename_column: props
+                    .rename
+                    .then(|| props.rename_column.as_ref())
+                    .flatten()
+                    .and_then(|column| (0..).map_while(|at| self.header.key_at(at)).position(|key| key == column)),
                 folder: std::rc::Rc::new(cx.core.env.folder()),
                 event: std::marker::PhantomData,
             }))

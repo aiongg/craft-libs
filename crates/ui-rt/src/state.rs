@@ -649,6 +649,13 @@ impl<T: 'static> State<T> {
         store.slot(self.index, self.generation).map_or(0, |s| s.version)
     }
 
+    /// The version, recording the read as [`get`](Self::get) does: the reader runs again at every write.
+    pub fn read_version(self, cx: &mut impl Reads) -> u64 {
+        let Access { store, reader } = cx.access();
+        store.read(self.index, self.generation, reader);
+        store.slot(self.index, self.generation).map_or(0, |s| s.version)
+    }
+
     pub(crate) fn slot_ref(self) -> (u32, u32) {
         (self.index, self.generation)
     }
