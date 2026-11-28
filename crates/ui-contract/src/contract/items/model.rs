@@ -193,6 +193,8 @@ pub struct RowUi<'u, 'a, 'c, K> {
     cells: Vec<(ColumnKey, Rect)>,
     depth: usize,
     has_children: bool,
+    /// The row's cell of whether it is the collection's first ([`RowUi::first`]).
+    first: State<bool>,
     item: Id,
     list_input: Option<&'u dyn Any>,
     row_input: Option<&'u dyn Any>,
@@ -211,9 +213,16 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
 
     /// The row's state: the collection's facts but its selected and lead facts, which the item's paint reads as paint
     /// facts (contract-rt 8), so a pick repaints the rows that flip and runs none. [`RowUi::selected`] and
-    /// [`RowUi::lead`] read them in the run.
+    /// [`RowUi::lead`] read them in the run. `first` is not set: [`RowUi::first`] reads it.
     pub fn state(&self) -> &RowState {
         &self.state
+    }
+
+    /// Whether the row is the collection's first, read by the run: only a row that reads it runs again when an
+    /// insertion, a deletion or a move changes it. A row reads it only where it changes the row's structure (a group
+    /// head under `GroupHeads::Rule` shows a rule unless it is first).
+    pub fn first(&mut self) -> bool {
+        self.ui.get(self.first)
     }
 
     /// Whether the row is selected, read by the run: a pick that flips it runs the row again.
@@ -1019,11 +1028,12 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let own = cx.peek_state(shared.state.lead).as_ref() == Some(&key);
         let lead = cx.keyed_state(("craft-list-lead", hash), || own);
         shared.state.lead_cells.borrow_mut().insert(hash, lead);
-        let RowPlace { item, rect, gesture, order, paint } = place;
+        let RowPlace { item, rect, gesture, order, paint, first } = place;
         let order = cx.keyed_value(("craft-list-order", hash), order);
         let paint = cx.keyed_value(("craft-list-paint", hash), paint);
+        let first = cx.keyed_value(("craft-list-first", hash), first);
         let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
-        let row = BandRow { key, item, common: Rc::clone(common), gesture, order, paint, lead, edge, shared: Rc::clone(shared) };
+        let row = BandRow { key, item, common: Rc::clone(common), gesture, order, paint, first, lead, edge, shared: Rc::clone(shared) };
         (self.place)(ui, app, rect, hash, row);
     }
 }
@@ -1037,6 +1047,8 @@ pub(crate) struct RowPlace {
     pub(crate) order: OrderFacts,
     /// `STRIPED` and `UNDIVIDED` as the row's place among the rows gives them (`ItemsHooks::paint_flags`).
     pub(crate) paint: Flags,
+    /// The row is the collection's first.
+    pub(crate) first: bool,
 }
 
 /// The keys the collection's gestures hold in a run: the grabbed row, the row whose menu is open, the renamed row and
@@ -1212,6 +1224,9 @@ pub(crate) struct BandRow<K> {
     order: State<OrderFacts>,
     /// The row's `STRIPED` and `UNDIVIDED` flags, which its paint reads as paint facts.
     paint: State<Flags>,
+    /// Whether the row is the collection's first, read on demand by the run ([`RowUi::first`]): a change runs only the
+    /// rows that read it.
+    first: State<bool>,
     /// The row's cell of the list's own lead (`ListState::lead_cells`).
     lead: State<bool>,
     /// The row's cursor memo, on a collection with an edge press: the cursor of the edge line at the row's top, `None`
@@ -1228,6 +1243,7 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
             && self.gesture == other.gesture
             && self.order == other.order
             && self.paint == other.paint
+            && self.first == other.first
             && self.lead == other.lead
             && self.edge.map(MemoCell::state) == other.edge.map(MemoCell::state)
             && Rc::ptr_eq(&self.shared, &other.shared)
@@ -1467,6 +1483,7 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
             cells: common.cells_at(rect),
             depth: order.depth,
             has_children: order.has_children,
+            first: row.first,
             item: row.item,
             list_input,
             row_input,

@@ -361,9 +361,15 @@ pub struct ListDress {
 }
 
 impl ListDress {
-    fn dress<'r>(&self, row: ListRow<'r>, state: &RowState) -> ListRow<'r> {
-        // Under `Rule` every top-level group after the first is a divider row, not a titled one.
-        let rule = self.group_heads == GroupHeads::Rule && row.group.is_some() && row.depth == Some(0) && !state.first;
+    /// Under `Rule` a top-level group row is a divider row unless it is the collection's first.
+    fn rules(&self, row: &ListRow<'_>) -> bool {
+        self.group_heads == GroupHeads::Rule && row.group.is_some() && row.depth == Some(0)
+    }
+
+    /// Dresses `row` with the list's row settings; `first`: the row is the collection's first, which only a row that
+    /// [`rules`](Self::rules) reads.
+    fn dress<'r>(&self, row: ListRow<'r>, state: &RowState, first: bool) -> ListRow<'r> {
+        let rule = self.rules(&row) && !first;
         let row = row.rows(self.row_height).row_extent(self.row_extent).sub_row(state).leaves(self.tree_leaves);
         let row = if rule { row.rule_head() } else { row };
         let row = match self.document.clone() {
@@ -383,8 +389,10 @@ pub trait ListRowUi {
 
 impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
     fn show_list_row(&mut self, row: ListRow<'_>) -> Response {
+        // Only a row the rule head concerns reads whether it is first: a change of the first row runs those rows alone.
+        let first = self.list_input::<ListDress>().is_some_and(|dress| dress.rules(&row)) && self.first();
         let row = match self.list_input::<ListDress>() {
-            Some(dress) => dress.dress(row, self.state()),
+            Some(dress) => dress.dress(row, self.state(), first),
             None => row,
         };
         // Texture thumbnails are views of their own, structure the row's run shows after the row at the rects its
@@ -480,7 +488,7 @@ impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> 
     }
 
     fn dress<'r>(&self, row: Self::Item<'r>, state: &RowState) -> Self::Item<'r> {
-        self.list_dress().dress(row, state)
+        self.list_dress().dress(row, state, state.first)
     }
 
     fn model(&self) -> Option<&ListModel<K>> {

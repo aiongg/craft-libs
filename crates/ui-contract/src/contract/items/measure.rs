@@ -386,7 +386,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     }
 
     /// The state of the row `at` its measure reads, from `known` (the row-hook contract on `ItemCx`): selected, lead,
-    /// renaming, current, open and its place among sub-rows; with the `SELECTED`, `EXPANDED` and `CURRENT` flags and
+    /// renaming, current, open, its place among sub-rows and whether it is the first; with the `SELECTED`, `EXPANDED` and `CURRENT` flags and
     /// the row's paint flags (`paint_flags`). The content step adds the pointer, gesture and focus state.
     pub(super) fn known_row(&self, at: usize, known: &Known<C::Key>, striped: bool) -> (RowState, Flags) {
         let key = self.source.key(at);
@@ -397,6 +397,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             current: known.current.as_ref() == Some(&key),
             open: self.source.has_children(at) && self.source.open(at),
             sub_row: self.source.sub_row(at),
+            first: at == 0,
             ..RowState::default()
         };
         let mut flags = self.paint_flags(at, striped);

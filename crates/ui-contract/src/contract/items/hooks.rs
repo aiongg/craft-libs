@@ -566,6 +566,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                             enabled: self.source.enabled(at),
                         },
                         paint: flags & (crate::style::Flags::STRIPED | crate::style::Flags::UNDIVIDED),
+                        first: state.first,
                     };
                     // The row declares the band of the edge line at its top: the run reads the order for it, never the
                     // modifiers or the cursor.

@@ -192,6 +192,9 @@ struct App {
     marks: bool,
     /// Each row's name (by key), which the row closure reads and a rename commit writes.
     names: Vec<Tracked<String>>,
+    /// The keys whose rows read `RowUi::first`, as a group head under a rule does, and what they read.
+    heads: Vec<usize>,
+    firsts: RefCell<Vec<(usize, bool)>>,
 }
 
 fn kind(event: &CollectionEvent<usize, RowEv>) -> &'static str {
@@ -246,6 +249,10 @@ fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
         let _ = app.names.get(*row.key()).map(|name| name.len());
+        if app.heads.contains(row.key()) {
+            let first = row.first();
+            app.firsts.borrow_mut().push((*row.key(), first));
+        }
         let _ = row.show(Row { common: Common::new(), parts: app.parts, marks: app.marks });
     });
     list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, RowEv>| {
@@ -290,6 +297,8 @@ fn app_of(n: usize, props: CollectionProps, parts: bool) -> App {
         parts,
         marks: false,
         names: (0..n).map(|_| Tracked::new(String::new())).collect(),
+        heads: Vec::new(),
+        firsts: RefCell::new(Vec::new()),
     }
 }
 
@@ -790,4 +799,41 @@ fn stripes_and_dividers_follow_inserts_and_deletes_by_repaint_and_run_no_kept_ro
         counts.push((inserted, cut.runs, cut.looks));
     }
     assert_eq!(counts[0], counts[1], "an insertion and a cut run and record the same at 20 and 600 rows");
+}
+
+#[test]
+fn whether_a_row_is_first_runs_only_the_rows_that_read_it() {
+    // Rows 0 and 3 read `RowUi::first` (as a group head under a rule does); no other row reads it. A key inserted above
+    // row 0 makes it no longer first: it runs and reads false, and no other kept row runs. Removing that key makes row
+    // 0 first again by the same run.
+    let mut counts = Vec::new();
+    for n in SIZES {
+        let mut app = app_of(n, CollectionProps::new().select(SelectMode::Multi), false);
+        app.heads = vec![0, 3];
+        let mut h = Harness::builder().with_size(Vec2::new(300.0, 160.0)).build_ui_state(app_ui, app);
+        h.run();
+        let mut firsts = std::mem::take(&mut *h.state().firsts.borrow_mut());
+        firsts.sort_unstable();
+        firsts.dedup();
+        assert_eq!(firsts, vec![(0, true), (3, false)], "row 0 is first and row 3 is not (n = {n})");
+        let mut steps = Vec::new();
+        for (round, first) in [(0, false), (1, true)] {
+            h.state().built.borrow_mut().clear();
+            if round == 0 {
+                h.state_mut_quiet().order.insert(0, 10_000);
+            } else {
+                h.state_mut_quiet().order.remove(0);
+            }
+            let report = h.step_now().frame;
+            h.run();
+            let built = std::mem::take(&mut *h.state().built.borrow_mut());
+            let firsts = std::mem::take(&mut *h.state().firsts.borrow_mut());
+            let kept: Vec<usize> = built.iter().copied().filter(|&key| key != 10_000).collect();
+            assert_eq!(kept, vec![0], "round {round} runs no kept row but row 0 (n = {n}): {built:?}");
+            assert_eq!(firsts, vec![(0, first)], "round {round}: row 0 reads first = {first} (n = {n})");
+            steps.push((built.len(), report.runs));
+        }
+        counts.push(steps);
+    }
+    assert_eq!(counts[0], counts[1], "a change of the first row runs the same at 20 and 600 rows");
 }
