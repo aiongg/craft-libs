@@ -19,7 +19,7 @@ mod words;
 pub(crate) mod panel;
 
 pub use footer::{
-    DialogButtonLook, DialogRole, DropAction, DropActionOutput, DropActionStyle, FooterAction, FooterBar, FooterBarOutput, FooterButton, FooterDrop,
+    DialogButtonLook, DialogRole, DropAction, DropActionOutput, DropActionStyle, FooterAction, FooterBar, FooterBarOutput, FooterButton, FooterDrop, Pick,
     FooterOutput,
 };
 #[cfg(spike_full)]

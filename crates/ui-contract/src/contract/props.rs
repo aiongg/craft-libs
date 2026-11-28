@@ -183,6 +183,14 @@ pub trait Props: Meta + Sized {
         self
     }
 
+    /// Runs `from`'s handler for `E` with `map(click)` when the component is activated, as [`on_click`](Self::on_click)
+    /// does with its own: a container that reports its members' activations through one handler hands each member its
+    /// share. Sets nothing when `from` has no handler for `E`.
+    fn forward_click<E: 'static>(mut self, from: &super::Handlers, map: impl Fn(super::Click) -> E + 'static) -> Self {
+        self.common_mut(Internal::new()).handlers.forward(from, map);
+        self
+    }
+
     /// The component's own name stays when a label scope would name it; the scope's label describes it.
     fn keeps_name(mut self, on: bool) -> Self {
         self.common_mut(Internal::new()).keeps_name = on;

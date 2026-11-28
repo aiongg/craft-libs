@@ -3,7 +3,7 @@
 use super::words::SectionWords;
 use crate::buttons::{Button, IconButton, PopupMark, PressFocus};
 use crate::contract::{
-    Access, BodyCx, BodyLayout, Common, Component, Container, ContainerProps, Cx, CxCore, DropMark, DropOperation, DropTarget, Focus as _,
+    Access, BodyCx, BodyLayout, Common, Component, Container, ContainerProps, Cx, CxCore, DropMark, DropOperation, DropTarget, Focus as _, Handlers,
     LeastWidth, NoValue, Outcome, Pad, PaintUi, Pointer as _, PopupKind, Props as _, Role, RowAlign, Show as _, ShowContainer as _, Sizing,
     TooltipSpec, WordSetCx as _,
 };
@@ -69,7 +69,13 @@ pub struct FooterBar {
     keys: Vec<ButtonKeys>,
     /// The button whose letter or chord this run took, as an index in the order given.
     key_pick: Option<usize>,
+    /// Whether [`on_pick`](FooterBar::on_pick) is set: the footer then reports no pick in its output.
+    pick_set: bool,
 }
+
+/// The event of [`FooterBar::on_pick`]: the index, in the order given, of the action or button that was picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pick(pub usize);
 
 /// What a dialog button of a footer takes from the keyboard, and when it is live.
 #[derive(Clone, Debug, PartialEq, crate::contract::MemoProps)]
@@ -120,7 +126,7 @@ struct DropShown {
 }
 
 /// Shows an action's drop slot around its button.
-type DropShow = dyn Fn(&mut Ui, &FooterAction) -> DropShown + Send + Sync;
+type DropShow = dyn Fn(&mut Ui, &FooterAction, Option<(&Handlers, usize)>) -> DropShown + Send + Sync;
 
 /// An icon action of a panel footer: an `IconButton` named by its label.
 #[derive(Clone, crate::contract::MemoProps)]
@@ -230,10 +236,10 @@ impl FooterAction {
     #[must_use]
     pub fn accepts_drops<P: Clone + Send + Sync + 'static>(mut self, accepts: impl Fn(&P) -> bool + Send + Sync + 'static) -> Self {
         let accepts: Arc<dyn Fn(&P) -> bool + Send + Sync> = Arc::new(accepts);
-        self.drops = Some(Arc::new(move |ui, action| {
+        self.drops = Some(Arc::new(move |ui, action, pick| {
             let accepts = Arc::clone(&accepts);
             let slot = DropAction::new(move |payload: &P| accepts(payload)).enabled(action.enabled || action.takes_drops_disabled);
-            let shown = slot.show(ui, |ui, _| action.icon_button(DropAction::<P>::accepting(ui)).show(ui).response);
+            let shown = slot.show(ui, |ui, _| action.icon_button(DropAction::<P>::accepting(ui), pick).show(ui).response);
             let response = shown.inner.unwrap_or_else(|| shown.output.response.clone());
             DropShown { response, dropped: shown.output.dropped.map(|payload| Arc::new(payload) as Dropped), over: shown.output.over }
         }));
@@ -242,7 +248,7 @@ impl FooterAction {
 
     /// The button, enabled when the action is or when `accepting` lifts it for an accepted drag over it. A press
     /// leaves focus where it is, so the panel's list keeps it across a footer click (as Photoshop's panel buttons do).
-    fn icon_button(&self, accepting: bool) -> IconButton<'static> {
+    fn icon_button(&self, accepting: bool, pick: Option<(&Handlers, usize)>) -> IconButton<'static> {
         let mut button = IconButton::new(self.icon.clone())
             .label(self.label.clone())
             .enabled(self.enabled || accepting)
@@ -256,6 +262,9 @@ impl FooterAction {
         }
         if let Some(open) = self.expanded {
             button = button.expanded(open);
+        }
+        if let Some((handlers, at)) = pick {
+            button = button.forward_click(handlers, move |_| Pick(at));
         }
         button
     }
@@ -686,6 +695,7 @@ impl FooterBar {
             armed_for: 0.0,
             keys: Vec::new(),
             key_pick: None,
+            pick_set: false,
         }
     }
 
@@ -727,6 +737,16 @@ impl FooterBar {
         FooterBar { content: Content::Buttons(buttons), arms, keys, ..FooterBar::body() }
     }
 
+    /// Runs `handler` with the app and the index (in the order given) of the action or button that is picked, at the
+    /// event of its click, or after the build pass for a dialog button's letter or chord. The footer then reports no
+    /// pick of those in its output. An Enter that takes the default button is still reported in
+    /// [`FooterOutput::picked`]. `A` is the app type the host lends.
+    pub fn on_pick<A: 'static>(mut self, mut handler: impl FnMut(&mut crate::contract::Act<'_, A>, usize) + 'static) -> Self {
+        self.common.handlers().set(move |act: &mut crate::contract::Act<'_, A>, pick: Pick| handler(act, pick.0));
+        self.pick_set = true;
+        self
+    }
+
     /// Shows the bar with the actions or buttons it was made with and reports what happened to them.
     pub fn show_footer(self, ui: &mut Ui) -> FooterOutput {
         self.show_footer_with(ui, None::<fn(&mut Ui, &mut BodyCx<'_>)>).0
@@ -742,6 +762,8 @@ impl FooterBar {
     fn show_footer_with<R>(mut self, ui: &mut Ui, mut leading: Option<impl FnMut(&mut Ui, &mut BodyCx<'_>) -> R>) -> (FooterOutput, Option<R>) {
         let content = std::mem::take(&mut self.content);
         let (enter, column, start) = (self.enter, self.column, self.start);
+        let handlers = self.pick_set.then(|| self.common.handlers().clone());
+        let pick = handlers.as_ref();
         let mut led = None;
         let shown = self.show(ui, |ui, bar| match &content {
             Content::Body => Shown::default(),
@@ -753,13 +775,13 @@ impl FooterBar {
                     // The leading controls are units of the bar's row, so they narrow to leave the actions their
                     // width; the end group fills the rest.
                     led = Some(leading(ui, bar));
-                    show_actions(ui, actions, 0..start, &mut shown);
-                    Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| show_actions(ui, actions, from_end(), &mut shown));
+                    show_actions(ui, actions, 0..start, &mut shown, pick);
+                    Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| show_actions(ui, actions, from_end(), &mut shown, pick));
                 } else if start == 0 {
-                    show_actions(ui, actions, from_end(), &mut shown);
+                    show_actions(ui, actions, from_end(), &mut shown, pick);
                 } else {
-                    Row::new().show(ui, |ui, _| show_actions(ui, actions, 0..start, &mut shown));
-                    Row::new().show(ui, |ui, _| show_actions(ui, actions, from_end(), &mut shown));
+                    Row::new().show(ui, |ui, _| show_actions(ui, actions, 0..start, &mut shown, pick));
+                    Row::new().show(ui, |ui, _| show_actions(ui, actions, from_end(), &mut shown, pick));
                 }
                 shown.responses.sort_by_key(|(at, _)| *at);
                 shown
@@ -802,6 +824,9 @@ impl FooterBar {
                         if default_at == Some(at) {
                             widget = widget.default_stop();
                         }
+                        if let Some(handlers) = pick {
+                            widget = widget.forward_click(handlers, move |_| Pick(at));
+                        }
                         let clicked = crate::contract::clicked(&widget.show(ui));
                         if live && clicked {
                             shown.picked = Some(at);
@@ -838,12 +863,12 @@ impl FooterBar {
 }
 
 /// Shows the bar's `actions` at the indexes `order`, in display order, and collects what happened to them.
-fn show_actions(ui: &mut Ui, actions: &[FooterAction], order: impl Iterator<Item = usize>, shown: &mut Shown) {
+fn show_actions(ui: &mut Ui, actions: &[FooterAction], order: impl Iterator<Item = usize>, shown: &mut Shown, pick: Option<&Handlers>) {
     for at in order {
         let action = &actions[at];
         let response = match &action.drops {
             Some(drops) => {
-                let slot = drops(ui, action);
+                let slot = drops(ui, action, pick.map(|handlers| (handlers, at)));
                 if let Some(payload) = slot.dropped {
                     shown.dropped = Some(FooterDrop { index: at, payload });
                 }
@@ -852,7 +877,7 @@ fn show_actions(ui: &mut Ui, actions: &[FooterAction], order: impl Iterator<Item
                 }
                 slot.response
             }
-            None => action.icon_button(false).show(ui).response,
+            None => action.icon_button(false, pick.map(|handlers| (handlers, at))).show(ui).response,
         };
         if crate::contract::clicked(&response) {
             shown.picked = Some(at);
@@ -903,6 +928,11 @@ impl Component for FooterBar {
         }
         self.arm(cx);
         self.key_pick = self.take_keys(cx);
+        if self.pick_set
+            && let Some(at) = self.key_pick.take()
+        {
+            cx.core.call(Pick(at));
+        }
     }
 
     fn content_env(&self, _: &Cx<'_, Self>, values: &mut crate::runtime::env::AppValues) {
