@@ -214,7 +214,7 @@ impl Collection for FindingsList<'_> {
     }
 
     fn dress<'r>(&self, row: Self::Item<'r>, _: &RowState) -> Self::Item<'r> {
-        row.rows(self.items.row_height)
+        row.rows(self.items.row_height).row_extent(self.items.row_extent)
     }
 }
 

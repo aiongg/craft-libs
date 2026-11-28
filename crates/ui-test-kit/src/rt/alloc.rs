@@ -1,6 +1,7 @@
 //! A counting global allocator. A test or bench binary installs it with
 //! `#[global_allocator] static A: CountingAlloc = CountingAlloc;` and reads deltas around the
-//! sections it times.
+//! sections it times: process totals for a bench ([`snapshot`]), this thread's for a trial
+//! that runs beside other tests ([`thread_allocations`]).
 
 #![allow(unsafe_code, reason = "implementing `GlobalAlloc` is unsafe; every method forwards to `System`")]
 
@@ -22,10 +23,14 @@ static SITES: Mutex<Vec<Backtrace>> = Mutex::new(Vec::new());
 thread_local! {
     /// Set while this thread captures a backtrace, whose own allocations are not recorded.
     static CAPTURING: Cell<bool> = const { Cell::new(false) };
+    /// The allocations this thread made. A `const` cell: reading it allocates nothing and needs no destructor, so the
+    /// allocator may touch it at any point of the thread's life.
+    static THREAD_ALLOCS: Cell<u64> = const { Cell::new(0) };
 }
 
 fn count(size: usize) {
     ALLOCS.fetch_add(1, Relaxed);
+    let _ = THREAD_ALLOCS.try_with(|n| n.set(n.get() + 1));
     BYTES.fetch_add(size as u64, Relaxed);
     if RECORDING.load(Relaxed) {
         record();
@@ -117,6 +122,12 @@ unsafe impl GlobalAlloc for CountingAlloc {
 /// Totals since process start: (allocation count, bytes requested).
 pub fn snapshot() -> (u64, u64) {
     (ALLOCS.load(Relaxed), BYTES.load(Relaxed))
+}
+
+/// The allocations the calling thread has made since it started. Test threads run side by side, so a trial counts its
+/// own work by this, not by [`snapshot`]. Allocations a section causes on other threads are not in it.
+pub fn thread_allocations() -> u64 {
+    THREAD_ALLOCS.with(Cell::get)
 }
 
 /// Whether the counting allocator is the process's global allocator (it has served an allocation).

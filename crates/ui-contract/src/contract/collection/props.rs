@@ -196,6 +196,20 @@ impl RowHeight {
     }
 }
 
+/// Where a collection's row heights come from. By default every row of a kind (`ItemSource::row_kind`) is as tall as
+/// the collection says that kind is (`Collection::kind_extent`, from the tokens), so the collection places its rows
+/// without building or measuring them. A collection whose rows are as tall as their content (wrapped lines, components
+/// under the text, cards) declares `Content`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, crate::contract::MemoProps)]
+#[non_exhaustive]
+pub enum RowExtent {
+    /// One extent per row kind.
+    #[default]
+    Kind,
+    /// Each row as tall as it measures (`SizeHint::Auto` rows).
+    Content,
+}
+
 /// What a collection reads from the app: plain data. A new builder's name is added to the forwarder list in
 /// `crates/ui-macros/src/props.rs`, so the components that embed these props forward it.
 #[derive(Clone, Debug, crate::contract::MemoProps)]
@@ -281,6 +295,8 @@ pub struct CollectionProps {
     pub max_rows: Option<u16>,
     /// How tall the rows are.
     pub row_height: RowHeight,
+    /// Where the row heights come from: their kinds, or their content.
+    pub row_extent: RowExtent,
     /// A Cmd/Ctrl click on an item, on its own area or a part that picks it, is a command on the item, not a pick: the
     /// selection stays and the release reports `CollectionEvent::CommandClick`.
     pub command_click: bool,
@@ -392,6 +408,7 @@ impl CollectionProps {
             min_rows: 0,
             max_rows: None,
             row_height: RowHeight::Control,
+            row_extent: RowExtent::Kind,
             command_click: false,
             notch: None,
             middle_button: MiddleButton::Pan,
@@ -650,6 +667,13 @@ impl CollectionProps {
     #[must_use]
     pub const fn row_height(mut self, height: RowHeight) -> Self {
         self.row_height = height;
+        self
+    }
+
+    /// The row heights come from `extent` (see [`RowExtent`]).
+    #[must_use]
+    pub const fn row_extent(mut self, extent: RowExtent) -> Self {
+        self.row_extent = extent;
         self
     }
 

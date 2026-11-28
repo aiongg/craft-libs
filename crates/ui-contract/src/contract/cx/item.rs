@@ -97,7 +97,10 @@ impl<'r, K> ItemCx<'_, 'r, K> {
     /// The detail body the item gave, for a row that takes it: one of auto height (`auto`).
     pub(crate) fn take_detail(&mut self, auto: bool) -> Option<ItemTip<'r>> {
         let detail = self.detail.take();
-        debug_assert!(detail.is_none() || auto, "an item's detail needs an auto-height row; a grid and a fixed-height row ignore it");
+        debug_assert!(
+            detail.is_none() || auto,
+            "an item's detail needs a measured row (`RowExtent::Content`); a grid and a row of fixed or kind height ignore it"
+        );
         detail.filter(|_| auto)
     }
 

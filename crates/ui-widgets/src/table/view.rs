@@ -245,7 +245,7 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static + crate::contract::MemoProps> 
     }
 
     fn dress<'r>(&self, row: Self::Item<'r>, _: &RowState) -> Self::Item<'r> {
-        row.rows(self.items.row_height)
+        row.rows(self.items.row_height).row_extent(self.items.row_extent)
     }
 
     fn rename_draft(&self, key: &K) -> Option<String> {

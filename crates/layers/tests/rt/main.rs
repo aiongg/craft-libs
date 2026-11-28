@@ -8,7 +8,7 @@
 //! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
 //! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved. An edit
 //! visits each band row once. An add patches the places of the rows in view on their kept access nodes instead of
-//! building them again.
+//! building them again. A footer click that edits nothing keeps the list by its key.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -263,7 +263,7 @@ fn an_edit_visits_each_band_row_once_and_calls_the_item_fn_only_for_the_row_whos
         let measured = take_row_builds();
         let _ = row(&h, "Renamed");
         assert_eq!(built.len(), 1, "N={n}: the item fn builds the renamed row alone: {built:?}");
-        assert!(measured.iter().all(|(id, _)| *id == built[0].0), "N={n}: only the renamed row is built to be measured: {measured:?}");
+        assert!(measured.is_empty(), "N={n}: no row is built only to be measured (rows take their kind's extent): {measured:?}");
         visited.push(visits);
     }
     assert_eq!(visited[0], 20, "an edit visits each of 20 layers' rows: {visited:?}");
@@ -377,6 +377,25 @@ fn a_row_run_shapes_each_painted_text_once() {
         renamed += h.step_dt(FRAME).frame.text_layouts;
         let _ = row(&h, "Renamed");
         assert_eq!(renamed, 1, "N={n}: the renamed row shapes its new label once");
+    }
+}
+
+#[test]
+fn a_footer_click_that_edits_nothing_keeps_the_list_by_its_key() {
+    // Delete Layer, which this app ignores. The click's rounds reach the button through the panel's view and find the
+    // list's key unchanged (its selection is keyed by value), so the list keeps its content: it visits no band row and
+    // runs no step 5.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = h.get_by_label("Delete Layer");
+        take_row_counts();
+        let mut visits = h.hover(&target).last_report().frame.band_rows;
+        visits += h.press(&target).last_report().frame.band_rows;
+        visits += h.release(&target).last_report().frame.band_rows;
+        let measures = take_collection_measures();
+        assert_eq!(h.state().tree.layers.len(), n, "N={n}: the app ignores Delete Layer");
+        assert_eq!(visits, 0, "N={n}: the list visits no band row");
+        assert_eq!(measures, Vec::new(), "N={n}: the list runs no step 5");
     }
 }
 

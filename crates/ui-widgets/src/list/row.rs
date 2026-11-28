@@ -10,7 +10,7 @@
 use super::toggle::ToggleCell;
 use super::view::DocumentRows;
 use super::words::ListWords;
-use crate::contract::{Common, OpenChange, RowHeight, RowPressed, RowState, Show, Versioned};
+use crate::contract::{Common, OpenChange, RowExtent, RowHeight, RowPressed, RowState, Show, Versioned};
 use crate::primitives::{ContentPainterCx, HAlign, IconSpec, Span, TextRun};
 use crate::runtime::env::Label;
 use crate::style::DataColor;
@@ -40,7 +40,7 @@ pub use placement::indent_steps;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use placement::placement_under_fixed_sizes;
-pub use placement::{TreeLeaves, tree_steps};
+pub use placement::{ListRowKind, TreeLeaves, tree_steps};
 pub use style::{CommandHighlight, ListRowStyle, RowStyleCx, ThumbRows};
 pub(crate) use thumb::RowThumb;
 pub(super) use thumb::Thumb;
@@ -304,6 +304,10 @@ pub struct ListRow<'a> {
     #[style_key]
     #[prop]
     pub(super) rows: RowHeight,
+    /// Where its collection's row heights come from (`CollectionProps::row_extent`), which the collection sets in
+    /// `Collection::dress`; `None` outside a collection. A row of a collection of one extent per kind uses no part that
+    /// sizes it to its content (a debug assertion).
+    pub(super) row_extent: Option<RowExtent>,
     /// The sub-row form, from the collection's row state (`RowState::sub_row`): a small control high, the icon and
     /// toggle marks at the small control's icon side, and its toggle cells `sub_steps` indent steps into its content
     /// (`sub_row_cells`), the label after them.
@@ -380,8 +384,8 @@ pub struct ListRow<'a> {
     #[prop(vis = "pub(crate)")]
     pub(super) document: Option<DocumentRows>,
     /// A progress bar under the label, `fraction` full (clamped to 0..=1), in a line of its own below the detail. The
-    /// row is one caption line taller than its detail makes it, so a list with fixed row heights adds one
-    /// (`ListRow::row_height` counts the detail only). A screen reader reads the percentage in the row's description.
+    /// row is one caption line taller than its detail makes it, so its collection's rows are sized to their content
+    /// (`RowExtent::Content`). A screen reader reads the percentage in the row's description.
     #[prop(quantity = "fraction")]
     pub(super) progress: Option<f32>,
     /// What a screen reader reads as the row's name when it differs from the drawn text.
@@ -511,6 +515,7 @@ impl<'a> ListRow<'a> {
             striped: false,
             role: None,
             rows: RowHeight::Control,
+            row_extent: None,
             sub_row: false,
             sub_steps: 0,
             divider_below: true,
@@ -624,6 +629,13 @@ impl<'a> ListRow<'a> {
     #[must_use]
     pub fn disclosure_by_host(mut self) -> Self {
         self.disclosure_by_host = true;
+        self
+    }
+
+    /// Where the collection's row heights come from (`CollectionProps::row_extent`).
+    #[must_use]
+    pub(crate) fn row_extent(mut self, extent: RowExtent) -> Self {
+        self.row_extent = Some(extent);
         self
     }
 

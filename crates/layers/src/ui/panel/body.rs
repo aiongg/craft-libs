@@ -9,7 +9,7 @@ pub(in crate::ui::panel) use map::start_rename;
 pub(in crate::ui::panel) use rows::{LayerRows, RowReads, ToggleSweeps, reveal_plan, thumb_click_replaces_select};
 use rows::{RevealPlan, list_selection};
 
-use craft_behavior::{ColumnWidth, CopyKeys, IconId};
+use craft_behavior::{ColumnWidth, CopyKeys, IconId, SelectionModel as _};
 use craft_keymap::Mods;
 use craft_ui::contract::Ui;
 use craft_ui::contract::{
@@ -45,6 +45,8 @@ pub(super) fn show_body<T: LayerTree>(
 ) -> BodyOutput<T::Id> {
     let tree = cx.tree;
     let order = rows.keys();
+    // The tree's selection, given by value: it is derived from the tree in every pass, so the list's key moves only
+    // when the selection does. The list's changes come out as events and are applied to it below.
     let mut selection = list_selection(cx, session);
     // The reveal moves the lead, so a layer revealed with a sub-row of its own selected reveals that row.
     let reveal_key = reveal.target.clone().filter(|id| order.iter().any(|key| matches!(key, LayerRowKey::Layer(k) if k == id))).map(|id| {
@@ -75,7 +77,7 @@ pub(super) fn show_body<T: LayerTree>(
         .rename(true)
         .rename_column(NAME)
         .columns(columns)
-        .selection(Bind::bound(&mut selection))
+        .selection(Bind::given(selection.clone()))
         .can_rename(|key| matches!(key, LayerRowKey::Layer(id) if tree.info(id).renamable))
         .accepts(|drag: &ListDrag<LayerRowKey<T::Id>>, _over, insert| accepts_drop(tree, drag, order, insert, mods))
         .drag_payload({
@@ -109,7 +111,13 @@ pub(super) fn show_body<T: LayerTree>(
         },
         _ => None,
     };
-    let selection_changed = out.events.iter().any(|event| matches!(event, CollectionEvent::Selection { .. }));
+    let mut selection_changed = false;
+    for event in &out.events {
+        if let CollectionEvent::Selection { change, .. } = event {
+            selection.apply(change.clone());
+            selection_changed = true;
+        }
+    }
     let list_events = out.events;
     map_events(cx, order, &parent_of, filtered, lock_name, session, list_events, &mut events);
     if selection_changed {

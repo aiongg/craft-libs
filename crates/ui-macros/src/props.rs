@@ -208,6 +208,7 @@ const COLLECTION: &[Forwarded] = &[
         "$ui::contract::RowHeight",
         "How tall the rows are: text rows for a read-only display table, control-high rows for a list the user picks from.",
     ),
+    ("row_extent", "$ui::contract::RowExtent", "Where the row heights come from: one extent per row kind (default), or each row's content."),
     ("notch", "$ui::contract::Notch", "The distance one wheel notch scrolls the rows."),
     ("middle_button", "$ui::contract::MiddleButton", "What a middle press does: pan or latched auto-scroll."),
     ("invert_middle", "bool", "Flip the direction of middle-button pan and auto-scroll."),

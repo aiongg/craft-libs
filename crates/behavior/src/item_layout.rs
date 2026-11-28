@@ -341,7 +341,8 @@ fn line_of(at: usize) -> u32 {
     u32::try_from(at).unwrap_or(u32::MAX)
 }
 
-/// The rows of a `SpanLayout::sized` layout: their extents, and which of them take their measured height.
+/// The rows of a `SpanLayout::sized` or `SpanLayout::kinds` layout: their extents, and which of them take their
+/// measured height (none in a layout by kinds).
 #[derive(Clone, Debug)]
 struct Sized {
     lines: LineIndex,
@@ -388,6 +389,33 @@ impl SpanLayout {
         );
         let auto = hints.iter().map(|hint| matches!(hint, SizeHint::Auto)).collect();
         Self { row_h, count: hints.len(), width, columns: Vec::new(), tree: false, rows: Some(Sized { lines, auto }), fits: BTreeMap::new() }
+    }
+
+    /// Rows as tall as their kind (`ItemSource::row_kind`): `extent(kind)` gives a kind's height and is asked once per
+    /// kind. `Height`, `Rect` and `Aspect` hints are the app's, as in `sized`. No row takes a measured height.
+    pub fn kinds<K>(source: &dyn ItemSource<K>, width: f32, row_h: f32, extent: &mut dyn FnMut(u32) -> f32) -> Self {
+        let mut extents: Vec<(u32, f32)> = Vec::new();
+        let mut of_kind = |kind: u32| match extents.iter().find(|(held, _)| *held == kind) {
+            Some(&(_, height)) => height,
+            None => {
+                let height = extent(kind);
+                extents.push((kind, height));
+                height
+            }
+        };
+        let count = source.len();
+        // The lines index stores only the rows that differ from its default: the first row's kind.
+        let default = if count == 0 { row_h } else { of_kind(source.row_kind(0)) };
+        let lines = LineIndex::from_sizes(
+            (0..count).map(|at| match source.size_hint(at) {
+                SizeHint::Height(height) => height,
+                SizeHint::Rect(size) => size.y,
+                SizeHint::Aspect(aspect) if aspect > 0.0 => width / aspect,
+                _ => of_kind(source.row_kind(at)),
+            }),
+            default,
+        );
+        Self { row_h, count, width, columns: Vec::new(), tree: false, rows: Some(Sized { lines, auto: Vec::new() }), fits: BTreeMap::new() }
     }
 
     /// The width of row `at`: the rows', or less where it is as wide as it measured.

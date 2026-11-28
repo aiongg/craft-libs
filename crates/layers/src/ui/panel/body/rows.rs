@@ -4,7 +4,7 @@ use craft_behavior::{ColumnKey, DisplayOrder, ItemSource, Selection};
 use craft_keymap::Mods;
 use craft_ui::Ui;
 use craft_ui::contract::{MemoKey, MemoProps, OpenChange, Revision, SweepApply, Tracked};
-use craft_ui::list::{ThumbTarget, tree_steps};
+use craft_ui::list::{ListRowKind, ThumbSize, ThumbTarget, tree_steps};
 use craft_ui::primitives::textures::Revision as PixelRevision;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use super::super::row::{EYE, LOCK};
 use super::super::{Groups, LayerRowLook, Session};
 use crate::ui::filter::LayerFilter;
 use crate::ui::thumbs::{LayerThumb, ThumbContents};
-use crate::ui::tree::{LayerInfo, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
+use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
 
 /// One displayed row.
 pub(in crate::ui::panel) struct DisplayRow<Id> {
@@ -29,6 +29,9 @@ pub(in crate::ui::panel) struct DisplayRow<Id> {
     sub_steps: Option<usize>,
     pub(super) has_children: bool,
     pub(super) open: bool,
+    /// The row shows a thumbnail at the panel's thumbnail size: a layer row other than a compact artboard (one without
+    /// masks), or a Smart Filters header with a filter mask.
+    thumbnail: bool,
 }
 
 /// What the display order derives from: the tree's tracked revision, the filter and the groups a reveal opens. A
@@ -122,23 +125,29 @@ pub(in crate::ui::panel) struct LayerRows<'t, T: LayerTree> {
     tree: &'t T,
     model: Arc<RowsModel<T::Id>>,
     reads: Option<RowReads<'t, T::Id>>,
+    /// The panel's thumbnail size: the rows' kinds follow it.
+    thumbs: ThumbSize,
+    /// The display order's revision with the thumbnail size, so a change of the rows' kinds moves it.
+    revision: u64,
 }
 
 impl<'t, T: LayerTree> LayerRows<'t, T> {
-    /// The rows for `filter` and `opened`, derived in the body `ui` builds from the tracked `tree`; with `reads`, the
-    /// rows report versions.
+    /// The rows for `filter` and `opened`, derived in the body `ui` builds from the tracked `tree`, with thumbnails at
+    /// `thumbs`; with `reads`, the rows report versions.
     pub(in crate::ui::panel) fn new(
         ui: &mut Ui,
         tree: &'t Tracked<T>,
         filter: &LayerFilter,
         opened: &[T::Id],
+        thumbs: ThumbSize,
         reads: Option<RowReads<'t, T::Id>>,
     ) -> Self {
         let key = RowsKey { tree: tree.revision(), filter, opened };
         // The low half of the key's hash tells the list when the order changed.
         let revision = MemoKey::of(&key) as u64;
         let model = ui.derived(&key, || RowsModel::walk(&**tree, filter, opened, revision));
-        LayerRows { tree: &**tree, model, reads }
+        let revision = craft_ui_rt::hash_key(&(model.revision, thumbs));
+        LayerRows { tree: &**tree, model, reads, thumbs, revision }
     }
 
     pub(in crate::ui::panel) fn rows(&self) -> &[DisplayRow<T::Id>] {
@@ -184,7 +193,7 @@ impl<T: LayerTree> DisplayOrder<LayerRowKey<T::Id>> for LayerRows<'_, T> {
     }
 
     fn revision(&self) -> Option<u64> {
-        Some(self.model.revision)
+        Some(self.revision)
     }
 }
 
@@ -217,6 +226,13 @@ impl<T: LayerTree> ItemSource<LayerRowKey<T::Id>> for LayerRows<'_, T> {
         let shape = (row.paint_depth, row.has_children, row.open, row.sub_steps);
         Some(craft_ui_rt::hash_key(&(reads.stamp, revision, target, hovered, reads.pictures(&row.key), shape)))
     }
+
+    /// A layer row or a sub-row, with a thumbnail at the panel's size where it shows one.
+    fn row_kind(&self, at: usize) -> u32 {
+        let row = &self.model.rows[at];
+        let thumb = if row.thumbnail { self.thumbs } else { ThumbSize::None };
+        ListRowKind { thumb, sub_row: row.sub_steps.is_some(), ..ListRowKind::default() }.kind()
+    }
 }
 
 fn sub_label<T: LayerTree>(tree: &T, id: &T::Id, group: SubRowGroup, index: Option<usize>) -> Option<Cow<'static, str>> {
@@ -243,7 +259,7 @@ struct Level {
 }
 
 fn leaf<Id>(key: LayerRowKey<Id>, level: Level) -> DisplayRow<Id> {
-    DisplayRow { key, depth: level.shown, paint_depth: level.true_depth, sub_steps: None, has_children: false, open: false }
+    DisplayRow { key, depth: level.shown, paint_depth: level.true_depth, sub_steps: None, has_children: false, open: false, thumbnail: false }
 }
 
 /// A walk of the tree for the display order.
@@ -286,6 +302,8 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
         let at = out.len();
         if shown {
             let mut row = leaf(LayerRowKey::Layer(id.clone()), level);
+            let info = tree.info(&id);
+            row.thumbnail = !(info.kind == LayerKind::Artboard && info.masks.is_empty());
             row.has_children = !below.is_empty();
             let row_has_children = row.has_children;
             row.open = row.has_children && open;
@@ -313,7 +331,7 @@ fn push_sub_rows<T: LayerTree>(tree: &T, id: &T::Id, level: Level, steps: usize,
     let header = |key| DisplayRow { sub_steps: Some(steps + 1), ..leaf(key, level) };
     let item = |key| DisplayRow { sub_steps: Some(steps + 2), ..leaf(key, level) };
     if let Some(sub) = tree.sub_rows(id, SubRowGroup::SmartFilters) {
-        out.push(header(LayerRowKey::Filters(id.clone(), None)));
+        out.push(DisplayRow { thumbnail: sub.header.mask, ..header(LayerRowKey::Filters(id.clone(), None)) });
         (0..sub.items.len()).for_each(|i| out.push(item(LayerRowKey::Filters(id.clone(), Some(i)))));
     }
     if let Some(sub) = tree.sub_rows(id, SubRowGroup::Effects) {

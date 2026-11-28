@@ -29,6 +29,10 @@ mod text_field;
 mod tracked;
 mod windows;
 
+/// Counts allocations, so a trial can count those of its own rounds (`alloc::thread_allocations`).
+#[global_allocator]
+static ALLOC: craft_ui_test_kit::rt::alloc::CountingAlloc = craft_ui_test_kit::rt::alloc::CountingAlloc;
+
 use crate::skeleton::{IconButton, Stack};
 use craft_behavior::IconId;
 use craft_ui_contract::contract::{MemoProps, MemoView, Outbox, Ui};

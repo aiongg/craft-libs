@@ -60,8 +60,8 @@ pub use body::pad_of;
 pub use collection::{
     ActivateOn, CollectionEvent, CollectionProps, CollectionResponse, ColumnAlign, ColumnEvent, ColumnKind, ColumnLayout, ColumnRemove,
     ColumnRequest, ColumnSort, ColumnSpec, ContextMenuRequest, DeleteTarget, DragPayload, DropAt, DropKind, DropPayload, DropPlace, EdgePress,
-    HeaderMenuRequest, HoverLead, ItemKeys, LeadOnOpen, LeadSource, ListDrag, OpenChange, PendingDrop, Rename, ReorderMove, ReorderRule, RowHeight,
-    RowPressed, RowPreview, RowState, SelectMode, ShownRow, SpaceAction, ToggleColumn, ToggleEdit,
+    HeaderMenuRequest, HoverLead, ItemKeys, LeadOnOpen, LeadSource, ListDrag, OpenChange, PendingDrop, Rename, ReorderMove, ReorderRule, RowExtent,
+    RowHeight, RowPressed, RowPreview, RowState, SelectMode, ShownRow, SpaceAction, ToggleColumn, ToggleEdit,
 };
 #[doc(hidden)]
 pub use container::InBar;
@@ -692,6 +692,24 @@ pub trait Collection: Component + HasProps + Meta<Shape = shape::Items> {
 
     /// The layout of `source` at `width`.
     fn item_layout(&self, source: &dyn ItemSource<Self::Key>, width: f32, cx: &StyleCx<'_>) -> Self::ItemLayout;
+
+    /// The height of a row of kind `kind` (`ItemSource::row_kind`) under `cx`, in a collection whose rows take one
+    /// extent per kind (`RowExtent::Kind`). Asked once per kind when the layout is built, which happens only when the
+    /// layout's stamp moves (the env and the row height among its inputs). The default is the row height.
+    fn kind_extent(&self, _kind: u32, cx: &StyleCx<'_>) -> f32 {
+        self.items().row_height.of(cx)
+    }
+
+    /// The rows of `source` at `width` as the collection's `row_extent` sizes them: one extent per row kind
+    /// (`kind_extent`), or each row as tall as it measures (`RowExtent::Content`). A collection of rows builds the
+    /// `SpanLayout` of its `item_layout` with it.
+    fn span_rows(&self, source: &dyn ItemSource<Self::Key>, width: f32, cx: &StyleCx<'_>) -> craft_behavior::SpanLayout {
+        let row = self.items().row_height.of(cx);
+        match self.items().row_extent {
+            RowExtent::Kind => craft_behavior::SpanLayout::kinds(source, width, row, &mut |kind| self.kind_extent(kind, cx)),
+            RowExtent::Content => craft_behavior::SpanLayout::sized(source, width, row),
+        }
+    }
 
     /// The layout of `source` at `width`, given the layout of the last pass. An implementor may reuse `previous`
     /// when the width and the rows stamp are the same and the source's revision has not moved; the default builds
