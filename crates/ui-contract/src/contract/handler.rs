@@ -58,6 +58,19 @@ impl Handlers {
         self.0.push(Rc::new(Slot { event, app: TypeId::of::<A>(), app_name: std::any::type_name::<A>(), handler: Rc::new(erased) }));
     }
 
+    /// Sets the handler for `F` to call `from`'s handler for `E` with `map(event)`: a component that reports its
+    /// members' events through one handler of its own (a footer's pick) hands each member its share. Nothing is set
+    /// when `from` has no handler for `E`.
+    pub fn forward<E: 'static, F: 'static>(&mut self, from: &Handlers, map: impl Fn(F) -> E + 'static) {
+        let Some(slot) = from.0.iter().find(|slot| slot.event == TypeId::of::<E>()) else { return };
+        let Some(inner) = from.get::<E>() else { return };
+        let erased: Erased<F> = Rc::new(RefCell::new(move |act: &mut Act<'_, dyn Any>, event: F| (inner.borrow_mut())(act, map(event))));
+        let event = TypeId::of::<F>();
+        let forwarded = Slot { event, app: slot.app, app_name: slot.app_name, handler: Rc::new(erased) };
+        self.0.retain(|slot| slot.event != event);
+        self.0.push(Rc::new(forwarded));
+    }
+
     pub(crate) const fn new() -> Handlers {
         Handlers(Vec::new())
     }

@@ -19,13 +19,15 @@ struct App {
     n: usize,
     clicks: u32,
     commands: u32,
+    /// The indexes a footer-like pick handler received.
+    picks: Vec<usize>,
     /// The click handler writes `a`.
     writes_a: bool,
 }
 
 impl App {
     fn new(n: usize) -> App {
-        App { a: Tracked::new(0), b: Tracked::new(0), n, clicks: 0, commands: 0, writes_a: false }
+        App { a: Tracked::new(0), b: Tracked::new(0), n, clicks: 0, commands: 0, picks: Vec::new(), writes_a: false }
     }
 }
 
@@ -143,10 +145,18 @@ impl View<App> for ReadsB {
     }
 }
 
+/// The event a footer-like container reports for the member that was clicked.
+struct Pick(usize);
+
 fn view(ui: &mut Ui<'_, '_>, app: &mut App) {
     let app: &App = app;
     Show::show(Square { common: Common::new(), instance: true }.label("Push".to_owned()).on_click(click), ui);
     Show::show(Square { common: Common::new(), instance: false }.label("Plain".to_owned()).on_click(click), ui);
+    let mut owner = Common::new();
+    owner.handlers().set(|act: &mut Act<'_, App>, pick: Pick| act.app.picks.push(pick.0));
+    let owner = owner.handlers().clone();
+    Show::show(Square { common: Common::new(), instance: true }.label("Member0".to_owned()).forward_click(&owner, |_| Pick(0)), ui);
+    Show::show(Square { common: Common::new(), instance: true }.label("Member1".to_owned()).forward_click(&owner, |_| Pick(1)), ui);
     ui.view(app, ReadsA);
     for i in 0..app.n {
         ui.view(app, ReadsB(i));
@@ -242,5 +252,19 @@ fn a_key_command_reaches_the_app_scope_with_the_app_at_event_time() {
         let report = h.last_report();
         let r = &report.frame;
         assert_eq!((r.restarts, r.rounds, r.runs), (0, 0, 0), "a command that writes nothing read builds nothing (n = {n}): {report:?}");
+    }
+}
+
+#[test]
+fn a_click_on_a_member_runs_the_containers_pick_handler_at_event_time() {
+    for n in SIZES {
+        let mut h = harness(n, false);
+        let member = h.get_by_label("Member1");
+        h.press(&member);
+        h.release(&member);
+        let released = h.last_report();
+        assert_eq!(h.state().picks, vec![1], "the handler ran once with the member's index (n = {n})");
+        let r = &released.frame;
+        assert_eq!((r.restarts, r.rounds, r.runs), (0, 0, 0), "the pick restarts no view and builds nothing (n = {n}): {released:?}");
     }
 }
