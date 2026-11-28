@@ -1,11 +1,10 @@
-//! Trials for the cells and memos a node keeps by key ([`BuildCx::keyed_state`], [`BuildCx::keyed_memo`]) and for
-//! the reshow scope ([`BuildCx::reshow`]).
+//! Trials for the cells and memos a node keeps by key ([`BuildCx::keyed_state`], [`BuildCx::keyed_memo`]).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use craft_ui_rt::record::RecordingRenderer;
-use craft_ui_rt::{BuildCx, Constraints, Driver, Element, LayoutCx, MemoCell, Runtime, Show, State, Vec2};
+use craft_ui_rt::{BuildCx, Driver, Element, MemoCell, Runtime, State, Vec2};
 
 use super::common::{MAIN, TestPlatform, tokens};
 
@@ -136,97 +135,4 @@ fn a_build_that_does_not_ask_frees_the_keyed_cells_and_one_that_keeps_its_childr
     k.keep.set(&mut k.driver.runtime, true);
     k.driver.step(2.0);
     assert_eq!((k.holds(one), k.holds(three)), ((true, true), (true, true)), "a build that keeps its children keeps every keyed cell");
-}
-
-/// Shows child 7, then shows again in a reshow scope what `mode` says, and notes its child count at layout.
-struct Shower {
-    mode: State<u8>,
-    clean: Rc<Cell<Option<bool>>>,
-    count: Rc<Cell<usize>>,
-    runs: Rc<Cell<u32>>,
-}
-
-impl Element for Shower {
-    type Output = ();
-    type Local = ();
-
-    fn props_key(&self) -> u64 {
-        0
-    }
-
-    fn init(&self, _: &mut BuildCx<'_>) {}
-
-    fn build(&self, _: &mut (), cx: &mut BuildCx<'_>) {
-        let mode = self.mode.get(cx);
-        let child = |key: u32| Counted { key, runs: Rc::clone(&self.runs) };
-        cx.keyed(7u32, |cx| child(7).show(cx));
-        match mode {
-            // The same child again, in a scope.
-            0 => self.clean.set(Some(cx.reshow(|cx| cx.keyed(7u32, |cx| child(7).show(cx))).1)),
-            // A child the build had not shown, in a scope.
-            1 => self.clean.set(Some(cx.reshow(|cx| cx.keyed(8u32, |cx| child(8).show(cx))).1)),
-            // The same child again, outside a scope.
-            _ => cx.keyed(7u32, |cx| child(7).show(cx)),
-        }
-    }
-
-    fn layout(&self, _: &mut (), cx: &mut LayoutCx<'_>, c: Constraints) -> Vec2 {
-        self.count.set(cx.child_count());
-        c.max
-    }
-}
-
-struct Counted {
-    key: u32,
-    runs: Rc<Cell<u32>>,
-}
-
-impl Element for Counted {
-    type Output = ();
-    type Local = ();
-
-    fn props_key(&self) -> u64 {
-        u64::from(self.key)
-    }
-
-    fn init(&self, _: &mut BuildCx<'_>) {}
-
-    fn build(&self, _: &mut (), _: &mut BuildCx<'_>) {
-        self.runs.set(self.runs.get() + 1);
-    }
-}
-
-fn shower(mode: u8) -> (Driver<TestPlatform, RecordingRenderer>, Rc<Cell<Option<bool>>>, Rc<Cell<usize>>, Rc<Cell<u32>>) {
-    let mut rt = Runtime::new(tokens());
-    let mode = rt.store_mut().create(mode);
-    let (clean, count, runs) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-    rt.set_root(MAIN, Shower { mode, clean: Rc::clone(&clean), count: Rc::clone(&count), runs: Rc::clone(&runs) });
-    let mut driver = Driver::new(rt, TestPlatform::new(Vec2::new(200.0, 200.0), 1.0), RecordingRenderer::default());
-    driver.step(0.0);
-    (driver, clean, count, runs)
-}
-
-#[test]
-fn a_child_shown_again_in_a_reshow_scope_is_the_same_node_in_its_first_place() {
-    let (_, clean, count, runs) = shower(0);
-    assert_eq!(clean.get(), Some(true), "the scope reached only the child shown before it");
-    assert_eq!(count.get(), 1, "the node has the one child");
-    assert_eq!(runs.get(), 1, "the second show keeps the child its first show built");
-}
-
-#[test]
-fn a_child_first_shown_in_a_reshow_scope_goes() {
-    let (driver, clean, count, runs) = shower(1);
-    assert_eq!(clean.get(), Some(false), "the scope reached a child the build had not shown");
-    assert_eq!(count.get(), 1, "the child shown only in the scope is not the node's");
-    assert_eq!(runs.get(), 2, "both children built");
-    let root = driver.runtime.root(MAIN).expect("the root");
-    let gone = root.child(craft_ui_rt::id::ChildKey::Keyed(craft_ui_rt::hash_key(&8u32), 0));
-    assert_eq!(driver.runtime.window_of(gone), None, "the scope's child went with its subtree");
-}
-
-#[test]
-#[should_panic(expected = "two children with one key")]
-fn a_child_shown_twice_outside_a_reshow_scope_is_a_mistake() {
-    let _ = shower(2);
 }

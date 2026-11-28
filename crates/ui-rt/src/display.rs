@@ -256,22 +256,26 @@ pub enum Item {
     /// node keeps slot `key`'s items beside its display lists and paints them here. ui-rt puts them in place
     /// before a list reaches a renderer, so renderers never see a slot.
     Slot(u64),
-    /// One item in each pointer look ([`Look`]: rest, hover, press, in that order) of the node or of one of its parts
-    /// (`of`): the same item with the colours of that look. The node's paint resolves it from its interaction cells
-    /// ([`DisplayList::at`], [`crate::PaintCx::extend_at`]), so a hover or a press repaints the node and runs nothing.
-    /// The node's paint facts are not a dimension of the items: a node keeps one list per combination of the facts its
-    /// paint read, recorded when that combination first shows. Renderers never see one.
+    /// One item in each look of the node or of one of its parts (`of`): each combination of the node's paint facts
+    /// `facts` (a bit per fact) times each pointer look ([`Look`]: rest, hover, press, in that order), the same item
+    /// with the colours of that look. The item for combination `c` (bit j of `c` is the j-th fact of `facts`) and
+    /// pointer look `l` is `looks[3 * c + l]`. The node's paint resolves it from its interaction cells and its paint
+    /// facts ([`DisplayList::at`], [`crate::PaintCx::extend_at`]), so a hover, a press or a fact's flip repaints the
+    /// node and runs nothing. Renderers never see one.
     Looks {
         of: LookOf,
+        facts: u8,
         looks: Arc<[Item]>,
     },
-    /// Items shown only in the pointer looks of the node or of one of its parts (`of`) that `shown` marks, a bit per
-    /// [`Look`]: a part that exists in one interaction state (a trailing button shown while its row is hovered). The
+    /// Items shown only in the looks of the node or of one of its parts (`of`) that `shown` marks, a bit per look
+    /// indexed as [`Item::Looks`]' entries over the paint facts `facts`: a part that exists in one interaction state (a
+    /// trailing button shown while its row is hovered) or under one fact (the mark on the active layer's row). The
     /// node's paint resolves it as it resolves [`Item::Looks`], so the part appears and goes with no run. Renderers
     /// never see one.
     Shown {
         of: LookOf,
-        shown: u8,
+        facts: u8,
+        shown: u128,
         items: Arc<[Item]>,
     },
     PushClip(Clip),
@@ -388,17 +392,18 @@ impl DisplayList {
         self.items.iter().filter_map(Item::ink).reduce(|a, b| a.union(b))
     }
 
-    /// The pointer facts the list's [`Item::Looks`] and [`Item::Shown`] vary by: hover when an item's hover look
-    /// differs from its rest look, press when its press look differs from its hover look, each for the node or for
-    /// its parts.
+    /// The facts the list's [`Item::Looks`] and [`Item::Shown`] vary by: hover when an item's hover look differs from
+    /// its rest look in some combination of its paint facts, press when its press look differs from its hover look,
+    /// each for the node or for its parts, and the paint facts they are keyed by.
     pub fn varies(&self) -> Varies {
         let mut varies = Varies::default();
         for item in &self.items {
-            let (of, (hover, press)) = match item {
-                Item::Looks { of, looks } => (of, look_varies(|a, b| looks[a].same_colors(&looks[b]))),
-                Item::Shown { of, shown, .. } => (of, look_varies(|a, b| (shown >> a & 1) == (shown >> b & 1))),
+            let (of, facts, (hover, press)) = match item {
+                Item::Looks { of, facts, looks } => (of, *facts, look_varies(*facts, |a, b| looks[a].same_colors(&looks[b]))),
+                Item::Shown { of, facts, shown, .. } => (of, *facts, look_varies(*facts, |a, b| (shown >> a & 1) == (shown >> b & 1))),
                 _ => continue,
             };
+            varies.facts |= facts;
             match of {
                 LookOf::Node => {
                     varies.hover |= hover;
@@ -429,9 +434,9 @@ impl Item {
     /// follows, an [`Item::Shown`]'s items where that look shows them, any other item itself.
     pub fn resolve_into(&self, at: Pointed, out: &mut Vec<Item>) {
         match self {
-            Item::Looks { of, looks } => looks[at.look_of(*of) as usize].resolve_into(at, out),
-            Item::Shown { of, shown, items } => {
-                if shown >> at.look_of(*of) as usize & 1 == 1 {
+            Item::Looks { of, facts, looks } => looks[at.index(*of, *facts)].resolve_into(at, out),
+            Item::Shown { of, facts, shown, items } => {
+                if shown >> at.index(*of, *facts) & 1 == 1 {
                     items.iter().for_each(|item| item.resolve_into(at, out));
                 }
             }
@@ -509,10 +514,24 @@ pub enum LookOf {
     Part(u64),
 }
 
-/// Whether the three pointer looks differ by hover and by press, with `same(a, b)` whether looks `a` and `b` show the
-/// same.
-fn look_varies(same: impl Fn(usize, usize) -> bool) -> (bool, bool) {
-    (!same(0, 1), !same(1, 2))
+/// Whether the pointer looks differ by hover and by press in some combination of the paint facts `facts`, with
+/// `same(a, b)` whether looks `a` and `b` (indexed as [`Item::Looks`]' entries) show the same.
+fn look_varies(facts: u8, same: impl Fn(usize, usize) -> bool) -> (bool, bool) {
+    (0..1usize << facts.count_ones())
+        .fold((false, false), |(hover, press), c| (hover || !same(3 * c, 3 * c + 1), press || !same(3 * c + 1, 3 * c + 2)))
+}
+
+/// The bits of `bits` at the set bits of `mask`, packed from bit 0: the combination of `mask`'s facts `bits` holds.
+pub fn pack_facts(bits: u8, mask: u8) -> usize {
+    let mut packed = 0;
+    let mut at = 0;
+    for bit in 0..8 {
+        if mask >> bit & 1 == 1 {
+            packed |= usize::from(bits >> bit & 1) << at;
+            at += 1;
+        }
+    }
+    packed
 }
 
 /// What a node's paint resolves its state-keyed items with ([`DisplayList::at`]): the node's own pointer look, the
@@ -530,6 +549,11 @@ impl Pointed {
     /// The node's look `node` with no part facts and no paint facts.
     pub fn node(node: Look) -> Self {
         Pointed { node, hovered: None, pressed: None, facts: 0 }
+    }
+
+    /// The entry of an [`Item::Looks`] of `of` over the paint facts `facts` that these facts show.
+    pub fn index(&self, of: LookOf, facts: u8) -> usize {
+        3 * pack_facts(self.facts, facts) + self.look_of(of) as usize
     }
 
     /// The look `of` follows: the node's, or the part's (press while it holds the press, hover while hovered).
@@ -550,6 +574,8 @@ pub struct Varies {
     pub press: bool,
     pub part_hover: bool,
     pub part_press: bool,
+    /// The paint facts the looks are keyed by, a bit per fact.
+    pub facts: u8,
 }
 
 impl Varies {
@@ -560,6 +586,7 @@ impl Varies {
             press: self.press || other.press,
             part_hover: self.part_hover || other.part_hover,
             part_press: self.part_press || other.part_press,
+            facts: self.facts | other.facts,
         }
     }
 

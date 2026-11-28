@@ -188,13 +188,13 @@ impl Level {
 
 /// The node's lists for the pointer facts `look`.
 fn lists_at(kept: &Kept, look: Pointed) -> (DisplayList, DisplayList) {
-    kept.painted.as_ref().map(|p| p.shown(look.facts)).map(|p| (p.content.at(look), p.overlay.at(look))).unwrap_or_default()
+    kept.painted.as_ref().map(|p| (p.content.at(look), p.overlay.at(look))).unwrap_or_default()
 }
 
 /// Paints the node's kept paint for the pointer facts `look`, blended while a fade between looks runs; reads the frame
 /// time only while it does.
 pub(crate) fn paint_looks(kept: &Kept, cx: &mut PaintCx<'_>, look: Pointed) {
-    let Some(painted) = kept.painted.as_ref().map(|painted| painted.shown(look.facts)) else { return };
+    let Some(painted) = kept.painted.as_ref() else { return };
     if !painted.varies.any() {
         extend(cx, &painted.content, &painted.overlay, look);
         return;

@@ -277,7 +277,7 @@ impl Ui<'_, '_> {
         let p = self.cx.peek::<ScopeNode>(self.cx.node(), child)?;
         let entry = p.local.view.as_ref()?;
         let holds = p.local.id != Id::NULL && !entry.hidden && entry.env_key == self.env.scope_key() && entry.room == size;
-        let quiet = !p.state.marked && !p.state.path && !p.state.deliver && !p.state.look;
+        let quiet = !p.state.marked && !p.state.path && !p.state.deliver;
         (holds && quiet).then_some(p.node)
     }
 

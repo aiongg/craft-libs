@@ -27,7 +27,7 @@ pub use key::{EnvKey, Ink, StyleKey};
 pub use look::{
     ComponentStyle, Corners, DataColor, FieldLook, FocusLook, IconLook, StyleColor, SurfaceKind, SurfaceLook, TextLook, TrackFill, TrackLook,
 };
-pub(crate) use look::{StyleView, shared_looks};
+pub(crate) use look::{LookAt, LooksOf, StyleView, shared_looks};
 pub use paint::{
     AutoScrollMarkLook, HandleLook, MarkerLook, ResetMarkLook, ResizeLineLook, RuleKind, RuleLook, RuleWidth, ScrollBarKind, ScrollBarLook,
     resize_line_look,
@@ -37,7 +37,7 @@ pub use replacements::{DuplicateStyle, StyleReplacements};
 pub use span::Span;
 pub use state::StateSet;
 pub(crate) use state::{
-    MAX_FACTS, MAX_FLAG_FACTS, NodeFact, PointerReads, add_fact, fact_now, note_fact_read, note_part_read, note_pointer_read, pointer_reads,
+    MAX_FLAG_FACTS, NodeFact, PointerReads, add_fact, look_value, note_fact_read, note_part_read, note_pointer_read, pointer_reads, push_look_values,
     recording_look, with_fact_flags, with_facts,
 };
 pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};

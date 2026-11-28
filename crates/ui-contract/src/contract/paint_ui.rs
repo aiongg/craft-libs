@@ -285,59 +285,80 @@ impl PaintUi<'_> {
         self.while_hovered_or(part, None, f);
     }
 
-    /// Paints what `f` paints only while `fact` holds: a mark shown on the active layer's row. The node keeps its
-    /// recorded paint per combination of the facts its paint reads, so a write that flips the fact shows the paint
-    /// kept for the new combination, recorded alone when it first shows, and runs nothing (contract-rt 8).
+    /// Paints what `f` paints only while `fact` holds: a mark shown on the active layer's row. It is recorded once,
+    /// keyed by the fact, and the node's paint shows or hides it from the fact, so a write that flips it repaints the
+    /// node and runs nothing (contract-rt 8). Outside a recording, or when the node reads its most facts already, the
+    /// fact is a read of the run, which runs the node again when it flips.
     pub fn while_fact(&mut self, fact: &crate::contract::PaintFact, f: impl FnOnce(&mut Self)) {
-        if self.fact_holds(fact) {
-            f(self);
-        }
-    }
-
-    /// Paints what `f` paints only while the component (`part` `None`) or `part` is hovered or pressed, or while
-    /// `fact` holds: a trailing button revealed on a hovered or selected row. The hover is recorded once, as
-    /// [`while_hovered`](Self::while_hovered) records it, and the fact as [`while_fact`](Self::while_fact) reads it.
-    pub fn while_hovered_or(&mut self, part: Option<PartRef>, fact: Option<&crate::contract::PaintFact>, f: impl FnOnce(&mut Self)) {
-        if fact.is_some_and(|fact| self.fact_holds(fact)) {
-            return f(self);
-        }
-        let result = part.map(|part| self.results.get(&(part.key, part.index)).cloned().unwrap_or(crate::primitives::PartResult::IDLE));
-        let of = match &result {
-            None => Some(craft_ui_rt::LookOf::Node),
-            Some(result) => result.on_node.map(|(id, _)| craft_ui_rt::LookOf::Part(id)),
-        };
-        match of.filter(|_| crate::style::recording_look()) {
-            Some(of) => {
-                let canvas = self.canvas;
-                let mut f = Some(f);
-                // Shown in the hover and press looks.
-                canvas.shown_in(of, 0b110, || (f.take().expect("runs once"))(self));
-            }
-            // No paint recording, or a part with no node: the state now decides.
+        match self.fact_bit(fact) {
+            // Shown in every pointer look of the combination where the fact holds.
+            Some(bit) => self.shown_by(craft_ui_rt::LookOf::Node, 1 << bit, 0b111 << 3, f),
             None => {
-                let hovered = match result {
-                    None => self.pointer != Pointer::Rest,
-                    Some(result) => result.hovered || result.pressed(),
-                };
-                if hovered {
+                if host_ui(&mut *self.host, |ui| fact.read(ui.build_cx())) {
                     f(self);
                 }
             }
         }
     }
 
-    /// Whether `fact` holds for the paint being recorded: one of the node's paint facts, whose combination now the
-    /// recorded paint is kept for; outside a recording, or when the node reads its most facts already, a read by the
-    /// run, which runs the node again when it flips.
-    fn fact_holds(&mut self, fact: &crate::contract::PaintFact) -> bool {
-        let host = &mut *self.host;
-        match crate::style::add_fact(fact, || host_ui(host, |ui| fact.peek(ui.build_cx().runtime().store()))) {
-            Some(bit) => {
-                crate::style::note_fact_read(1 << bit);
-                crate::style::fact_now(bit)
+    /// Paints what `f` paints only while the component's value flag `flag` is `on`: a rule under a row that is not
+    /// `UNDIVIDED`. A flag that stands for one of the node's paint facts keys the items by it, so a flip repaints the
+    /// node and runs nothing; any other flag is decided by its value now, which reads no pointer fact.
+    pub fn while_flag<C: crate::contract::Component>(&mut self, cx: &Cx<'_, C>, flag: Flags, on: bool, f: impl FnOnce(&mut Self)) {
+        let state = &cx.core.state;
+        match state.fact_bits(flag) {
+            0 => {
+                if state.flags_unread().contains(flag) == on {
+                    f(self);
+                }
             }
-            None => host_ui(&mut *self.host, |ui| fact.read(ui.build_cx())),
+            facts => self.shown_by(craft_ui_rt::LookOf::Node, facts, if on { 0b111 << 3 } else { 0b111 }, f),
         }
+    }
+
+    /// Paints what `f` paints only while the component (`part` `None`) or `part` is hovered or pressed, or while
+    /// `fact` holds: a trailing button revealed on a hovered or selected row. It is recorded once, keyed by the
+    /// pointer looks and the fact, as [`while_hovered`](Self::while_hovered) and [`while_fact`](Self::while_fact) key it.
+    pub fn while_hovered_or(&mut self, part: Option<PartRef>, fact: Option<&crate::contract::PaintFact>, f: impl FnOnce(&mut Self)) {
+        let result = part.map(|part| self.results.get(&(part.key, part.index)).cloned().unwrap_or(crate::primitives::PartResult::IDLE));
+        let of = match &result {
+            None => Some(craft_ui_rt::LookOf::Node),
+            Some(result) => result.on_node.map(|(id, _)| craft_ui_rt::LookOf::Part(id)),
+        };
+        let bit = fact.and_then(|fact| self.fact_bit(fact));
+        match of.filter(|_| crate::style::recording_look()) {
+            // The hover and press looks, and every look of the combination where the fact holds.
+            Some(of) => match bit {
+                Some(bit) => self.shown_by(of, 1 << bit, 0b111_110, f),
+                None if fact.is_some_and(|fact| host_ui(&mut *self.host, |ui| fact.read(ui.build_cx()))) => f(self),
+                None => self.shown_by(of, 0, 0b110, f),
+            },
+            // No paint recording, or a part with no node: the state now decides.
+            None => {
+                let hovered = match result {
+                    None => self.pointer != Pointer::Rest,
+                    Some(result) => result.hovered || result.pressed(),
+                };
+                if hovered || fact.is_some_and(|fact| host_ui(&mut *self.host, |ui| fact.read(ui.build_cx()))) {
+                    f(self);
+                }
+            }
+        }
+    }
+
+    /// Records what `f` paints as items shown in the looks of `of` over the paint facts `facts` that `shown` marks
+    /// (`Item::Shown`).
+    fn shown_by(&mut self, of: craft_ui_rt::LookOf, facts: u8, shown: u128, f: impl FnOnce(&mut Self)) {
+        let canvas = self.canvas;
+        let mut f = Some(f);
+        canvas.shown_in(of, facts, shown, || (f.take().expect("runs once"))(self));
+    }
+
+    /// The bit of `fact` among the node's paint facts while a paint records; `None` outside a recording or when the
+    /// node reads its most facts already.
+    fn fact_bit(&mut self, fact: &crate::contract::PaintFact) -> Option<u8> {
+        let host = &mut *self.host;
+        crate::style::add_fact(fact, || host_ui(host, |ui| fact.peek(ui.build_cx().runtime().store())))
     }
 
     /// Paints `face` as the look of `part`: its style, surface and state fill from the part's state merged with the

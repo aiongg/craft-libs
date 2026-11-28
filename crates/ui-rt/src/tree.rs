@@ -26,9 +26,6 @@ impl Dirty {
     /// node and hands the output to its `show()` without running the node's hooks
     /// ([`crate::EventCx::request_delivery`]).
     pub(crate) const DELIVER: Dirty = Dirty(16);
-    /// On an inline node: its kept paint lacks the look its paint facts show now ([`crate::Element::paint_holds`]).
-    /// Its owner's build reaches it and the node records that look alone, without running its hooks.
-    pub(crate) const LOOK: Dirty = Dirty(32);
 
     pub(crate) fn has(self, d: Dirty) -> bool {
         self.0 & d.0 != 0
@@ -324,23 +321,6 @@ impl Tree {
             return;
         }
         n.dirty.insert(Dirty::DELIVER);
-        let owner = n.owner;
-        self.mark_path(owner);
-    }
-
-    /// Queues the record of the look the inline node `id` shows now and has not kept: it takes `LOOK`, each inline
-    /// owner above it takes `PATH`, and the build is queued on the first owner that can run, as
-    /// [`Tree::mark_deliver`] does. A node that is not inline builds instead.
-    pub(crate) fn mark_look(&mut self, id: NodeId) {
-        let Some(n) = self.nodes.get_mut(&id) else { return };
-        if n.is_fixed() {
-            return;
-        }
-        if !n.inline || n.owner.is_none() {
-            self.mark_build(id);
-            return;
-        }
-        n.dirty.insert(Dirty::LOOK);
         let owner = n.owner;
         self.mark_path(owner);
     }

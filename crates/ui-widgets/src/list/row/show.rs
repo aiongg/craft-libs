@@ -621,13 +621,13 @@ impl Component for ListRow<'_> {
         }
         let widths = self.widths(sizes, &|run| ui.draw().layout(run, f32::INFINITY).size().x);
         let placed = self.place(sizes, &widths, rect, rtl);
+        if self.layer {
+            // The divider under the row follows a row flag, keyed by its fact: a row that becomes the last or gains a
+            // sub-row under it repaints and runs nothing.
+            ui.while_flag(cx, Flags::UNDIVIDED, false, |ui| ui.draw().edge_rule(RuleKind::Divider, rect, RectSide::Bottom));
+        }
         {
             let draw = ui.draw();
-            // The divider under the row follows a row flag, resolved as a look (a read of the state set would read the
-            // pointer too): a row that becomes the last or gains a sub-row under it repaints and runs nothing.
-            if self.layer && cx.resolve(&Stateful::new(1.0_f32).when(Flags::UNDIVIDED, 0.0)) > 0.5 {
-                draw.edge_rule(RuleKind::Divider, rect, RectSide::Bottom);
-            }
             if self.layer {
                 // Each toggle cell's rule lies just past the cell, where a cell's fill never covers it.
                 for &x in &placed.dividers {

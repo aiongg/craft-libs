@@ -1,6 +1,6 @@
 //! `StateSet`: what a style resolves against.
 
-use craft_theme::{Flags, Mix, Resolve, State, StateMix, Stateful};
+use craft_theme::{Flags, Mix, PointerDependence, Resolve, State, StateMix, Stateful};
 use craft_ui_rt::Look;
 
 use crate::contract::PaintFact;
@@ -23,8 +23,9 @@ pub struct StateSet {
     now: Look,
     /// The ui-rt id of the part whose pointer looks `looks` are, `None` for the component's own.
     part: Option<u64>,
-    /// The value flags follow the node's flag facts (contract-rt 8): a recorded look keeps a value per combination of
-    /// them. Only the component's own state set and the part state sets built from it follow them.
+    /// The value flags follow the node's flag facts (contract-rt 8): a recorded value keeps its value in each
+    /// combination of the facts it depends on. Only the component's own state set and the part state sets built from
+    /// it follow them.
     follows: bool,
 }
 
@@ -72,8 +73,9 @@ impl StateSet {
     }
 
     /// The merged value flags. Any of them may be a focus flag or stand for a paint fact, so the read notes a read of
-    /// the focus facts and of the flag facts by the look being recorded (contract-rt 8, 15.6 rule 4): a focus move or
-    /// a fact's flip reruns the node. [`StateSet::has`] reads one flag.
+    /// the focus facts and of the flag facts by the look being recorded (contract-rt 8, 15.6 rule 4): a branch on them
+    /// is no value the paint keeps, so a focus move or a fact's flip reruns the node. [`StateSet::has`] reads one flag;
+    /// a part shown under a flag fact is [`crate::contract::PaintUi::while_flag`]'s.
     pub fn flags(&self) -> Flags {
         note_focus_read();
         if self.follows {
@@ -83,7 +85,7 @@ impl StateSet {
     }
 
     /// Whether every flag in `flag` is set. Only a read of `FOCUSED` or `FOCUS_VISIBLE` notes the focus read, and only
-    /// a read of a flag that stands for a paint fact notes that fact's read.
+    /// a read of a flag that stands for a paint fact notes that fact's read (the node reruns when it flips).
     pub fn has(&self, flag: Flags) -> bool {
         if flag.intersects(Flags::FOCUSED | Flags::FOCUS_VISIBLE) {
             note_focus_read();
@@ -99,6 +101,12 @@ impl StateSet {
         self.flags
     }
 
+    /// The paint facts (a bit per fact) that stand for the value flags in `flag`, while a look is recorded for a node
+    /// whose flags this set follows; 0 otherwise.
+    pub(crate) fn fact_bits(&self, flag: Flags) -> u8 {
+        if self.follows && recording_look() { FlagFacts::now().bits_of(flag) } else { 0 }
+    }
+
     /// The component is disabled.
     pub fn is_disabled(&self) -> bool {
         self.state == State::Disabled
@@ -111,32 +119,44 @@ impl StateSet {
     /// node that takes presses, only for a look that changes with them.
     ///
     /// While a look is recorded for a node with flag facts (a band row's `SELECTED` and `LEAD`), a state set that
-    /// follows them notes the facts a look depends on: the value is the one their combination now gives, and the node
-    /// keeps the recorded paint for that combination; a flip to a combination it has not kept records that one
+    /// follows them resolves a look that depends on some of them in each combination of those facts as well: a theme
+    /// colour keeps every combination's values, which the node's paint resolves from the facts, so a flip repaints the
+    /// node and runs nothing; any other value is the one the facts give now, and the node reruns when one flips
     /// (contract-rt 8).
     pub fn resolve<T: Mix>(&self, look: &Stateful<T>) -> T {
         if look.flag_dependence(self.state, Flags::FOCUSED | Flags::FOCUS_VISIBLE) {
             note_focus_read();
         }
         let recording = recording_look();
-        if recording && self.follows {
-            let facts = FlagFacts::now();
-            let on = look.on.is_some() && self.state != State::Disabled;
-            note_fact_read(facts.bits_where(|flag| look.flag_dependence(self.state, flag) || (on && flag.intersects(Flags::ON))));
-        }
-        let reads = look.pointer_dependence(self.state, self.flags);
-        if recording && (reads.hover || reads.press) {
-            // One value per pointer look: a type the paint keeps per look (a theme colour) is resolved by the node's
-            // paint from its interaction state; any other value is the one shown now, and the node reruns when a
-            // pointer fact it varies by flips.
-            let looks = self.looks.map(|(state, t)| look.resolve(state, self.flags, t));
-            let (value, kept) = T::by_look(looks, self.now as usize, self.part);
+        let facts = if recording && self.follows { FlagFacts::now() } else { FlagFacts::default() };
+        let on = look.on.is_some() && self.state != State::Disabled;
+        let depends = facts.bits_where(|flag| look.flag_dependence(self.state, flag) || (on && flag.intersects(Flags::ON)));
+        let reads = (0..1usize << depends.count_ones()).fold(PointerDependence::default(), |reads, combo| {
+            let read = look.pointer_dependence(self.state, facts.flags_at(self.flags, depends, combo));
+            PointerDependence { hover: reads.hover || read.hover, press: reads.press || read.press }
+        });
+        if recording && (reads.hover || reads.press || depends != 0) {
+            // One value per look: each combination of the facts the look depends on, in each pointer look. A type the
+            // paint keeps per look (a theme colour) is resolved by the node's paint from its interaction state and its
+            // facts; any other value is the one shown now, and the node reruns when a fact it varies by flips.
+            let mut looks: smallvec::SmallVec<[T; 12]> = smallvec::SmallVec::new();
+            for combo in 0..1usize << depends.count_ones() {
+                let flags = facts.flags_at(self.flags, depends, combo);
+                let ons = flags.intersects(Flags::ON);
+                for (state, t) in self.looks {
+                    let t = if depends != 0 { StateMix::new(t.hover, t.press, f32::from(u8::from(ons))) } else { t };
+                    looks.push(look.resolve(state, flags, t));
+                }
+            }
+            let now = 3 * craft_ui_rt::pack_facts(facts.now, depends) + self.now as usize;
+            let (value, kept) = T::by_look(&looks, depends, now, self.part);
             if !kept {
                 match self.part {
                     None => note_pointer_read(reads.hover, reads.press),
                     Some(_) if reads.hover || reads.press => note_part_read(),
                     Some(_) => {}
                 }
+                note_fact_read(depends);
             }
             return value;
         }
@@ -144,8 +164,8 @@ impl StateSet {
     }
 }
 
-/// The most paint facts one node reads: it keeps at most one recorded paint per combination of them. A list row reads
-/// its four flag facts and the mark of the active item (`PaintUi::while_fact`).
+/// The most paint facts one node's values are keyed by. A list row reads its four flag facts and the mark of the active
+/// item (`PaintUi::while_fact`).
 pub(crate) const MAX_FACTS: usize = 5;
 
 /// The most of them that stand for value flags (a band row's `SELECTED`, `LEAD`, `UNDIVIDED` and `STRIPED`).
@@ -184,6 +204,19 @@ impl FlagFacts {
         })
     }
 
+    /// `flags` with the facts of `depends` set as combination `combo` gives them (bit j of `combo` is the j-th fact of
+    /// `depends`) and the others as `flags` has them.
+    fn flags_at(&self, mut flags: Flags, depends: u8, combo: usize) -> Flags {
+        let mut at = 0;
+        for (bit, flag) in self.flags.iter().take(usize::from(self.count)).enumerate() {
+            if depends >> bit & 1 == 1 {
+                flags.set(*flag, combo >> at & 1 == 1);
+                at += 1;
+            }
+        }
+        flags
+    }
+
     /// `flags` with the flag facts set as they are now.
     fn flags_now(&self, flags: Flags) -> Flags {
         let mut flags = flags - self.mask;
@@ -217,7 +250,7 @@ thread_local! {
     static LOOK_FACTS: std::cell::RefCell<Vec<NodeFact>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Runs `f` (a node's look recording) with `facts` as the node's paint facts (the flag facts first, `flag` set), and
+/// Runs `f` (a node's paint recording) with `facts` as the node's paint facts (the flag facts first, `flag` set), and
 /// returns the facts it ends with: the paint may add facts of its own ([`add_fact`]).
 pub(crate) fn with_facts<R>(facts: Vec<NodeFact>, f: impl FnOnce() -> R) -> (R, Vec<NodeFact>) {
     let outer = LOOK_FACTS.with(|held| held.replace(facts));
@@ -250,14 +283,9 @@ pub(crate) fn with_fact_flags(flags: Flags) -> Flags {
     FlagFacts::now().flags_now(flags)
 }
 
-/// Whether paint fact `bit` of the node whose look is recorded holds now (the look records that combination).
-pub(crate) fn fact_now(bit: u8) -> bool {
-    LOOK_FACTS.with(|facts| facts.borrow().get(usize::from(bit)).is_some_and(|fact| fact.now))
-}
-
-/// Notes that the look being recorded depends on the paint facts `bits`: the node keeps it for their combination now,
-/// and a flip of one of them shows the look kept for the new combination, recorded then if it has none. Outside a
-/// recording it does nothing.
+/// Notes that the paint being recorded read the paint facts `bits` in a way no value keeps (a branch on a flag, a
+/// value of another type than a theme colour): the node reruns when one of them flips. Outside a recording it does
+/// nothing.
 pub(crate) fn note_fact_read(bits: u8) {
     if bits == 0 {
         return;
@@ -294,7 +322,7 @@ pub(crate) struct PointerReads {
     pub focus: bool,
     /// The hovered and pressed parts of the node, read by a part's look that a value could not hold.
     pub part: bool,
-    /// The node's paint facts (a bit per fact) the look depends on.
+    /// The node's paint facts (a bit per fact) the paint read in a way no value keeps: build reads.
     pub facts: u8,
 }
 
@@ -303,12 +331,51 @@ thread_local! {
     static POINTER_READS: std::cell::Cell<Option<PointerReads>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `f` (one look's state and paint) and returns the pointer facts it read.
+/// Runs `f` (one look's state and paint) and returns the pointer facts it read. The values of the recording's
+/// state-keyed colours live in the recording's value table ([`push_look_values`]) until the next outermost recording.
 pub(crate) fn pointer_reads<R>(f: impl FnOnce() -> R) -> (R, PointerReads) {
     let outer = POINTER_READS.with(|reads| reads.replace(Some(PointerReads::default())));
+    if outer.is_none() {
+        LOOK_VALUES.with(|table| {
+            let mut table = table.borrow_mut();
+            table.recording = table.recording.wrapping_add(1);
+            table.values.clear();
+        });
+    }
     let out = f();
     let read = POINTER_READS.with(|reads| reads.replace(outer)).unwrap_or_default();
     (out, read)
+}
+
+/// The values of the state-keyed colours of the recording on this thread: a colour that varies by look keeps the
+/// place of its values here ([`super::look::StyleColor`]), so a colour stays one small copyable value.
+#[derive(Default)]
+struct LookValues {
+    /// Counts the outermost recordings: a place from another one reads nothing.
+    recording: u32,
+    values: Vec<egui::Color32>,
+}
+
+thread_local! {
+    static LOOK_VALUES: std::cell::RefCell<LookValues> = std::cell::RefCell::new(LookValues::default());
+}
+
+/// Keeps `values` for the recording on this thread and returns their place: where they start and the recording.
+pub(crate) fn push_look_values(values: impl IntoIterator<Item = egui::Color32>) -> (u32, u32) {
+    LOOK_VALUES.with(|table| {
+        let mut table = table.borrow_mut();
+        let at = table.values.len() as u32;
+        table.values.extend(values);
+        (at, table.recording)
+    })
+}
+
+/// The value at `at + i` kept by the recording `recording`; `None` once another recording began.
+pub(crate) fn look_value(at: u32, recording: u32, i: usize) -> Option<egui::Color32> {
+    LOOK_VALUES.with(|table| {
+        let table = table.borrow();
+        (table.recording == recording).then(|| table.values.get(at as usize + i).copied()).flatten()
+    })
 }
 
 /// Whether a paint look is being recorded on this thread (`pointer_reads`).

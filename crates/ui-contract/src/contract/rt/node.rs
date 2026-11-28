@@ -539,8 +539,8 @@ pub(crate) struct Placed {
     pub(crate) size: Vec2,
 }
 
-/// One recorded paint of a node: its lists under and over its children, and the pointer facts their state-keyed values
-/// vary by, which the node's paint reads.
+/// The recorded paint of a node (contract-rt 8): its lists under and over its children, and the pointer facts and paint
+/// facts their state-keyed values vary by, which the node's paint reads.
 #[derive(Clone, Debug)]
 pub(crate) struct PaintLook {
     pub(crate) content: DisplayList,
@@ -554,59 +554,6 @@ impl PaintLook {
         let mut varies = content.varies().or(overlay.varies());
         varies.press &= takes_press;
         PaintLook { content, overlay, varies }
-    }
-}
-
-/// The most looks a node keeps: one per combination of the most paint facts it reads.
-const MAX_KEPT_LOOKS: usize = 1 << crate::style::MAX_FACTS;
-
-/// A node's recorded paint: one look per combination of the paint facts (`Kept::facts`) it was recorded under
-/// (contract-rt 8). Each look keeps the facts its recording read and their values then, and shows while those facts
-/// hold those values. A run records the look of the combination now and drops the others; a write that flips a fact
-/// to a combination no look covers queues `LOOK` (`ComponentNode::paint_holds`), and the node records that look alone
-/// in the frame's build (`run::record_look`).
-#[derive(Clone, Debug)]
-pub(crate) struct Painted {
-    /// `(read, values, look)`: the facts the look's recording read (a bit per fact) and their values then.
-    looks: smallvec::SmallVec<[(u8, u8, PaintLook); 2]>,
-}
-
-impl Painted {
-    /// The paint a run recorded with the facts `values` holding, of which its recording read `read`.
-    pub(crate) fn new(read: u8, values: u8, look: PaintLook) -> Painted {
-        Painted { looks: smallvec::smallvec![(read, values & read, look)] }
-    }
-
-    /// Adds the look recorded with the facts `values` holding, of which its recording read `read`.
-    pub(crate) fn add(&mut self, read: u8, values: u8, look: PaintLook) {
-        let values = values & read;
-        self.looks.retain(|(r, v, _)| (*r, *v) != (read, values));
-        if self.looks.len() >= MAX_KEPT_LOOKS {
-            // The run's look stays; the oldest recorded after it goes.
-            self.looks.remove(1);
-        }
-        self.looks.push((read, values, look));
-    }
-
-    /// The look for the paint facts `now` (a bit per fact), if one is kept.
-    pub(crate) fn look(&self, now: u8) -> Option<&PaintLook> {
-        self.looks.iter().find(|(read, values, _)| now & read == *values).map(|(_, _, look)| look)
-    }
-
-    /// The look for the paint facts `now`, or the run's when none is kept: the facts flipped after the frame's build,
-    /// and the next frame records their look.
-    pub(crate) fn shown(&self, now: u8) -> &PaintLook {
-        self.look(now).unwrap_or(&self.looks[0].2)
-    }
-
-    /// The facts any kept look's recording read: the node's paint reads them.
-    pub(crate) fn read(&self) -> u8 {
-        self.looks.iter().fold(0, |read, (r, _, _)| read | r)
-    }
-
-    /// The pointer facts any kept look varies by.
-    pub(crate) fn varies(&self) -> craft_ui_rt::Varies {
-        self.looks.iter().fold(craft_ui_rt::Varies::default(), |varies, (_, _, look)| varies.or(look.varies))
     }
 }
 
@@ -680,11 +627,10 @@ pub(crate) struct Kept {
     /// The label's rect, in node coordinates, a control that draws only its mark offers as part of its hit target
     /// (`FieldLabel::claim`): it takes the node's own sense and lies outside the node's bounds.
     pub(crate) claim: Option<craft_ui_rt::Rect>,
-    /// The recorded paint, a look per combination of the paint facts it was recorded under; `None` until the first
-    /// run.
-    pub(crate) painted: Option<Painted>,
-    /// The paint facts the kept looks are keyed by, in order (bit i is fact i), each with the value flag it stands for:
-    /// the node's paint reads those its looks' recordings read, and its access reads the flag facts.
+    /// The recorded paint, whose values are keyed by the pointer looks and the paint facts; `None` until the first run.
+    pub(crate) painted: Option<PaintLook>,
+    /// The paint facts the recorded values are keyed by, in order (bit i is fact i), each with the value flag it stands
+    /// for: the node's paint reads those its values vary by, and its access reads the flag facts.
     pub(crate) facts: Vec<(crate::contract::PaintFact, Option<crate::style::Flags>)>,
     /// Text the kept access node's description gains while a paint fact holds (`Access::describe_while`).
     pub(crate) access_described_while: Option<(crate::contract::PaintFact, String)>,
@@ -1073,14 +1019,6 @@ impl Element for ComponentNode {
         }
     }
 
-    /// A kept look covers the paint facts now, peeked: a flip to a combination none covers records that look in the
-    /// frame's build (`run::record_look`).
-    fn paint_holds(&self, kept: &Kept, store: &craft_ui_rt::Store) -> bool {
-        let Some(painted) = &kept.painted else { return true };
-        let read = painted.read();
-        read == 0 || painted.look(fact_bits(&kept.facts, read, |fact| fact.peek(store))).is_some()
-    }
-
     fn layout(&self, kept: &mut Kept, cx: &mut LayoutCx<'_>, _: Constraints) -> Vec2 {
         kept.place_children(cx, Vec2::ZERO);
         kept.size
@@ -1138,7 +1076,7 @@ impl Element for ComponentNode {
     fn paint(&self, kept: &Kept, cx: &mut PaintCx<'_>) {
         // Each fact is read only when the paint's values vary by it, so a press does not repaint a node
         // whose values have no press look, and a paint with no state-keyed value reads nothing.
-        let varies = kept.painted.as_ref().map(Painted::varies).unwrap_or_default();
+        let varies = kept.painted.as_ref().map(|painted| painted.varies).unwrap_or_default();
         let node = if varies.press && cx.interaction_fact(InteractFact::Pressed) {
             Pointer::Press
         } else if (varies.hover || varies.press) && cx.interaction_fact(InteractFact::Hovered) {
@@ -1150,11 +1088,9 @@ impl Element for ComponentNode {
         // shown part follows it.
         let hovered = if varies.part_hover || varies.part_press { cx.hovered_part() } else { None };
         let pressed = if varies.part_press { cx.pressed_part() } else { None };
-        // The paint facts are read as the pointer facts are: each only when a kept look's recording read it, so a
-        // write that flips it repaints the node and runs nothing (a look not kept yet was recorded in the frame's build,
-        // `paint_holds`).
-        let read = kept.painted.as_ref().map_or(0, Painted::read);
-        let facts = fact_bits(&kept.facts, read, |fact| fact.read(cx));
+        // The paint facts are read as the pointer facts are: each only when a value is keyed by it, so a write that
+        // flips it repaints the node and runs nothing.
+        let facts = fact_bits(&kept.facts, varies.facts, |fact| fact.read(cx));
         super::motion::paint_level(kept, cx);
         super::motion::paint_looks(kept, cx, craft_ui_rt::Pointed { node, hovered, pressed, facts });
         paint_drawn(kept, cx);

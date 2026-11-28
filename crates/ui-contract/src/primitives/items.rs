@@ -186,22 +186,23 @@ pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
     rgba(Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
 }
 
-/// The items `emit` gives in each pointer look of `of` (rest, hover, press), joined item by item into `Item::Looks` of
-/// `of` (contract-rt 8), when given (a colour it draws with differs between looks); once, with `None`, otherwise. When
-/// the looks give items of other kinds or numbers, the items it gives with `None`, which reads the look shown now
-/// through `StyleColor::egui`, so the node reruns when what the colours vary by flips.
-pub(crate) fn by_look(of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<usize>) -> Vec<Item>) -> Vec<Item> {
+/// The items `emit` gives in each look of `of` (each combination of its paint facts in each pointer look: rest,
+/// hover, press), joined item by item into `Item::Looks` of `of` (contract-rt 8), when given (a colour it draws with
+/// differs between looks); once, with `None`, otherwise. When the looks give items of other kinds or numbers, the
+/// items it gives with `None`, which reads the look shown now through `StyleColor::egui`, so the node reruns when what
+/// the colours vary by flips.
+pub(crate) fn by_look(of: Option<crate::style::LooksOf>, mut emit: impl FnMut(Option<crate::style::LookAt>) -> Vec<Item>) -> Vec<Item> {
     let Some(of) = of else { return emit(None) };
-    let lists: Vec<Vec<Item>> = (0..3).map(|look| emit(Some(look))).collect();
+    let lists: Vec<Vec<Item>> = (0..of.count()).map(|i| emit(Some(of.at(i)))).collect();
     match join_looks(of, lists) {
         Ok(joined) => joined,
         Err(_) => emit(None),
     }
 }
 
-/// `lists` (one per look) joined item by item into `Item::Looks` of `of` where their colours differ; the lists, untouched,
-/// when they hold items of other kinds or numbers.
-fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Result<Vec<Item>, Vec<Vec<Item>>> {
+/// `lists` (one per look of `of`) joined item by item into `Item::Looks` of `of` where their colours differ, each keyed
+/// by only the facts its items differ by; the lists, untouched, when they hold items of other kinds or numbers.
+fn join_looks(of: crate::style::LooksOf, lists: Vec<Vec<Item>>) -> Result<Vec<Item>, Vec<Vec<Item>>> {
     let kind = std::mem::discriminant::<Item>;
     let first = &lists[0];
     let matched = lists.iter().all(|list| list.len() == first.len() && list.iter().zip(first).all(|(a, b)| kind(a) == kind(b)));
@@ -213,13 +214,34 @@ fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Result<Vec<Item
         .map(|_| {
             let items: Vec<Item> = columns.iter_mut().map(|column| column.next().expect("lists of one length")).collect();
             if items.iter().all(|item| item.same_colors(&items[0])) {
-                items.into_iter().next().expect("one look at least")
-            } else {
-                Item::Looks { of, looks: items.into() }
+                return items.into_iter().next().expect("one look at least");
             }
+            let facts = varied_facts(of, |a, b| items[a].same_colors(&items[b]));
+            let kept = crate::style::LooksOf { of: of.of, facts };
+            let looks: Vec<Item> = (0..kept.count()).map(|i| items[of.index_of(kept.at(i))].clone()).collect();
+            Item::Looks { of: of.of, facts, looks: looks.into() }
         })
         .collect();
     Ok(joined)
+}
+
+/// The facts of `of` that some look differs by, with `same(a, b)` whether looks `a` and `b` of `of` show the same.
+pub(crate) fn varied_facts(of: crate::style::LooksOf, same: impl Fn(usize, usize) -> bool) -> u8 {
+    let mut facts = 0;
+    for bit in 0..8 {
+        let flip = 1u8 << bit;
+        if of.facts & flip == 0 {
+            continue;
+        }
+        let differs = (0..of.count()).any(|i| {
+            let at = of.at(i);
+            at.facts & flip == 0 && !same(i, of.index_of(crate::style::LookAt { facts: at.facts | flip, ..at }))
+        });
+        if differs {
+            facts |= flip;
+        }
+    }
+    facts
 }
 
 fn first_len(columns: &[std::vec::IntoIter<Item>]) -> usize {

@@ -835,7 +835,7 @@ impl<'a> Draw<'a> {
     }
 
     /// The line of [`line`](Self::line) in look `look` ([`StyleColor::in_look`]).
-    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<usize>) -> Line {
+    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<crate::style::LookAt>) -> Line {
         let points = match width {
             DataStrokeWidth::Named(width) => self.width(width),
             DataStrokeWidth::Data(DataWidth(points)) => points,
@@ -1002,7 +1002,7 @@ pub(crate) fn surface_look_items(
     let inner = look.inner.as_ref().map(|inner| state.resolve(inner));
     let keyed = crate::style::shared_looks([Some(fill), border, inner].into_iter().flatten());
     let kind = look.kind_in(state);
-    // Each pointer look's items in that look's colours (contract-rt 8).
+    // Each look's items in that look's colours (contract-rt 8).
     super::items::by_look(keyed, |at| {
         let pick = |color: StyleColor| StyleColor::new(color.in_look(at));
         let fill = pick(fill);

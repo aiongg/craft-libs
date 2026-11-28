@@ -149,12 +149,14 @@ pub trait Mix: Copy {
     fn mix(self, to: Self, t: f32) -> Self;
     /// Whether `self` and `other` are the same look: a blend between them changes nothing.
     fn same(self, other: Self) -> bool;
-    /// The look's value given its value in each pointer look (rest, hover, press) and the look shown now, an index of
-    /// `looks`; the looks are the pointer looks of the part with ui-rt part id `part`, or of the component itself
-    /// with `None`. A type a paint records per pointer look keeps all three and answers `true`; any other answers the
-    /// value shown now and `false`.
-    fn by_look(looks: [Self; 3], now: usize, part: Option<u64>) -> (Self, bool) {
-        let _ = part;
+    /// The look's value given its value in each look a paint can show and the look shown now, an index of `looks`:
+    /// for each combination of the paint facts `facts` (a bit per fact; bit j of a combination is the j-th fact of
+    /// `facts`), its value in each pointer look (rest, hover, press), so `looks[3 * c + l]` is combination `c` in
+    /// pointer look `l`. The pointer looks are those of the part with ui-rt part id `part`, or of the component itself
+    /// with `None`. A type a paint records per look keeps them all and answers `true`; any other answers the value
+    /// shown now and `false`.
+    fn by_look(looks: &[Self], facts: u8, now: usize, part: Option<u64>) -> (Self, bool) {
+        let _ = (facts, part);
         (looks[now], false)
     }
 }

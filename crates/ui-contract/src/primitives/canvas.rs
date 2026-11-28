@@ -333,9 +333,10 @@ impl<'a> Canvas<'a> {
         taken
     }
 
-    /// Records what `f` records at the current level as items shown only in the pointer looks of `of` that `shown`
-    /// marks, a bit per look (`Item::Shown`), resolved by the node's paint.
-    pub(crate) fn shown_in(&self, of: craft_ui_rt::LookOf, shown: u8, f: impl FnOnce()) {
+    /// Records what `f` records at the current level as items shown only in the looks of `of` over the paint facts
+    /// `facts` that `shown` marks, a bit per look indexed as `Item::Looks` entries (`Item::Shown`), resolved by the
+    /// node's paint.
+    pub(crate) fn shown_in(&self, of: craft_ui_rt::LookOf, facts: u8, shown: u128, f: impl FnOnce()) {
         let mark = self.mark();
         f();
         let items = {
@@ -345,13 +346,13 @@ impl<'a> Canvas<'a> {
             list.items.split_off(at)
         };
         if !items.is_empty() {
-            self.push(Item::Shown { of, shown, items: items.into() });
+            self.push(Item::Shown { of, facts, shown, items: items.into() });
         }
     }
 
     /// Records what `emit` records, once per look of `of` when its colours differ between looks, joined item by item
     /// into `Item::Looks` ([`super::items::by_look`]).
-    pub(crate) fn by_look(&self, of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<usize>)) {
+    pub(crate) fn by_look(&self, of: Option<crate::style::LooksOf>, mut emit: impl FnMut(Option<crate::style::LookAt>)) {
         if of.is_none() {
             return emit(None);
         }

@@ -15,7 +15,6 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, PressPhase, Selection, SelectionChange, SpanLayout};
-use craft_theme::Stateful;
 use craft_ui::contract::{
     Act, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx,
     EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PaintUi, PartsCx, Pointer as _, Reader, Response, Role, RowUi, SelectMode,
@@ -105,14 +104,10 @@ impl Component for Row {
         if !self.marks {
             return;
         }
-        // The flags resolved as looks: a read of the state set would read the pointer too.
-        let draw = ui.draw();
-        if cx.resolve(&Stateful::new(0.0_f32).when(Flags::STRIPED, 1.0)) > 0.5 {
-            draw.rule(RuleKind::Divider, cx.rect.left_center(), cx.rect.right_center());
-        }
-        if cx.resolve(&Stateful::new(1.0_f32).when(Flags::UNDIVIDED, 0.0)) > 0.5 {
-            draw.edge_rule(RuleKind::Divider, cx.rect, RectSide::Bottom);
-        }
+        // Parts shown under a flag fact: recorded once, keyed by the fact.
+        let rect = cx.rect;
+        ui.while_flag(cx, Flags::STRIPED, true, |ui| ui.draw().rule(RuleKind::Divider, rect.left_center(), rect.right_center()));
+        ui.while_flag(cx, Flags::UNDIVIDED, false, |ui| ui.draw().edge_rule(RuleKind::Divider, rect, RectSide::Bottom));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOut {
@@ -771,9 +766,8 @@ fn stripes_and_dividers_follow_inserts_and_deletes_by_repaint_and_run_no_kept_ro
         let before = pattern(&h);
         assert!(before.windows(2).all(|pair| pair[0].0 != pair[1].0), "every second row is striped (n = {n}): {before:?}");
         assert!(before.iter().all(|&(_, divided)| divided), "every row in view has a divider under it (n = {n}): {before:?}");
-        // The first insertion flips each kept row under it to a stripe it has not shown: a row that turns striped
-        // records that look (its build reaches it to record it), and one that turns plain shows the plain look its run
-        // kept. The second insertion flips them back, to looks they keep: no row that was there before both runs.
+        // An insertion flips the stripe of each kept row under it: the row's values are keyed by its stripe fact, so
+        // each repaints and runs nothing; only the new row runs.
         let mut inserted = Vec::new();
         for (round, key) in [10_000, 10_001].into_iter().enumerate() {
             h.state().built.borrow_mut().clear();
@@ -782,26 +776,22 @@ fn stripes_and_dividers_follow_inserts_and_deletes_by_repaint_and_run_no_kept_ro
             h.run();
             let built = std::mem::take(&mut *h.state().built.borrow_mut());
             assert!(built.contains(&key), "insertion {round} runs the new row (n = {n}): {built:?}");
-            assert!(built.len() as u32 <= report.looks + 1, "insertion {round} runs kept rows only to record looks (n = {n}): {built:?} {report:?}");
-            // The first new row moves down a place too, to a stripe it has not shown.
-            if round == 1 {
-                assert!(built.iter().all(|&run| run == key || run == 10_000), "insertion {round} runs no row it keeps (n = {n}): {built:?}");
-            }
+            assert_eq!(built, vec![key], "insertion {round} runs the new row alone (n = {n}): {built:?} {report:?}");
             // The rows stripe by their place: each kept row under the new one moved one place down and flipped.
             assert_eq!(pattern(&h), before, "the stripes follow the rows' new places after insertion {round} (n = {n})");
-            inserted.push((report.runs, report.looks));
+            inserted.push(report.runs);
         }
         h.state_mut_quiet().order.truncate(5);
         let cut = h.step_now().frame;
         h.run();
         let built = std::mem::take(&mut *h.state().built.borrow_mut());
-        assert!(built.len() as u32 <= cut.looks, "the cut runs rows only to record looks (n = {n}): {built:?} {cut:?}");
+        assert!(built.is_empty(), "the cut runs no row: the last row's divider is keyed by its fact (n = {n}): {built:?} {cut:?}");
         let after = pattern(&h);
         assert!(after[..4].iter().all(|&(_, divided)| divided), "the rows above the last keep their dividers (n = {n}): {after:?}");
         assert_eq!(after[4].1, false, "the row the cut leaves last has no divider (n = {n}): {after:?}");
-        counts.push((inserted, cut.runs, cut.looks));
+        counts.push((inserted, cut.runs));
     }
-    assert_eq!(counts[0], counts[1], "an insertion and a cut run and record the same at 20 and 600 rows");
+    assert_eq!(counts[0], counts[1], "an insertion and a cut run the same at 20 and 600 rows");
 }
 
 #[test]
