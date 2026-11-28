@@ -1311,8 +1311,8 @@ impl Element for ScopeNode {
         paint_drawn(kept, cx);
     }
 
-    /// A view restarts alone: its body on its kept props (`rt/view.rs`).
-    fn restart(&self, kept: &mut Kept, app: &dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+    /// A view or a legacy entry scope restarts alone: its body on its kept props (`rt/view.rs`).
+    fn restart(&self, kept: &mut Kept, app: &mut dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
         super::view::restart(kept, app, cx, state);
     }
 

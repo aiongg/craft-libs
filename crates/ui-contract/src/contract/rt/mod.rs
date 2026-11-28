@@ -42,6 +42,7 @@ pub(crate) mod items;
 pub(crate) mod key;
 pub(crate) mod keys;
 pub(crate) mod layers;
+pub(crate) mod legacy;
 pub(crate) mod memory;
 pub(crate) mod motion;
 pub(crate) mod node;

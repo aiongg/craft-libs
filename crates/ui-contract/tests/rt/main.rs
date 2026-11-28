@@ -20,6 +20,7 @@ mod items;
 mod keys;
 mod label;
 mod layout;
+mod legacy;
 mod memory;
 mod motion;
 mod overlay;

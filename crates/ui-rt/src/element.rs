@@ -146,9 +146,9 @@ pub trait Element: 'static {
     }
 
     /// Runs this inline node's content alone, without its owner's build: the node is a restart root
-    /// ([`BuildCx::restartable`]) that a mark queued. `app` is the app the host lent for the frame; `state` holds the
-    /// marks the node carried. Only restart roots are called.
-    fn restart(&self, local: &mut Self::Local, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
+    /// ([`BuildCx::restartable`]) that a mark queued. `app` is the app the host lent for the frame, lent mutably (a
+    /// legacy entry scope's body writes it); `state` holds the marks the node carried. Only restart roots are called.
+    fn restart(&self, local: &mut Self::Local, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
         let _ = (local, app, cx, state);
         unreachable!("only a restart root restarts");
     }
@@ -181,7 +181,7 @@ pub(crate) trait AnyElement {
     fn text_input(&self) -> Option<ImePurpose>;
     fn ime_cursor(&self) -> Option<Rect>;
     fn ime_surrounding(&self, since: Option<u64>) -> Option<crate::platform::ImeSurrounding>;
-    fn restart(&mut self, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState);
+    fn restart(&mut self, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState);
 }
 
 pub(crate) struct ElementBox<E: Element> {
@@ -276,7 +276,7 @@ impl<E: Element> AnyElement for ElementBox<E> {
         self.local.as_ref().and_then(|local| self.el.ime_surrounding(local, since))
     }
 
-    fn restart(&mut self, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
+    fn restart(&mut self, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
         let local = match &mut self.local {
             Some(local) => local,
             None => self.local.insert(self.el.init(cx)),

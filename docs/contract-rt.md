@@ -40,7 +40,7 @@ ui-rt has `BUILD`, `LAYOUT` and `PAINT` marks. The bridge adds `PATH`:
 
 - `BUILD` on a node: it runs its hooks in the next build that reaches it (queued input, a changed read).
 - `PATH` on a node: a node under it carries `BUILD`. A scope with `PATH` runs its closure; a component with `PATH` runs its body closure (it does anyway when its scope runs) and keeps its own outputs unless its own inputs changed.
-- Marking an inline node `BUILD` marks each owner above it `PATH`, up to the window root, which is queued for the host.
+- Marking an inline node `BUILD` marks each owner above it `PATH`, up to the nearest restart root (a view, section 2.5, or a legacy entry scope, section 2.6), which is queued itself, or else the window root, which is queued for the host.
 
 ### 2.3 When each scope runs its closure
 
@@ -48,7 +48,7 @@ ui-rt has `BUILD`, `LAYOUT` and `PAINT` marks. The bridge adds `PATH`:
 |---|---|---|
 | Window root | none | `PATH` or `BUILD`: input queued under it, a read in its own code changed (viewport, scale, `ctx.input()`, env), `request_repaint`, a wake at its time |
 | `MemoView` | `MemoView::key` (props, `fn`, scope key), unchanged | key moved, place moved (room, clip, layer, flow facts as `MemoView` compares them today), `PATH`, a read in its run changed |
-| Shell slot (F3) | the slot's version | version moved, `PATH`, place moved |
+| View, legacy entry scope | owned props (a legacy scope's `fn`) | sections 2.5 and 2.6: props, env key or room moved, `BUILD` (a read changed), `PATH` or `DELIVER` under it; restarts alone |
 | `Lazy` | its key plus out-of-view state | it meets the view and did not run, `PATH`, a focus request into it |
 | Layer child | the layer key and placement | the owner's run shows it and it is new, `PATH`, its anchor moved (placement only: no run) |
 
@@ -68,7 +68,19 @@ A view (`contract::View`, `Ui::view`, `rt/view.rs`) is a scope with owned props 
 - After a restart, a new size, new column reports, a changed `limited` or a reveal mark the node that placed the view (`BuildCx::rebuild_owner`), so the parent view runs; a restart that keeps its size restarts nothing above it.
 - Out of its scroll body's view a view keeps its extent, its nodes go and its reads are dropped, so no write restarts it.
 
-`MemoView`, `Lazy` and env scopes run the same scope code (`rt/scope.rs`: `ScopeAt`, `run_scope`, `keep_scope`, `measure_scope`) but have no restart: their props borrow from the caller, so they are reached by path re-execution from the nearest view or the window root (the bridge until steps 4 and 5).
+`MemoView`, `Lazy` and env scopes run the same scope code (`rt/scope.rs`: `ScopeAt`, `run_scope`, `keep_scope`, `measure_scope`) but have no restart: their props borrow from the caller, so they are reached by path re-execution from the nearest view, legacy entry scope or the window root (the bridge until steps 4 and 5).
+
+### 2.6 Legacy entry scopes
+
+A legacy entry scope (`Ui::legacy(app, body)`, `rt/legacy.rs`) shows a body of today's form, `fn(&mut App, &mut Ui)`, as a restart root. It is a view's node (section 2.5, the same `enter`, keep and `restart` code) whose body takes the lent app mutably (`Element::restart` lends `&mut dyn Any`). Its props are the `fn` pointer.
+
+- It runs when it is new, its `fn` changed, the env key or its room moved, a value its last run read changed (`BUILD`), or a node under it is marked or holds a delivery (`PATH`, then the body runs with `reach_only` to reach that node). Nothing above it runs, and the window root is not reached.
+- Outputs: an instance output of a component inside the body marks `DELIVER` on the component and `PATH` up to the nearest restart root, which is the legacy scope (or a view inside it, whose body then gets the output). The scope restarts, the body runs, `show()` returns the output, and the body's write marks exactly the readers of what it wrote.
+- Reruns are decided by the reads its body records, as for a view: `Tracked` reads through `Deref` and store cells. There is no version function. Untracked state (plain fields, globals, state other threads change) does not rerun a legacy scope: an app moves each input its version functions list today into a tracked cell, then deletes those functions. A `DerefMut` borrow of a `Tracked` value counts as a write, whether or not the value changes, so a body takes `&mut` of a tracked field only to write it.
+- A body that reads a value and then writes it in the same run marks itself and runs once more in the next round (its earlier read showed the old value); `MAX_ROUNDS` caps a body that writes on every run. Build rounds exist only in legacy scopes.
+- The app type is checked at the first build: `A` must be the lent app's type.
+
+Entry point for shells and docks (wired with the full port; the shell and dock modules are compiled out of the spike): a shell slot or dock panel holds an `Entry<A>`, either `Entry::legacy(fn(&mut A, &mut Ui))` or `Entry::view(V)` (the view's props boxed behind the same erased props a view's node keeps, compared by value). The shell's window-root body shows each slot with `ui.entry(app, &entry)`, which calls `ui.legacy(app, f)` or `ui.view(&*app, v)`; the dock does the same inside each panel's frame, whose explicit id keeps the `Auto` id inside it stable when panels move. That wiring removes the shell's slot versions and the `MemoView`s around slot content and dock panel bodies; an app registers its panel bodies as `Entry::legacy` (PhotoCraft's `registry.rs` already holds them as functions of the app).
 
 ## 3. The build
 

@@ -1094,7 +1094,7 @@ pub(crate) fn build_inline_root(
 /// Runs the restart root `id` alone ([`BuildCx::restartable`]): its content through [`Element::restart`] with the
 /// lent `app`, as its owner's build would through [`BuildCx::inline`], with the marks it carried. `false` when it is
 /// gone or holds no element.
-pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &dyn std::any::Any, text: &mut dyn TextEngine) -> bool {
+pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any::Any, text: &mut dyn TextEngine) -> bool {
     let Some(node) = rt.tree.nodes.get_mut(&id) else { return false };
     let state = InlineState {
         new: false,
