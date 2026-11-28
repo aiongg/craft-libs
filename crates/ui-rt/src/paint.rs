@@ -406,6 +406,9 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
         };
         let (size, window) = (node.frame.size, node.window);
         rt.wakes.retain(|&(n, _)| n != id);
+        let reader = Reader::Node(id, Phase::Paint);
+        let since = rt.store.begin_run();
+        let tracking = crate::track::observe(Some(reader), &std::rc::Rc::clone(rt.store.log()));
         let mut cx = PaintCx {
             rt: &mut *rt,
             text: &mut *text,
@@ -426,6 +429,8 @@ pub(crate) fn paint_pass(rt: &mut Runtime, text: &mut dyn TextEngine) {
         };
         el.paint(&mut cx);
         let PaintCx { mut content, mut overlay, clip, opacity, hits, cursor, cursor_painted, painted, window_drop, close_guard, .. } = cx;
+        crate::track::restore(tracking);
+        rt.store.end_run(reader, since);
         if let Some(node) = rt.tree.nodes.get_mut(&id)
             && !node.slot_lists.is_empty()
         {

@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +23,7 @@ use crate::layer::Layer;
 use crate::layout::{layout_pass, place_layers};
 use crate::paint::paint_pass;
 use crate::platform::{Cursor, ImeRequest, PlatformEvent, WindowCommand, WindowEvent, WindowSpec};
-use crate::state::{Access, Reads, SourceReads, State, Store, Writes};
+use crate::state::{Access, Phase, Reads, State, Store, Writes};
 use crate::text::TextEngine;
 use crate::text_cache::{CachedText, TextCache};
 use crate::tree::{Node, Role, Tree};
@@ -38,6 +39,9 @@ const MAX_ROUNDS: u32 = 4;
 
 /// What one frame ran, over every window. The counts let checks assert that a frame ran only what
 /// it had to.
+/// The content of a frame's inline roots, with the app the host lends: `roots(app, window, cx)`.
+pub type Roots<'a> = dyn FnMut(&mut dyn Any, WindowId, &mut BuildCx<'_>) + 'a;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameReport {
     pub build_ms: f64,
@@ -79,6 +83,8 @@ pub struct FrameReport {
     /// Kept access nodes the updates patched in place (a move's transform, an item's place in its
     /// set) and that changed.
     pub access_patches: u32,
+    /// Memo evaluations: at their creation and in the settles before each build round.
+    pub memo_evals: u32,
 }
 
 #[derive(Default)]
@@ -144,8 +150,6 @@ pub(crate) struct Hosted {
 pub struct Runtime {
     pub(crate) tree: Tree,
     pub(crate) store: Store,
-    /// Reads and edits of app model sources in the frame running (`BuildCx::read_source`).
-    pub(crate) sources: SourceReads,
     shared: Shared,
     pub(crate) windows: Windows,
     pub(crate) images: ImageStore,
@@ -223,7 +227,6 @@ impl Runtime {
         Runtime {
             tree: Tree::default(),
             store,
-            sources: SourceReads::default(),
             shared,
             windows: Windows::new(),
             images: ImageStore::default(),
@@ -878,20 +881,20 @@ impl Runtime {
     /// An inline root that needs a build stays queued: hosts with inline roots call
     /// [`Runtime::frame_with`].
     pub fn frame(&mut self, text: &mut dyn TextEngine) -> FrameReport {
-        self.run_frame(text, None)
+        self.run_frame(text, &mut (), None)
     }
 
-    /// [`Runtime::frame`] with the content of every inline root: `roots(window, cx)` runs inside
-    /// the build pass for each window whose inline root is queued, as often as the frame's build
-    /// rounds reach it.
-    pub fn frame_with(&mut self, text: &mut dyn TextEngine, roots: &mut dyn FnMut(WindowId, &mut BuildCx<'_>)) -> FrameReport {
-        self.run_frame(text, Some(roots))
+    /// [`Runtime::frame`] with the app the host lends for the frame and the content of every inline root: the settle
+    /// before each build round evaluates memos with `app`, and `roots(app, window, cx)` runs inside the build pass for
+    /// each window whose inline root is queued, as often as the frame's build rounds reach it.
+    pub fn frame_with(&mut self, text: &mut dyn TextEngine, app: &mut dyn Any, roots: &mut Roots<'_>) -> FrameReport {
+        self.run_frame(text, app, Some(roots))
     }
 
-    fn run_frame(&mut self, text: &mut dyn TextEngine, mut roots: Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>) -> FrameReport {
+    fn run_frame(&mut self, text: &mut dyn TextEngine, app: &mut dyn Any, mut roots: Option<&mut Roots<'_>>) -> FrameReport {
         let mut report = FrameReport::default();
         self.counters = Counters::default();
-        self.sources.clear();
+        self.store.memo_evals = 0;
         self.note_text_stack(text.stack_generation());
         if std::mem::take(&mut self.away_check) && !self.windows.values().any(|w| *self.store.peek(w.env.window_focused)) {
             self.dismiss_away(None);
@@ -901,6 +904,7 @@ impl Runtime {
         cache.begin(text);
         let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
         for _ in 0..MAX_ROUNDS {
+            self.store.settle(&*app);
             self.apply_marks();
             let placing = self.windows.values().any(|w| w.relayout);
             if self.tree.build_q.is_empty() && self.tree.layout_q.is_empty() && !placing {
@@ -908,7 +912,7 @@ impl Runtime {
             }
             report.rounds += 1;
             let t = Instant::now();
-            self.build_pass(&mut roots, &mut held, text);
+            self.build_pass(&mut roots, &mut *app, &mut held, text);
             report.build_ms += ms(t);
             self.apply_marks();
             let t = Instant::now();
@@ -967,6 +971,7 @@ impl Runtime {
         report.access_visits = self.counters.access_visits;
         report.access_rebuilds = self.counters.access_rebuilds;
         report.access_patches = self.counters.access_patches;
+        report.memo_evals = std::mem::take(&mut self.store.memo_evals);
         self.tree.build_q.extend(held);
         report
     }
@@ -1015,15 +1020,19 @@ impl Runtime {
         self.windows.get_mut(&window).map(|w| std::mem::take(&mut w.ime_requests)).unwrap_or_default()
     }
 
-    fn apply_marks(&mut self) {
+    /// Applies the node marks cell writes queued: build, layout and paint to the tree, access to the window's update.
+    pub(crate) fn apply_marks(&mut self) {
         for (node, phase) in std::mem::take(&mut self.store.pending) {
-            self.tree.mark(node, phase);
+            match phase {
+                Phase::Access => self.access_dirty(node),
+                phase => self.tree.mark(node, phase),
+            }
         }
     }
 
     /// Builds the queued nodes, owners first. An inline root runs `roots` (or waits in `held`
     /// without it); other inline nodes are reached by their owners' builds.
-    fn build_pass(&mut self, roots: &mut Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>, held: &mut Vec<NodeId>, text: &mut dyn TextEngine) {
+    fn build_pass(&mut self, roots: &mut Option<&mut Roots<'_>>, app: &mut dyn Any, held: &mut Vec<NodeId>, text: &mut dyn TextEngine) {
         use crate::tree::Dirty;
         let queue = std::mem::take(&mut self.tree.build_q);
         let queue = self.tree.by_depth(queue);
@@ -1037,7 +1046,7 @@ impl Runtime {
                         continue;
                     }
                     match roots {
-                        Some(roots) => build_inline_root(self, id, &mut **roots, &mut *text),
+                        Some(roots) => build_inline_root(self, id, &mut *app, &mut **roots, &mut *text),
                         None => held.push(id),
                     }
                 }
@@ -1155,6 +1164,7 @@ impl Runtime {
                 self.end_hosted(id);
             }
             self.store.note_gone();
+            self.store.forget_node(id);
             self.build_wakes.retain(|&(n, _)| n != id);
             for (media, _) in &node.media {
                 if let Some(users) = self.media.get_mut(media) {

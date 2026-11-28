@@ -124,8 +124,13 @@ pub(crate) fn layout_node(rt: &mut Runtime, text: &mut dyn TextEngine, id: NodeI
     node.constraints = Some(c);
     let window = node.window;
     rt.layout_wakes.retain(|&(n, _)| n != id);
+    let reader = Reader::Node(id, Phase::Layout);
+    let since = rt.store.begin_run();
+    let tracking = crate::track::observe(Some(reader), &std::rc::Rc::clone(rt.store.log()));
     let mut cx = LayoutCx { rt: &mut *rt, text, node: id };
     let size = c.constrain(el.layout(&mut cx, c));
+    crate::track::restore(tracking);
+    rt.store.end_run(reader, since);
     let boundary = c.is_tight() || el.relayout_boundary();
     rt.counters.laid_out += 1;
     if let Some(w) = rt.windows.get_mut(&window) {

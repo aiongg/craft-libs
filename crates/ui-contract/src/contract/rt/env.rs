@@ -218,7 +218,7 @@ impl EnvSnapshot {
     /// The values `cx`'s node sees now, read without recording a read.
     pub(crate) fn peek(cx: &mut BuildCx<'_>) -> EnvSnapshot {
         let Some(cells) = EnvCells::of(cx) else { return EnvSnapshot::default() };
-        // Through the store, which records no reader and brings a derived cell up to date.
+        // Through the store, which records no reader; a memo cell answers with its value of the last settle.
         let store = cx.store_mut();
         EnvSnapshot {
             cells: Some(cells),
@@ -298,7 +298,7 @@ struct ThemeCells {
 
 impl ThemeCells {
     fn derive(cx: &mut BuildCx<'_>, parent: EnvCells, settings: State<Settings>) -> ThemeCells {
-        let base = cx.derived(move |c| {
+        let base = cx.memo_cell(&(), move |_: &(), c| {
             let theme = settings.get(c).theme;
             let base = parent.theme.get(c);
             match theme {
@@ -306,11 +306,11 @@ impl ThemeCells {
                 None => base,
             }
         });
-        let tokens = cx.derived(move |c| match base.get(c) {
+        let tokens = cx.memo_cell(&(), move |_: &(), c| match base.get(c) {
             Some(base) => base.tokens(),
             None => parent.tokens.get(c),
         });
-        let density = cx.derived(move |c| match base.get(c) {
+        let density = cx.memo_cell(&(), move |_: &(), c| match base.get(c) {
             Some(base) => base.appearance.size,
             None => parent.density.get(c),
         });
@@ -402,12 +402,12 @@ impl EnvScope {
             own.theme = Some(ThemeCells::derive(ui.cx, parent, cell));
         }
         if self.direction.is_some() && own.direction.is_none() {
-            own.direction = Some(ui.cx.derived(move |c| cell.get(c).direction.unwrap_or_else(|| parent.direction.get(c))).state());
+            own.direction = Some(ui.cx.memo_cell(&(), move |_: &(), c| cell.get(c).direction.unwrap_or_else(|| parent.direction.get(c))).state());
         }
         if self.motion.is_some() && own.motion.is_none() {
             own.motion = Some(
                 ui.cx
-                    .derived(move |c| {
+                    .memo_cell(&(), move |_: &(), c| {
                         let above = parent.motion.get(c);
                         cell.get(c).motion.map_or(above, |mode| above.lowered_by(mode))
                     })
@@ -415,7 +415,7 @@ impl EnvScope {
             );
         }
         if self.frame.is_some() && own.frame.is_none() {
-            own.frame = Some(ui.cx.derived(move |c| cell.get(c).frame.unwrap_or_else(|| parent.frame.get(c))).state());
+            own.frame = Some(ui.cx.memo_cell(&(), move |_: &(), c| cell.get(c).frame.unwrap_or_else(|| parent.frame.get(c))).state());
         }
         if before != (own.theme.is_some(), own.direction.is_some(), own.motion.is_some(), own.frame.is_some()) {
             kept.set(ui.cx, own);

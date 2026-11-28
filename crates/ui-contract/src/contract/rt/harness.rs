@@ -278,7 +278,7 @@ impl<S: 'static> Harness<S, RecordingRenderer> {
     }
 }
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     /// The renderer, once the test is done with the window: a run that renders many stories keeps one device.
     pub fn into_renderer(self) -> R {
         self.driver.renderer
@@ -364,7 +364,7 @@ impl<S, R: Renderer> Harness<S, R> {
         let host = WindowEnv { cells: Some(self.cells), jobs: None, commands: self.commands.clone() };
         let app_host = self.host.clone();
         let fonts = self.fonts.clone();
-        let report = self.driver.step_with(now, &mut |_, cx| {
+        let report = self.driver.step_with(now, state, &mut |state, _, cx| {
             if let Some(app_host) = &app_host {
                 cx.provide(app_host.clone());
             }
@@ -688,7 +688,7 @@ fn one(mut found: Vec<Target>, what: &str) -> Option<Target> {
 
 // ----- the look the tokens resolve from, the room and the scale
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     /// The theme and appearance the shown tokens resolve from.
     pub fn look(&self) -> &Look {
         &self.look
@@ -878,7 +878,7 @@ impl<S, R: Renderer> Harness<S, R> {
 
 // ----- the runtime's own records: kept nodes, hit shapes, focus stops
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     fn kept(&self, node: NodeId) -> Option<&Kept> {
         let rt = &self.driver.runtime;
         if let Some(kept) = rt.local::<ComponentNode>(node) {
@@ -1094,7 +1094,7 @@ pub struct LayerInfo {
     pub policy: crate::runtime::focus::FocusPolicy,
 }
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     /// The window's open layers, bottom first.
     pub fn layers(&self) -> Vec<LayerInfo> {
         let rt = &self.driver.runtime;

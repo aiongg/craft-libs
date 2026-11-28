@@ -89,7 +89,7 @@ pub fn texts_of(items: &[Painted]) -> Vec<PaintedText> {
         .collect()
 }
 
-impl<S> Harness<S, RecordingRenderer> {
+impl<S: 'static> Harness<S, RecordingRenderer> {
     /// The items the latest frame painted, in paint order. Empty before the first frame.
     pub fn painted(&self) -> Vec<Painted> {
         self.driver.renderer.last_of(self.window()).map(items_of).unwrap_or_default()

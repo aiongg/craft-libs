@@ -17,6 +17,7 @@ craft-behavior = { workspace = true }
 craft-host = { workspace = true }
 craft-keymap = { workspace = true }
 craft-theme = { workspace = true }
+craft-tracked = { workspace = true }
 accesskit = "0.25"
 emath = { version = "0.37", default-features = false }
 kurbo = { workspace = true }

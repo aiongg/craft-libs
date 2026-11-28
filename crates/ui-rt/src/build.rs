@@ -30,7 +30,12 @@ pub struct BuildCx<'a> {
     /// The frame's text engine, under an inline root: content built inline measures its text in
     /// the build.
     text: Option<&'a mut dyn TextEngine>,
+    /// This visit runs the node's build ([`BuildCx::runs`]): its reads replace the earlier runs' reads.
+    runs: bool,
 }
+
+/// The observer that ran before [`BuildCx::begin_tracking`], given back by [`BuildCx::end_tracking`].
+pub struct Tracking(crate::track::Previous);
 
 /// Why an inline node is reached in its owner's build: the facts the owner decides on, before
 /// running the node's hooks or keeping its outputs.
@@ -283,15 +288,18 @@ impl BuildCx<'_> {
         Some(state)
     }
 
-    /// A derived cell owned by this node, freed with it. Its readers are marked when an input it
-    /// read is written, at the start of the pass: a scope derives its env values from its parent's
-    /// cells this way, so the nodes that read them rerun in the frame the host writes the input.
-    pub fn derived<T: 'static>(&mut self, compute: impl Fn(&mut crate::state::DeriveCx<'_>) -> T + 'static) -> crate::state::Derived<T> {
-        let derived = self.rt.store.derive(compute);
+    /// A memo owned by this node, freed with it, evaluated now with `app` ([`Store::memo`]): a scope derives its env
+    /// values from its parent's cells this way, so the nodes that read them rerun when a settle finds a new value.
+    pub fn memo_cell<A: 'static, T: PartialEq + 'static>(
+        &mut self,
+        app: &A,
+        f: impl Fn(&A, &mut crate::state::MemoCx<'_>) -> T + 'static,
+    ) -> crate::state::MemoCell<T> {
+        let memo = self.rt.store.memo(app, f);
         if let Some(n) = self.rt.tree.nodes.get_mut(&self.node) {
-            n.owned.push(derived.state().slot_ref());
+            n.owned.push(memo.state().slot_ref());
         }
-        derived
+        memo
     }
 
     /// Provides `value` to this node and everything it owns: [`BuildCx::provided`] and
@@ -483,6 +491,7 @@ impl BuildCx<'_> {
             leave: Leave::Go,
             reach,
             text,
+            runs: false,
         };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
@@ -490,8 +499,12 @@ impl BuildCx<'_> {
             None => slot.local.insert(slot.el.init(&mut cx)),
         };
         cx.rt.tree.nodes.get_mut(&id).expect("the node was just reconciled").building = true;
+        let since = cx.rt.store.begin_run();
         let out = f(local, state, &mut cx);
-        let BuildCx { children, layered, leave, .. } = cx;
+        let BuildCx { children, layered, leave, runs, .. } = cx;
+        if runs {
+            self.rt.store.end_run(Reader::Node(id, Phase::Build), since);
+        }
         finish_children(self.rt, id, old, old_layered, children, layered, leave);
         if !self.rt.hosted.is_empty() {
             self.rt.settle_hosted(id, leave != Leave::Go);
@@ -626,21 +639,25 @@ impl BuildCx<'_> {
         self.rt.tree.mark_build(node);
     }
 
-    /// This node read the app model `source` (a `Tracked`'s source id) at `at`, its place in the order the caller
-    /// gives every read and edit of a source on this thread: an edit of `source` after `at` in this frame, made before
-    /// or after this call, runs this node again in a later build round of the frame.
-    pub fn read_source(&mut self, source: u64, at: u64) {
-        if self.rt.sources.read(source, self.node, at) {
-            self.rebuild();
-        }
+    /// This visit runs the node's build, not a keep: the reads it makes in this visit replace the ones earlier runs
+    /// made, so a cell it no longer reads no longer reruns it. A visit that does not call it (a kept visit) adds its
+    /// reads to the earlier ones. A plain element's build and an inline root's content always run.
+    pub fn runs(&mut self) {
+        self.runs = true;
     }
 
-    /// An edit of the app model `source` at `at`: every node that read it before `at` in this frame runs again in a
-    /// later build round. A node that only wrote it, or read it after the edit, runs nothing again.
-    pub fn edit_source(&mut self, source: u64, at: u64) {
-        for node in self.rt.sources.edit(source, at) {
-            self.rt.tree.mark_build(node);
-        }
+    /// App model (`Tracked`) reads from now on are this node's build reads, until [`BuildCx::end_tracking`]: a scope
+    /// whose reads belong to its node opens it where its build starts.
+    pub fn begin_tracking(&mut self) -> Tracking {
+        Tracking(crate::track::observe(Some(Reader::Node(self.node, Phase::Build)), self.rt.store.log()))
+    }
+
+    /// Ends [`BuildCx::begin_tracking`]: the reads and writes logged so far are applied in their order, and a write
+    /// marks at once the nodes that read the value before it, in this frame or an earlier one.
+    pub fn end_tracking(&mut self, tracking: Tracking) {
+        crate::track::restore(tracking.0);
+        self.rt.store.drain();
+        self.rt.apply_marks();
     }
 
     /// This inline node runs again in a later build round of this frame: what its build decided
@@ -1001,9 +1018,14 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
         leave: Leave::Go,
         reach: false,
         text: None,
+        runs: true,
     };
+    let since = cx.rt.store.begin_run();
+    let tracking = cx.begin_tracking();
     el.build(&mut cx);
+    cx.end_tracking(tracking);
     let BuildCx { children, layered, leave, .. } = cx;
+    rt.store.end_run(Reader::Node(id, Phase::Build), since);
     finish_children(rt, id, old, old_layered, children, layered, leave);
     if !rt.hosted.is_empty() {
         rt.settle_hosted(id, leave != Leave::Go);
@@ -1019,8 +1041,14 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
 
 /// Runs an inline root's build: `content` creates its children. Marks its layout only when its
 /// child list changed; the children mark what they changed themselves.
-pub(crate) fn build_inline_root(rt: &mut Runtime, id: NodeId, content: &mut dyn FnMut(WindowId, &mut BuildCx<'_>), text: &mut dyn TextEngine) {
-    let _ = build_root(rt, id, Some(text), |window, cx| content(window, cx));
+pub(crate) fn build_inline_root(
+    rt: &mut Runtime,
+    id: NodeId,
+    app: &mut dyn std::any::Any,
+    content: &mut crate::runtime::Roots<'_>,
+    text: &mut dyn TextEngine,
+) {
+    let _ = build_root(rt, id, Some(text), |window, cx| content(app, window, cx));
 }
 
 /// The build of the inline root `id`, by the host's `roots` closure or a hosting node's build
@@ -1040,12 +1068,26 @@ fn build_root<R>(
     let old_layered = std::mem::take(&mut node.layered);
     // A reborrow for the build alone: the engine outlives this call, the build's borrow of `rt` must not.
     let text = text.map(|t| -> &mut dyn TextEngine { t });
-    let mut cx =
-        BuildCx { rt, node: id, window, children: Vec::new(), layered: Vec::new(), pos: 0, scope: None, leave: Leave::Go, reach: false, text };
+    let mut cx = BuildCx {
+        rt,
+        node: id,
+        window,
+        children: Vec::new(),
+        layered: Vec::new(),
+        pos: 0,
+        scope: None,
+        leave: Leave::Go,
+        reach: false,
+        text,
+        runs: true,
+    };
+    let since = cx.rt.store.begin_run();
     // Creates the root's `Local` on the first build; the element's own build adds nothing.
     el.build(&mut cx);
     let out = content(window, &mut cx);
     let BuildCx { children, layered, leave, .. } = cx;
+    // A root's content runs whole on every visit.
+    rt.store.end_run(Reader::Node(id, Phase::Build), since);
     if let Some(node) = rt.tree.nodes.get_mut(&id) {
         node.element = Some(el);
     }

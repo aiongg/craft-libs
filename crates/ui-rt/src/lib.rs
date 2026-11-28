@@ -45,11 +45,12 @@ mod state;
 mod text;
 mod text_cache;
 pub mod text_edit;
+mod track;
 mod tree;
 mod window;
 
 pub use access::{AccessCx, AccessEntry, Politeness as AnnouncePoliteness, access_sub_id};
-pub use build::{BuildCx, InlineState, KeyedChild, Peek};
+pub use build::{BuildCx, InlineState, KeyedChild, Peek, Tracking};
 pub use cursor::PaintedPointer;
 pub use display::{
     Clip, Dash, DisplayList, Fill, FillRule, Filter, ImageChange, ImageKey, ImageOptions, ImageStore, Item, Look, LookOf, Media, Mesh, Pointed,
@@ -73,8 +74,8 @@ pub use platform::{
     PointerEvent, PointerPhase, SurfaceHandle, SurfaceHost, SystemTheme, Waker, WindowCommand, WindowEvent, WindowHandles, WindowLevel, WindowSpec,
 };
 pub use render::{ReadBack, ReadBackId, RenderStats, Renderer};
-pub use runtime::{FrameReport, HostedWindow, Runtime};
-pub use state::{Access, DeriveCx, Derived, Phase, Reads, State, Store, Writes};
+pub use runtime::{FrameReport, HostedWindow, Roots, Runtime};
+pub use state::{Access, MemoCell, MemoCx, Phase, Reads, State, Store, Writes};
 pub use text::{
     FaceInstall, FaceSource, FaceTweak, FallbackAsk, FontBytes, FontFace, FontSpec, FontStack, GlyphPlace, Overflow, RichText, StackFace, TextEngine,
     TextFormat, TextHandle, TextLayout, TextLine, TextMetrics, TextRow, TextSection, TextSpec, TextWrap, overflow_text,

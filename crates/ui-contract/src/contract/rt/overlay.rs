@@ -859,6 +859,7 @@ struct LayerRun {
 
 fn run_layer<R: Clone + 'static>(lk: &mut LayerKept, state: InlineState, cx: &mut BuildCx<'_>, run: LayerRun, body: &mut dyn LayerBody<R>) -> R {
     cx.count_scope();
+    cx.runs();
     cx.hover_events(run.hover);
     lk.dismissed = None;
     if state.new {

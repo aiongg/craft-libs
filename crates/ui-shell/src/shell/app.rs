@@ -29,7 +29,7 @@ use craft_host::Jobs;
 use craft_host::target::{Backend, ShellInfo};
 use craft_keymap::Keymap;
 use craft_theme::{Appearance, Contrast, Mode, SUITE_DEFAULT, Size, TextSize, Tokens, builtins, resolve};
-use craft_ui_rt::{Driver, Platform, Renderer, Runtime, State, StepReport, Store};
+use craft_ui_rt::{BuildCx, Driver, Platform, Renderer, Runtime, State, StepReport, Store};
 use craft_window::policy::Decision;
 use craft_window::restore::{MAIN, Store as PlacementStore};
 
@@ -474,8 +474,8 @@ impl<A: App> Host<A> {
         self.registry.before_step(&mut driver.runtime);
         self.shared.fonts.give(driver.renderer.text(), driver.runtime.store_mut());
 
-        let (app, shared, env, shell, frame) = (&self.app, &*self.shared, &self.env, &self.shell, &self.frame);
-        let report = driver.step_with(time, &mut |window, cx| {
+        let (shared, env, shell, frame) = (&*self.shared, &self.env, &self.shell, &self.frame);
+        let provide = |window: WindowId, cx: &mut BuildCx<'_>| {
             if let Some(cell) = shared.builds.borrow().get(&window).copied() {
                 cell.get(cx);
             }
@@ -486,12 +486,20 @@ impl<A: App> Host<A> {
             cx.provide(shared.memory.clone());
             cx.provide(shared.fonts.clone());
             cx.provide(shared.context(window));
-            window_root_with(cx, env.clone(), |ui| {
-                if let Ok(mut app) = app.try_borrow_mut() {
-                    app.ui(window, ui);
-                }
-            });
-        });
+        };
+        // The event phase reaches the app through its own handle; the app is lent to the frame alone.
+        let events = driver.input(time);
+        let mut report = match self.app.try_borrow_mut() {
+            Ok(mut app) => driver.frame(time, &mut *app, &mut |app: &mut A, window, cx| {
+                provide(window, cx);
+                window_root_with(cx, env.clone(), |ui| app.ui(window, ui));
+            }),
+            Err(_) => driver.frame(time, &mut (), &mut |_, window, cx| {
+                provide(window, cx);
+                window_root_with(cx, env.clone(), |_| {});
+            }),
+        };
+        report.events = events;
 
         self.drain_contexts(driver);
         let fired = std::mem::take(&mut *self.shared.deferred.borrow_mut());

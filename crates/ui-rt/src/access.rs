@@ -177,8 +177,8 @@ impl AccessState {
     }
 }
 
-/// The context an element writes its access node in. Reads are recorded as build reads, so a
-/// cell the access node shows rebuilds the node when it changes.
+/// The context an element writes its access node in. Reads are recorded as access reads, so a
+/// cell the access node shows rebuilds only the access node when it changes.
 pub struct AccessCx<'a> {
     store: &'a mut Store,
     node: NodeId,
@@ -190,7 +190,7 @@ pub struct AccessCx<'a> {
 
 impl Reads for AccessCx<'_> {
     fn access(&mut self) -> Access<'_> {
-        Access { store: self.store, reader: Some(Reader::Node(self.node, Phase::Build)) }
+        Access { store: self.store, reader: Some(Reader::Node(self.node, Phase::Access)) }
     }
 }
 
@@ -524,9 +524,14 @@ impl Runtime {
         let Some(n) = tree.nodes.get(&id) else {
             return false;
         };
+        let reader = Reader::Node(id, Phase::Access);
+        let since = store.begin_run();
+        let tracking = crate::track::observe(Some(reader), &std::rc::Rc::clone(store.log()));
         let mut cx = AccessCx { store, node: id, size: n.frame.size, subs: Vec::new(), active: false, stands_for: None };
         let own = n.element.as_ref().and_then(|e| e.access(&mut cx));
         let (subs, active, stands_for) = (cx.subs, cx.active, cx.stands_for);
+        crate::track::restore(tracking);
+        store.end_run(reader, since);
         match stands_for {
             Some(control) => {
                 access.stands.insert(id, control);

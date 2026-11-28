@@ -3,6 +3,7 @@
 //! blocks and never sleeps, and asks for the next call through `Platform::request_frame` only when
 //! something is dirty or animating.
 
+use std::any::Any;
 use std::collections::BTreeSet;
 
 use web_time::Instant;
@@ -14,7 +15,7 @@ use crate::id::WindowId;
 use crate::input::ClipboardRequest;
 use crate::platform::{Platform, PlatformEvent, Waker, WindowEvent, WindowSpec};
 use crate::render::{RenderStats, Renderer};
-use crate::runtime::{FrameReport, Runtime};
+use crate::runtime::{FrameReport, Roots, Runtime};
 use crate::state::Store;
 use crate::text::TextEngine;
 
@@ -115,30 +116,28 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
     /// One turn: platform events, dispatch, then build, layout, paint and render over dirty nodes
     /// only. `time` is the platform's frame time in seconds.
     pub fn step(&mut self, time: f64) -> StepReport {
-        self.run_step(time, None)
+        let events = self.input(time);
+        let mut report = self.run_frame(time, &mut (), None);
+        report.events = events;
+        report
     }
 
-    /// [`Driver::step`] for windows with inline roots ([`Runtime::set_inline_root`]): `roots` is
-    /// their content, passed to [`Runtime::frame_with`].
-    pub fn step_with(&mut self, time: f64, roots: &mut dyn FnMut(WindowId, &mut BuildCx<'_>)) -> StepReport {
-        self.run_step(time, Some(roots))
+    /// [`Driver::step`] for windows with inline roots ([`Runtime::set_inline_root`]), for a host that owns its app:
+    /// [`Driver::input`], then [`Driver::frame`] with `app` lent for the frame.
+    pub fn step_with<A: 'static>(&mut self, time: f64, app: &mut A, roots: &mut dyn FnMut(&mut A, WindowId, &mut BuildCx<'_>)) -> StepReport {
+        let events = self.input(time);
+        let mut report = self.frame(time, app, roots);
+        report.events = events;
+        report
     }
 
-    /// Opens a window with an inline root ([`Runtime::set_inline_root`]).
-    pub fn open_inline_window(&mut self, spec: &WindowSpec) -> WindowId {
-        let window = self.platform.create_window(spec);
-        self.runtime.set_inline_root(window);
-        self.runtime.set_window_key(window, spec.key.clone());
-        self.sync_window(window);
-        window
-    }
-
-    fn run_step(&mut self, time: f64, roots: Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>) -> StepReport {
-        let mut report = StepReport::default();
+    /// The first half of a turn: polls the platform's events and dispatches them; the number of events. A host whose
+    /// app the event phase reaches through its own handle calls it before it lends the app to [`Driver::frame`].
+    pub fn input(&mut self, time: f64) -> u32 {
         self.runtime.begin_input(time);
         let mut events = std::mem::take(&mut self.events);
         self.platform.poll(&mut events);
-        report.events = u32::try_from(events.len()).unwrap_or(u32::MAX);
+        let count = u32::try_from(events.len()).unwrap_or(u32::MAX);
         for ev in &events {
             let taken = self.input.as_mut().is_some_and(|filter| filter(ev, &mut self.runtime));
             if !taken {
@@ -174,7 +173,31 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
         events.clear();
         self.events = events;
         self.runtime.tick_input();
+        count
+    }
 
+    /// The second half of a turn, with `app` lent for it: the settles before each build round evaluate memos with
+    /// it and `roots(app, window, cx)` builds each queued inline root; then layout, paint, render and the platform
+    /// requests over dirty nodes only.
+    pub fn frame<A: 'static>(&mut self, time: f64, app: &mut A, roots: &mut dyn FnMut(&mut A, WindowId, &mut BuildCx<'_>)) -> StepReport {
+        let mut erased = |app: &mut dyn Any, window: WindowId, cx: &mut BuildCx<'_>| match app.downcast_mut::<A>() {
+            Some(app) => roots(app, window, cx),
+            None => unreachable!("the frame lends the app it was given"),
+        };
+        self.run_frame(time, app, Some(&mut erased))
+    }
+
+    /// Opens a window with an inline root ([`Runtime::set_inline_root`]).
+    pub fn open_inline_window(&mut self, spec: &WindowSpec) -> WindowId {
+        let window = self.platform.create_window(spec);
+        self.runtime.set_inline_root(window);
+        self.runtime.set_window_key(window, spec.key.clone());
+        self.sync_window(window);
+        window
+    }
+
+    fn run_frame(&mut self, time: f64, app: &mut dyn Any, roots: Option<&mut Roots<'_>>) -> StepReport {
+        let mut report = StepReport::default();
         if !self.attached.is_empty() {
             self.runtime.wake_due(time);
             if self.runtime.wants_time() {
@@ -183,7 +206,7 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
             self.runtime.note_text_stack(self.renderer.text().stack_generation());
             if self.runtime.needs_frame() {
                 report.frame = match roots {
-                    Some(roots) => self.runtime.frame_with(self.renderer.text(), roots),
+                    Some(roots) => self.runtime.frame_with(self.renderer.text(), app, roots),
                     None => self.runtime.frame(self.renderer.text()),
                 };
                 let t = Instant::now();

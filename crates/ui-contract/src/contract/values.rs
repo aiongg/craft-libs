@@ -777,8 +777,8 @@ impl<T: Value> BindMut<'_, T> {
 }
 
 /// Applies `event` to a `Tracked` field through `apply`: a gesture's start and a cancel with nothing to restore never
-/// write, and a write that changes the field moves the `Tracked`'s write count and is an edit of its source, which
-/// runs again, in this frame, the nodes that read the `Tracked` before it (the field itself reads only its binding).
+/// write, and a write that changes the field moves the `Tracked`'s write count and is a write of its source, which
+/// marks the readers of the `Tracked` (the field itself reads only its binding).
 fn write_tracked<T: Value>(event: &EditEvent<T>, count: &Cell<u64>, at: TrackedAt, apply: impl FnOnce(&EditEvent<T>) -> Applied) -> Applied {
     if matches!(event, EditEvent::Begin { .. } | EditEvent::Cancel { before: None, .. }) {
         return Applied::Unchanged;
@@ -786,7 +786,7 @@ fn write_tracked<T: Value>(event: &EditEvent<T>, count: &Cell<u64>, at: TrackedA
     let applied = apply(event);
     if applied != Applied::Unchanged {
         count.set(count.get().wrapping_add(1));
-        crate::contract::context::log_source_edit(at.source);
+        craft_tracked::__wrote(at.source);
     }
     applied
 }

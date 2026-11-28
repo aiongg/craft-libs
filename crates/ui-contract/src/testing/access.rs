@@ -162,7 +162,7 @@ pub fn violations(tree: &AccessView) -> Vec<String> {
         .collect()
 }
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     /// The caret rect of the input method's latest request, in window points: where it places its candidate window.
     pub fn ime_caret(&self) -> Option<Rect> {
         self.driver

@@ -28,14 +28,14 @@ pub mod testing {
     /// The rect of the thumbnail that shows `part` of the layer `info`, in the row `row`, as the row's kept hit
     /// shapes give it; `None` when the row shows no such thumbnail. `row` is the layer's row, or for
     /// [`LayerPart::FilterMask`] the layer's Smart Filters row, whose thumbnail the filter mask is.
-    pub fn thumb_rect<S, R: Renderer>(harness: &Harness<S, R>, row: Id, info: &LayerInfo, part: LayerPart) -> Option<Rect> {
+    pub fn thumb_rect<S: 'static, R: Renderer>(harness: &Harness<S, R>, row: Id, info: &LayerInfo, part: LayerPart) -> Option<Rect> {
         let thumb = if part == LayerPart::FilterMask { ThumbTarget::First } else { info.thumb(part)? };
         harness.part_rect(row, thumb.part())
     }
 
     /// The rect of the `fx` badge of the layer row `row`, as the row's kept hit shapes give it: the badge is a drag
     /// handle, named in the row's description; `None` when the layer has no effects.
-    pub fn fx_badge_rect<S, R: Renderer>(harness: &Harness<S, R>, row: Id) -> Option<Rect> {
+    pub fn fx_badge_rect<S: 'static, R: Renderer>(harness: &Harness<S, R>, row: Id) -> Option<Rect> {
         harness.part_rect(row, TrailingPart::new(crate::ui::panel::FX_BADGE).part())
     }
 }

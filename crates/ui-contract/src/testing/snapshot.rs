@@ -28,7 +28,7 @@ pub fn renderer() -> EpaintRenderer {
 ///
 /// # Panics
 /// When the renderer cannot read the window back (see [`Harness::render`]).
-pub fn image_of<S>(harness: &mut Harness<S, EpaintRenderer>) -> Result<RgbaImage, String> {
+pub fn image_of<S: 'static>(harness: &mut Harness<S, EpaintRenderer>) -> Result<RgbaImage, String> {
     let frame = harness.render();
     RgbaImage::from_raw(frame.size.width, frame.size.height, frame.pixels).ok_or_else(|| "the read-back has the wrong length".to_owned())
 }

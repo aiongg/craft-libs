@@ -251,7 +251,7 @@ pub(crate) fn styles_of(ctx: &Context, type_name: &str) -> Vec<std::sync::Arc<St
     ctx.service::<StyleRecord, _>(|record| record.seen.iter().filter(|seen| seen.type_name == type_name).cloned().collect())
 }
 
-impl<S, R: craft_ui_rt::Renderer> crate::contract::rt::harness::Harness<S, R> {
+impl<S: 'static, R: craft_ui_rt::Renderer> crate::contract::rt::harness::Harness<S, R> {
     /// Every style the pipeline resolved for the component type `type_name` (`std::any::type_name`) in the steps taken so
     /// far, one per style key, env, variant and size.
     pub fn styles_of(&self, type_name: &str) -> Vec<std::sync::Arc<StyleSeen>> {

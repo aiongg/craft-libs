@@ -1,23 +1,23 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-//! `Tracked<T>`: app data whose every write moves a revision.
+//! `Tracked<T>`: app data whose reads and writes the UI runtime tracks.
 //!
-//! A reader that only needs to know whether the data changed compares the [`Revision`] (two integers) instead of the
-//! data. The revision is complete because the compiler sees every write:
+//! A read through [`Deref`] while the runtime runs an observer (a node's build, layout, paint or access, or a memo)
+//! records that observer as a reader of the value; a write through [`DerefMut`] or [`Tracked::edit`] marks its
+//! readers, which run again. With no observer running (an event handler, the engine, a test) a read records nothing.
+//! No version number appears in the API. Tracking is complete because the compiler sees every write:
 //!
-//! - Every way to change the data goes through `&mut Tracked<T>`: [`DerefMut`] and [`Tracked::edit`] move the
-//!   revision, and craft-ui's `bind_tracked!` binds fields that move it when an edit changes them.
+//! - Every way to change the data goes through `&mut Tracked<T>`: [`DerefMut`] and [`Tracked::edit`], and craft-ui's
+//!   `bind_tracked!` binds fields whose changing edits count as writes.
 //! - `T` is [`PlainData`], so a shared reference can't change it: interior mutability, raw pointers, `dyn` objects
 //!   and closures have no implementation, and a `Tracked` holding one does not compile.
 //!
 //! ```
 //! use craft_tracked::Tracked;
 //! let mut names = Tracked::new(vec!["a".to_owned()]);
-//! let before = names.revision();
 //! assert_eq!(names.len(), 1);
-//! assert_eq!(names.revision(), before, "reading leaves the revision");
 //! names.push("b".to_owned());
-//! assert_ne!(names.revision(), before, "a write moves it");
+//! assert_eq!(*names, ["a", "b"]);
 //! ```
 //!
 //! # App types
@@ -100,10 +100,10 @@
 //!
 //! # Threads
 //!
-//! The revision is a plain `u64`: every write needs `&mut Tracked<T>`, so the thread that owns the value is the one
-//! that moves it. An engine that runs jobs on worker threads and applies their results on the UI thread keeps its
-//! model in a `Tracked` there: a worker computes on a snapshot and sends its result back, and applying the result
-//! through `&mut` moves the revision on the owning side.
+//! Reads and writes are reported on the thread that makes them, and every write needs `&mut Tracked<T>`, so the
+//! thread that owns the value is the one whose runtime sees it. An engine that runs jobs on worker threads and applies
+//! their results on the UI thread keeps its model in a `Tracked` there: a worker computes on a snapshot and sends its
+//! result back, and applying the result through `&mut` is the write the UI thread's runtime sees.
 //!
 //! # Rejected types
 //!
@@ -252,9 +252,9 @@ tuples!(
 );
 
 /// What a UI runtime does with the reads and writes of every `Tracked` on this thread: `read` gets the source of each
-/// read through `Deref`, `wrote` the source of each write through `DerefMut` or `edit`. craft-ui's runtime installs
-/// it to log reads for the node whose build makes them and to run, in the same frame, the nodes that read a value
-/// a later write changed. A crate that is no UI runtime has no use for it.
+/// read through `Deref`, `wrote` the source of each write through `DerefMut`, `edit` or a bound field's changing edit.
+/// craft-ui-rt installs it to record each read for the observer that runs and to mark the readers of each write. A
+/// crate that is no UI runtime has no use for it.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub struct Watch {
@@ -272,6 +272,12 @@ pub fn __watch(watch: Watch) {
     WATCH.with(|cell| cell.set(Some(watch)));
 }
 
+/// Called by craft-ui's `bind_tracked!` bindings only: a changing edit of a bound field is a write of `source`.
+#[doc(hidden)]
+pub fn __wrote(source: u64) {
+    watched(|watch| (watch.wrote)(source));
+}
+
 fn watched(each: impl FnOnce(Watch)) {
     if let Some(watch) = WATCH.with(Cell::get) {
         each(watch);
@@ -285,7 +291,9 @@ fn next_source() -> u64 {
     NEXT_SOURCE.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Which tracked value, and which state of it: equal revisions mean equal data.
+/// Which tracked value, and which state of it: equal revisions mean equal data. Used only by the key-based keeps that
+/// views and memos replace (`MemoProps` keys of `MemoView`, `Ui::derived` and `runtime::derived`, the command-state
+/// cache, the Layers rows key, the dock model key, story settling), and removed with them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Revision {
     /// The value's source: unique in the process, and new for every clone.
@@ -294,11 +302,11 @@ pub struct Revision {
     pub count: u64,
 }
 
-/// `T` with a revision that every write moves.
+/// `T` whose reads and writes the UI runtime tracks.
 ///
-/// `Deref` reads; `DerefMut` and [`edit`](Self::edit) move the revision whether or not the
-/// write changes the data (a write with no change costs a reader one needless run, never a stale one). A clone is a
-/// new source: two clones written apart never share a revision.
+/// `Deref` reads; `DerefMut` and [`edit`](Self::edit) write, whether or not the write changes the data (a write with
+/// no change costs a reader one needless run, never a stale one). A clone is a new source: two clones are tracked
+/// apart.
 #[derive(Debug)]
 pub struct Tracked<T: PlainData> {
     value: T,
@@ -317,7 +325,7 @@ impl<T: PlainData> Tracked<T> {
         Tracked { value, revision: Revision { source: next_source(), count: 0 } }
     }
 
-    /// The current revision.
+    /// The current revision: for the key-based keeps listed at [`Revision`] only.
     pub fn revision(&self) -> Revision {
         self.revision
     }
@@ -327,7 +335,7 @@ impl<T: PlainData> Tracked<T> {
         self.revision.source
     }
 
-    /// Changes the value through `f` and moves the revision.
+    /// Changes the value through `f`: a write.
     pub fn edit<R>(&mut self, f: impl FnOnce(&mut T) -> R) -> R {
         f(&mut **self)
     }

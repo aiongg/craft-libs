@@ -594,7 +594,7 @@ fn measure<C: Component>(
 ) -> Vec2 {
     // What `measure` reads (env cells through `EnvView`) is read by `cx`'s node, so a write reruns the node and its
     // kept size is not reused across it.
-    let reads = response::begin_reads(false);
+    let reads = response::begin_reads(cx, false);
     let size = measure_reading(component, begun, id, room, value, cx, node, ctx, (memory, hooks));
     response::end_reads(reads, cx);
     size
@@ -871,6 +871,7 @@ pub(crate) fn run_shaped<C: Component>(
     hooks: &mut dyn ShapeHooks<C>,
 ) -> C::Output {
     cx.count_run();
+    cx.runs();
     cx.mark_changed();
     let node = cx.node();
     let Ran { id, key, place, size, rect, tokens, sweep, begun, value, tip, context, flow_reveal } = ran;
@@ -884,7 +885,7 @@ pub(crate) fn run_shaped<C: Component>(
     // Interaction reads of the hooks below (a `Response` read in `update`, `parts` or `access`) are
     // build reads of this node (contract-rt 15.6 rule 2). `finish`'s reads belong to the scope that
     // shows the node, which reads its output.
-    let reads = response::begin_reads(false);
+    let reads = response::begin_reads(cx, false);
 
     // 8 sense, from the queue the node's retained half filled since its last run, and what its watch took from the
     // nodes under it (a collection's presses, the context requests a reader of `Cx::context_requests` gets).

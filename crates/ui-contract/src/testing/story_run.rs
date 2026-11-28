@@ -182,7 +182,7 @@ impl Harness<StoryRun, RecordingRenderer> {
     }
 }
 
-impl<S, R: Renderer> Harness<S, R> {
+impl<S: 'static, R: Renderer> Harness<S, R> {
     /// Gives the app-scope command states the shown stories set ([`Story::command_states`]), as an app's states do.
     /// A panic when the harness has no command board.
     pub fn command_states(&mut self, states: &super::story::StoryCommands) -> &mut Self {

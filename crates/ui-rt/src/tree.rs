@@ -213,6 +213,8 @@ impl Tree {
             Phase::Build => self.mark_build(id),
             Phase::Layout => self.mark_layout(id),
             Phase::Paint => self.mark_paint(id),
+            // The runtime sends access marks to the window's access update (`Runtime::apply_marks`).
+            Phase::Access => {}
         }
     }
 

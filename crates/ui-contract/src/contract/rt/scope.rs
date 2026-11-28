@@ -40,6 +40,7 @@ pub fn window_root_with<R>(cx: &mut BuildCx<'_>, env: WindowEnv, f: impl FnOnce(
     let window = cx.window();
     cx.inline(ScopeNode { key: 0, clip: false }, |kept, state, cx| {
         cx.count_scope();
+        cx.runs();
         if state.new {
             cx.mark_changed();
         }
@@ -69,7 +70,7 @@ pub fn window_root_with<R>(cx: &mut BuildCx<'_>, env: WindowEnv, f: impl FnOnce(
             kept.commands = Some(commands);
         }
         crate::contract::context::Context::enter_root(cx, Some(cells));
-        let reads = begin_reads(true);
+        let reads = begin_reads(cx, true);
         let viewport = cx.env().viewport.get(cx);
         let tokens = super::env::tokens(cx);
         let gap = tokens.space.gap.stack;
@@ -201,11 +202,12 @@ pub(crate) fn show_scope<R: Clone + 'static>(
                 cx.reach_only();
             }
             cx.count_scope();
+            cx.runs();
             if state.new {
                 cx.mark_changed();
             }
             let tokens = if scope.memo.is_some() { super::env::tokens(cx) } else { flow.tokens.clone() };
-            let reads = scope.memo.map(|_| begin_reads(false));
+            let reads = scope.memo.map(|_| begin_reads(cx, false));
             let mut inner = Ui::new(cx, Flow::new(id, start, region, gap, tokens).in_view(flow.view).with_sweep(flow.sweep));
             let ctx = inner.ctx().clone();
             crate::layout::begin_capture(&ctx);

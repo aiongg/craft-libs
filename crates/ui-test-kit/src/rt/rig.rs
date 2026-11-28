@@ -64,8 +64,13 @@ impl<R: Renderer> Rig<R> {
 
     /// One turn at the platform's current time, with the inline roots' content.
     pub fn step_with(&mut self, roots: &mut dyn FnMut(WindowId, &mut BuildCx<'_>)) -> StepReport {
+        self.step_app(&mut (), &mut |_, window, cx| roots(window, cx))
+    }
+
+    /// [`Rig::step_with`] with `app` lent for the frame: memos evaluate with it and the roots get it.
+    pub fn step_app<A: 'static>(&mut self, app: &mut A, roots: &mut dyn FnMut(&mut A, WindowId, &mut BuildCx<'_>)) -> StepReport {
         let now = self.driver.platform.now();
-        self.driver.step_with(now, roots)
+        self.driver.step_with(now, app, roots)
     }
 
     /// Advances the clock by `dt` seconds, then [`Rig::step_with`].
