@@ -141,6 +141,8 @@ pub enum NodeInput {
         pos: Pos2,
         /// The sense of the pressed part (or of `owner`'s own shape).
         sense: Sense,
+        /// The modifier sets the pressed part claims (all modified for `owner`'s own shape).
+        claims: craft_behavior::ModClaims,
     },
     /// Two or more fingers tapped together on the node (ui-rt's touch tracker), around a window point:
     /// `Pointer::take_multi_tap`.
@@ -353,8 +355,8 @@ struct WatchShared {
     /// The watch takes presses at event time (`PressWatch::Now`).
     now: std::cell::Cell<bool>,
     /// The press a part under the collection claimed, handed to it with the event (`DescendantWatch::hand_on`): the
-    /// node that took it, its part and the part's sense.
-    claim: std::cell::Cell<Option<(Id, Option<PartRef>, Sense)>>,
+    /// node that took it, its part, and the part's sense and claims.
+    claim: std::cell::Cell<Option<(Id, Option<PartRef>, Sense, craft_behavior::ModClaims)>>,
     /// The watch takes context requests (the last run read `Cx::context_requests`).
     context: std::cell::Cell<bool>,
     queue: std::cell::RefCell<Vec<NodeInput>>,
@@ -419,20 +421,20 @@ impl DescendantWatch {
             return;
         }
         let pressed = kept.parts.iter().find(|kp| part != 0 && kp.id == part).map(|kp| kp.part);
-        let sense = kept.sense_of(part);
+        let (sense, claims) = (kept.sense_of(part), kept.claims_of(part));
         if pressed.is_some()
             && let Some(own) = kept.watch.as_ref().filter(|own| own.shared.presses.get())
         {
-            own.queue_press(cx, kept.id, pressed, p, sense);
+            own.queue_press(cx, kept.id, pressed, p, (sense, claims));
         }
         let mut from = cx.node();
         while let Some(watch) = cx.provided_above::<DescendantWatch>(from) {
             if watch.shared.presses.get() {
                 if watch.shared.now.get() {
-                    watch.hand_on(kept, cx, p, pressed, sense);
+                    watch.hand_on(kept, cx, p, pressed, (sense, claims));
                     break;
                 }
-                watch.queue_press(cx, kept.id, pressed, p, sense);
+                watch.queue_press(cx, kept.id, pressed, p, (sense, claims));
             }
             from = watch.node;
         }
@@ -440,15 +442,23 @@ impl DescendantWatch {
 
     /// Hands a press phase the node `kept` took to this watch's collection on the model, at once. The pressed part (or
     /// node) handles the press and keeps it: the collection moves its lead to the row at the press and picks nothing.
-    /// Only a plain press on a part that picks its item (`Sense::PICKS_ITEM`: a thumbnail) is the row's too: its press
-    /// and its end go on to the collection as a press on the row, whose instance picks it.
-    fn hand_on(&self, kept: &mut Kept, cx: &mut EventCx<'_>, p: &PointerInput, part: Option<PartRef>, sense: Sense) {
+    /// A press on a part that picks its item (`Sense::PICKS_ITEM`: a thumbnail) with a modifier set the part does not
+    /// claim (`PartBuilder::claims`; a plain press is never claimed) is the row's too: its press and its end go on to
+    /// the collection as a press on the row, whose instance picks it by its rules.
+    fn hand_on(
+        &self,
+        kept: &mut Kept,
+        cx: &mut EventCx<'_>,
+        p: &PointerInput,
+        part: Option<PartRef>,
+        (sense, claims): (Sense, craft_behavior::ModClaims),
+    ) {
         match p.gesture {
             Gesture::Down { .. } => {
-                let picks = sense.contains(Sense::PICKS_ITEM) && !(p.mods.shift || p.mods.cmd || p.mods.alt);
+                let picks = sense.contains(Sense::PICKS_ITEM) && !claims.contains(p.mods);
                 kept.press_handed = picks;
                 if !picks {
-                    self.shared.claim.set(Some((kept.id, part, sense)));
+                    self.shared.claim.set(Some((kept.id, part, sense, claims)));
                 }
                 cx.forward_as(self.node, Event::Pointer(*p));
             }
@@ -470,15 +480,22 @@ impl DescendantWatch {
     }
 
     /// The press a part under the collection `kept` claimed, handed on with this event (`hand_on`).
-    fn take_claim(kept: &Kept, cx: &EventCx<'_>) -> Option<(Id, Option<PartRef>, Sense)> {
+    fn take_claim(kept: &Kept, cx: &EventCx<'_>) -> Option<(Id, Option<PartRef>, Sense, craft_behavior::ModClaims)> {
         cx.forwarded_from()?;
         kept.watch.as_ref()?.shared.claim.take()
     }
 
     /// Queues one press phase `owner` took on this watch's collection and marks it to build.
-    fn queue_press(&self, cx: &mut EventCx<'_>, owner: Id, part: Option<PartRef>, p: &PointerInput, sense: Sense) {
+    fn queue_press(
+        &self,
+        cx: &mut EventCx<'_>,
+        owner: Id,
+        part: Option<PartRef>,
+        p: &PointerInput,
+        (sense, claims): (Sense, craft_behavior::ModClaims),
+    ) {
         let Some(origin) = cx.window_rect(self.node).map(|rect| rect.min) else { return };
-        let input = NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos: Pos2::ZERO + (p.pos - origin), sense };
+        let input = NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos: Pos2::ZERO + (p.pos - origin), sense, claims };
         self.shared.queue.borrow_mut().push(input);
         cx.request_build_of(self.node);
     }
@@ -557,6 +574,8 @@ pub(crate) struct KeptPart {
     pub(crate) holds: bool,
     /// The part was declared inactive (`PartBuilder::inactive`): it paints its data dimmed.
     pub(crate) inactive: bool,
+    /// The modifier sets a press on the part claims (`PartBuilder::claims`).
+    pub(crate) claims: craft_behavior::ModClaims,
 }
 
 /// The ui-rt part id of `part`: never 0, which names the node's own shape.
@@ -886,6 +905,15 @@ impl Kept {
     /// The sense of the node's own shape (`part` 0) or of the kept part `part`.
     fn sense_of(&self, part: u64) -> Sense {
         if part == 0 { self.sense } else { self.parts.iter().find(|p| p.id == part).map_or(Sense::empty(), |p| p.sense) }
+    }
+
+    /// The modifier sets the press on the node's own shape (`part` 0) or on the kept part `part` claims.
+    fn claims_of(&self, part: u64) -> craft_behavior::ModClaims {
+        if part == 0 {
+            craft_behavior::ModClaims::default()
+        } else {
+            self.parts.iter().find(|p| p.id == part).map_or_else(Default::default, |p| p.claims)
+        }
     }
 
     fn takes_press(&self) -> bool {
@@ -1295,9 +1323,9 @@ impl ComponentNode {
         let pos = cx.to_local(p.pos);
         // A press a part under this collection (on the model) claimed: the collection's instance moves its lead to the
         // row, and the press stays the part's.
-        if let Some((owner, part, sense)) = DescendantWatch::take_claim(kept, cx) {
+        if let Some((owner, part, sense, claims)) = DescendantWatch::take_claim(kept, cx) {
             DescendantWatch::note(kept, cx, p, 0);
-            kept.take_input(cx, NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos, sense }, false);
+            kept.take_input(cx, NodeInput::DescendantPress { owner, part, gesture: p.gesture, pos, sense, claims }, false);
             return;
         }
         let part = p.hit.filter(|h| h.node == cx.node()).map_or(0, |h| h.part);

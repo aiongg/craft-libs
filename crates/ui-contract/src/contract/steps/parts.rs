@@ -71,6 +71,7 @@ pub(crate) fn kept_parts(parts: &PartsStep, origin: Pos2) -> Vec<KeptPart> {
                 exclusive: extras.exclusive,
                 holds: extras.holds_drafts,
                 inactive: decl.inactive,
+                claims: decl.claims,
             }
         })
         .collect()

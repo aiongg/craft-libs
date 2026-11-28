@@ -1,7 +1,7 @@
 //! One layer row: `LayerInfo` to `ListRow` (eye, thumbnails, kind icon, masks, brackets, trailing
 //! parts, sub-rows).
 
-use craft_behavior::{ColumnKey, Cursor, CursorBadge, CursorIcon, IconId, PaintedCursor};
+use craft_behavior::{ColumnKey, Cursor, CursorBadge, CursorIcon, IconId, ModClaims, PaintedCursor};
 use craft_keymap::Mods;
 use craft_theme::{LabelColor, Rgba, Srgba};
 use craft_ui::contract::Props as _;
@@ -70,9 +70,23 @@ fn load_cursor(mods: Mods) -> Cursor {
     Cursor::Painted(PaintedCursor::badged(CursorIcon::PointingHand, badge))
 }
 
-/// `row` with the load cursor on its thumbnail `target` showing `part`, while Cmd/Ctrl is held and a click there loads
-/// a selection.
-fn with_load_cursor<'r>(row: ListRow<'r>, held: Mods, target: ThumbTarget, part: LayerPart, info: &LayerInfo) -> ListRow<'r> {
+/// The modifier sets a click on a thumbnail showing `part` claims: the ones that act on their own
+/// (`thumb_click_replaces_select`). Any other modified click selects the row by the list's rules.
+fn thumb_claims(part: LayerPart, info: &LayerInfo) -> ModClaims {
+    let mut claims = ModClaims::NONE;
+    for bits in 1u8..8 {
+        let mods = Mods { shift: bits & 1 != 0, cmd: bits & 2 != 0, alt: bits & 4 != 0, ctrl: false };
+        if thumb_click_replaces_select(part, mods, info) {
+            claims = claims.with(mods);
+        }
+    }
+    claims
+}
+
+/// `row` with the modifier sets the thumbnail `target` showing `part` claims, and its load cursor while Cmd/Ctrl is
+/// held and a click there loads a selection.
+fn with_thumb_input<'r>(row: ListRow<'r>, held: Mods, target: ThumbTarget, part: LayerPart, info: &LayerInfo) -> ListRow<'r> {
+    let row = row.thumb_claims(target, thumb_claims(part, info));
     if held.cmd && thumb_click_replaces_select(part, held, info) { row.thumb_cursor(target, load_cursor(held)) } else { row }
 }
 
@@ -342,7 +356,7 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
         );
         let frame = info.kind == LayerKind::Frame;
         let first = if frame { LayerPart::FrameShape } else { LayerPart::Pixels };
-        row = with_load_cursor(row, cx.held, ThumbTarget::First, first, &info);
+        row = with_thumb_input(row, cx.held, ThumbTarget::First, first, &info);
         if frame {
             let layer = id.clone();
             row = row.extra_thumb_picture(picture(
@@ -356,7 +370,7 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
                     }
                 },
             ));
-            row = with_load_cursor(row, cx.held, ThumbTarget::Extra(0), LayerPart::FrameContent, &info);
+            row = with_thumb_input(row, cx.held, ThumbTarget::Extra(0), LayerPart::FrameContent, &info);
         }
         let masks_from = usize::from(frame);
         for (at, mask) in info.masks.iter().enumerate() {
@@ -374,7 +388,7 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
             row = row.thumb_link(mask.linked, craft_i18n::fmt(pattern.as_str(), &[("mask", word.as_str()), ("layer", info.name.as_str())]));
             let target = ThumbTarget::Extra(masks_from + at);
             row = row.part_drag(RowDragSpot::Thumb(target), LayersDrag::new(cx.list, cx.document, vec![LayerRowKey::Mask(id.clone(), part)]));
-            row = with_load_cursor(row, cx.held, target, part, &info);
+            row = with_thumb_input(row, cx.held, target, part, &info);
         }
         if active && !bar {
             match cx.facts.target {
@@ -456,7 +470,7 @@ fn sub_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
         if cx.facts.active && cx.facts.target == LayerPart::FilterMask {
             row = row.thumb_target(ThumbTarget::First);
         }
-        row = with_load_cursor(row, cx.held, ThumbTarget::First, LayerPart::FilterMask, &cx.facts.info);
+        row = with_thumb_input(row, cx.held, ThumbTarget::First, LayerPart::FilterMask, &cx.facts.info);
     } else if let Some(icon) = sub.icon {
         row = row.icon(IconSpec::svg(icon));
     }

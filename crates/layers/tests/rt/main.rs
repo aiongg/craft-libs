@@ -76,6 +76,17 @@ impl View<App> for Layers {
 fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
     let doc = &mut act.app.doc;
     match event {
+        LayersEvent::Select(select) if matches!(select.change, SelectionChange::Toggle(_)) => {
+            if let SelectionChange::Toggle(id) = select.change {
+                doc.edit(|tree| {
+                    if let Some(at) = tree.selection.layers.iter().position(|held| *held == id) {
+                        tree.selection.layers.remove(at);
+                    } else {
+                        tree.selection.layers.push(id);
+                    }
+                });
+            }
+        }
         LayersEvent::Select(select) => {
             if let SelectionChange::Set(ids) = select.change {
                 let active = ids.last().copied();
@@ -702,6 +713,29 @@ fn a_modified_thumbnail_click_loads_instead_of_selecting() {
     h.click(&at);
     h.hold(Mods::NONE);
     assert_eq!(h.state().doc.selection.active, Some(2), "an Alt click on a pixel thumbnail acts on its own and selects nothing");
+}
+
+#[test]
+fn a_cmd_click_on_a_thumbnail_that_loads_nothing_toggles_the_row() {
+    for n in [20, 600] {
+        let mut state = app(n);
+        state.doc.edit(|tree| tree.layer_mut(3).info.thumb_loads_selection = false);
+        let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, state);
+        h.settle();
+        let first = row(&h, "Layer 2");
+        h.click(&first);
+        let thumb = row(&h, "Layer 3").rect();
+        // The pixel thumbnail sits right of the eye and lock columns.
+        let at = Target::area(Rect::from_center_size(Pos2::new(thumb.min.x + 72.0, thumb.center().y), Vec2::splat(1.0)));
+        h.hold(Mods::CMD);
+        h.click(&at);
+        h.hold(Mods::NONE);
+        assert_eq!(
+            h.state().doc.selection.layers,
+            vec![2, 3],
+            "N={n}: Cmd on a thumbnail that loads nothing is not claimed: the row toggles into the selection"
+        );
+    }
 }
 
 fn right_click(h: &mut Harness<App>, target: &Target) {

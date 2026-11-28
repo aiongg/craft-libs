@@ -167,6 +167,7 @@ pub(crate) fn selection_parts(core: &mut CxCore<'_>, origin: Pos2) -> Vec<KeptPa
             exclusive: None,
             holds: false,
             inactive: false,
+            claims: craft_behavior::ModClaims::default(),
         });
     }
     parts

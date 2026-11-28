@@ -91,7 +91,7 @@ impl Component for Row {
         let at = |from_end: f32| Rect::from_min_size(Pos2::new(rect.max.x - PART_W * from_end, rect.min.y), Vec2::new(PART_W, rect.height()));
         cx.part(DISCLOSE, at(3.0)).sense(Sense::CLICK);
         cx.part(BADGE, at(2.0)).sense(Sense::CLICK);
-        cx.part(THUMB, at(1.0)).sense(Sense::CLICK | Sense::PICKS_ITEM);
+        cx.part(THUMB, at(1.0)).sense(Sense::CLICK | Sense::PICKS_ITEM).claims(craft_behavior::ModClaims::NONE.with(Mods::ALT));
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOut {
@@ -566,5 +566,25 @@ fn a_rename_commit_reaches_on_event_once_and_runs_the_renamed_row_once() {
         assert_eq!(count(&h, "rename-commit"), 1, "Enter commits the rename once (n = {n}): {:?}", h.state().calls);
         assert_eq!(*h.state().names[2], "x", "the handler applies the typed name (n = {n})");
         assert_eq!(built, vec![2], "the renamed row runs once (n = {n}): {report:?}");
+    }
+}
+
+#[test]
+fn an_unclaimed_modified_press_on_a_claiming_part_is_a_row_press() {
+    for n in SIZES {
+        let mut h = harness_of(n, Vec2::new(300.0, 160.0), CollectionProps::new().select(SelectMode::Multi), true);
+        let at = row_center(&h, 1);
+        click(&mut h, at, Mods::NONE);
+        assert_eq!(*h.state().selected, vec![1], "a press on row 1 picks it (n = {n})");
+        let at = part_center(&h, 4, 1.0);
+        click(&mut h, at, Mods::SHIFT);
+        let mut picked = h.state().selected.to_vec();
+        picked.sort_unstable();
+        assert_eq!(picked, vec![1, 2, 3, 4], "Shift is not claimed: the thumbnail's press extends the range (n = {n})");
+        let at = part_center(&h, 6, 1.0);
+        click(&mut h, at, Mods::ALT);
+        let mut picked = h.state().selected.to_vec();
+        picked.sort_unstable();
+        assert_eq!(picked, vec![1, 2, 3, 4], "Alt is claimed: the thumbnail's press picks nothing (n = {n})");
     }
 }

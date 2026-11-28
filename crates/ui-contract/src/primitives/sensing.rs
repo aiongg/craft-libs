@@ -2,7 +2,7 @@
 //! ui-rt's hit test over the node's kept shapes and its press machine produce the facts (`contract/rt/run.rs` folds
 //! them into `PartResult`s); nothing here registers shapes or runs a press lifecycle.
 
-use craft_behavior::{Cursor, HitPriority, HitShape, PartKey, PressState, Sense};
+use craft_behavior::{Cursor, HitPriority, HitShape, ModClaims, PartKey, PressState, Sense};
 use craft_theme::Flags;
 use craft_ui_rt::{Pos2, Rect};
 use std::collections::HashMap;
@@ -121,6 +121,8 @@ pub(crate) struct PartDecl {
     /// The named stacking order among parts of one priority (default 0).
     pub stacking: u32,
     pub drag_to_root: bool,
+    /// The modifier sets a press on the part claims (`PartBuilder::claims`).
+    pub claims: ModClaims,
 }
 
 impl PartDecl {
@@ -140,6 +142,7 @@ impl PartDecl {
             exact: false,
             stacking: 0,
             drag_to_root: false,
+            claims: ModClaims::default(),
         }
     }
 }
