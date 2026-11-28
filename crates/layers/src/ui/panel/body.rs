@@ -5,7 +5,7 @@ mod map;
 mod rows;
 
 pub(in crate::ui::panel) use map::{MapState, map_events, start_rename};
-pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweeps, reveal_plan, thumb_click_replaces_select};
+pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweeps, reveal_plan, thumb_click_replaces_select, toggled};
 
 use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
@@ -31,7 +31,7 @@ use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 
 /// What the rows' pass returns.
 pub(super) struct BodyOutput<Id> {
-    /// The panel events the list's run made (its `on_event` takes the picks at event time).
+    /// The opens a reveal makes; every list event reaches the panel through the list's `on_event`.
     pub(super) events: Vec<LayersEvent<Id>>,
     pub(super) response: craft_ui::contract::Response,
     pub(super) drop_preview: Option<LayerMove<Id>>,
@@ -65,14 +65,12 @@ pub(super) struct LayersRowInput<Id: Clone + Eq + std::hash::Hash + Send + Sync 
     pub(super) lock_column: bool,
     pub(super) look: LayerRowLook,
     pub(super) thumbs: Option<Thumbnails<LayerThumb<Id>>>,
-    /// The filter lists closed groups' contents: a group row shows a disclosure only when its contents are listed.
-    pub(super) open_all: bool,
 }
 
 impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> PartialEq for LayersRowInput<Id> {
     fn eq(&self, other: &Self) -> bool {
-        (self.list, self.document, &self.options, self.lock_column, self.look, &self.thumbs, self.open_all)
-            == (other.list, other.document, &other.options, other.lock_column, other.look, &other.thumbs, other.open_all)
+        (self.list, self.document, &self.options, self.lock_column, self.look, &self.thumbs)
+            == (other.list, other.document, &other.options, other.lock_column, other.look, &other.thumbs)
             && MemoKey::of(&self.words) == MemoKey::of(&other.words)
     }
 }
@@ -97,8 +95,6 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     parts: ModelParts<A, T>,
     rows: &LazyRows<'_, T>,
     reveal: &RevealPlan<T::Id>,
-    lock_name: &Label,
-    state: MapState<'_, T::Id>,
 ) -> BodyOutput<T::Id> {
     let eye = cx.visibility_key.map_or(ToggleColumn::sweepable(), |key| ToggleColumn::sweepable().key(key));
     let mut columns = vec![ColumnSpec::toggle(EYE, Label::Empty, eye).icon(IconId::new("eye"))];
@@ -116,6 +112,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let keys_tree = tree.clone();
     let selected_tree = tree.clone();
     let lead_tree = tree.clone();
+    let toggled_tree = tree.clone();
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
         .tree(true)
@@ -128,6 +125,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .keys(move |app: &A| Arc::new(RowsModel::walk(keys_tree(app), &filter, &opened, thumbs)))
         .selected(move |app: &A, key: &LayerRowKey<T::Id>| selected_in(&selected_tree(app).selection(), key))
         .lead(move |app: &A| lead_in(&lead_tree(app).selection()))
+        .toggled(move |app: &A, key: &LayerRowKey<T::Id>, column: &craft_behavior::ColumnKey| toggled(toggled_tree(app), key, column))
         .row_input(row_input)
         .row(move |app: &A, row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>| show_row(app, row, &tree, source.as_ref(), trailing.as_deref()))
         .on_event(move |act, event| on_event(act, event))
@@ -158,7 +156,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     }
     let out = list.show(app, ui);
 
-    let mut events: Vec<LayersEvent<T::Id>> = reveal.opens.iter().cloned().map(LayersEvent::Open).collect();
+    let events: Vec<LayersEvent<T::Id>> = reveal.opens.iter().cloned().map(LayersEvent::Open).collect();
     let drop_preview = match &out.pending_drop {
         Some(PendingDrop::Reorder(mv)) if cx.options.preview_on_canvas_when_reordering => {
             let model = rows.get();
@@ -169,7 +167,6 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         }
         _ => None,
     };
-    map_events(cx, rows, lock_name, state, out.events, &mut events);
     BodyOutput { events, response: out.response, drop_preview }
 }
 
@@ -210,9 +207,10 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
         look: input.look,
         facts: &facts,
     };
-    let has_children = if input.open_all { row.state().open } else { facts.children };
+    // The list's depth is the row's shown depth; the indent paints its depth in the tree, which a filter that lists a
+    // group's contents without the group keeps.
     let built = build_row(&cx, &key).cells(row.cells()).state(row.state().clone()).depth(facts.paint_depth);
-    let built = if has_children { built.group(row.state().open) } else { built };
+    let built = if row.has_children() { built.group(row.state().open) } else { built };
     let _ = row.show_list_row(built);
 }
 
@@ -263,6 +261,5 @@ fn row_facts<T: LayerTree>(
         effects_open: tree.effects_open(id),
         pictures,
         paint_depth,
-        children: matches!(key, LayerRowKey::Layer(_)) && !tree.children(Some(id)).is_empty(),
     }
 }

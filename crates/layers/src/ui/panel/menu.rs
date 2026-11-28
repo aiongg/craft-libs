@@ -2,7 +2,8 @@
 //! label-colour menu.
 
 use craft_theme::LabelColor;
-use craft_ui::contract::{CommandSet, Show as _, ShowContainer as _};
+use craft_ui::contract::overlay::Anchor;
+use craft_ui::contract::{Bind, CommandSet, Show as _, ShowContainer as _};
 use craft_ui::contract::{Response, Ui};
 use craft_ui::display::Divider;
 use craft_ui::list::{ListWords, label_color_label};
@@ -11,7 +12,6 @@ use craft_ui::runtime::commands::CommandRef;
 use std::sync::Arc;
 
 use super::LayersPanelWords;
-use super::Session;
 use super::context::PanelContext;
 use super::drag::stacking_event;
 use super::events::{LayersEvent, MenuTarget};
@@ -157,6 +157,13 @@ pub(super) enum OpenMenu<Id> {
 }
 
 /// The host's menu for a row: its entries for where it was opened.
+/// The menu a context request opened and where it opens: a cell of the panel's node (`Ui::state`) that the list's
+/// handler writes and the panel's run reads.
+pub(super) type MenuCell<Id> = craft_ui_rt::State<Option<(OpenMenu<Id>, craft_ui_rt::Pos2)>>;
+
+/// The panel's own call that closes its open menu, after the build pass whose menu closed.
+pub(super) struct CloseMenu;
+
 pub(super) type RowMenu<'a, Id> = dyn Fn(&MenuTarget<Id>) -> Vec<MenuRow<String>> + 'a;
 
 /// The colour `rows` share, `None` when they have none or differ: the check in the label colour menus.
@@ -199,24 +206,28 @@ fn label_rows<T: LayerTree>(tree: &T, target: &MenuTarget<T::Id>, selected: &[T:
     Some(if target.on_selection { selected.to_vec() } else { vec![layer.clone()] })
 }
 
-/// Shows the menu the last context request chose, hanging from `opener` (the list). A right-click
-/// on a row opens it at the pointer; a layer row's menu ends with the Label Color submenu where the tree asks for it.
+/// Shows the menu the last context request opened (`open`, read from the panel's menu cell), hanging from `opener`
+/// (the list) at the request's point: a right-click's pointer, a row menu button's corner. A layer row's menu ends with
+/// the Label Color submenu where the tree asks for it. `closed` is true when the menu closed in this run (a pick, a
+/// click outside, Escape).
 pub(super) fn show_row_menus<T: LayerTree>(
     ui: &mut Ui,
     cx: &PanelContext<'_, T>,
     opener: &Response,
     row_menu: Option<&RowMenu<'_, T::Id>>,
-    session: &Session<T::Id>,
-) -> Vec<LayersEvent<T::Id>> {
+    open: Option<(OpenMenu<T::Id>, craft_ui_rt::Pos2)>,
+) -> (Vec<LayersEvent<T::Id>>, bool) {
     let words = cx.words;
-    match session.menu.clone() {
-        Some(OpenMenu::Row(target)) => {
-            let Some(menu) = row_menu else { return Vec::new() };
-            let rows = menu(&target);
+    let mut still = true;
+    let menu = |label: craft_ui::runtime::env::Label, at| Menu::context(label, opener).anchor(Anchor::Point(at));
+    let events = match open {
+        Some((OpenMenu::Row(target), at)) => {
+            let Some(menu_rows_of) = row_menu else { return (Vec::new(), true) };
+            let rows = menu_rows_of(&target);
             let tree = cx.tree();
             let colored = label_rows(tree, &target, &cx.selection().layers);
             let current = colored.as_deref().and_then(|rows| shared_label(tree, rows));
-            let shown = Menu::context(words.row_menu.clone(), opener).show(ui, |ui, _| {
+            let shown = menu(words.row_menu.clone(), at).open(Bind::bound(&mut still)).show(ui, |ui, _| {
                 let ran = menu_rows(ui, &rows);
                 let mut color = None;
                 if colored.is_some() {
@@ -228,16 +239,21 @@ pub(super) fn show_row_menus<T: LayerTree>(
                 }
                 ran.map(RowPick::Command).or(color.map(RowPick::Color))
             });
+            still &= shown.output.closed.is_none();
             match shown.inner.flatten() {
                 Some(RowPick::Command(command)) => vec![LayersEvent::Menu { target, command }],
                 Some(RowPick::Color(color)) => colored.map(|rows| LayersEvent::LabelColor { rows, color }).into_iter().collect(),
                 None => Vec::new(),
             }
         }
-        Some(OpenMenu::Eye { rows, current }) => {
-            let picked = Menu::context(words.label_color_menu.clone(), opener).show(ui, |ui, _| eye_rows(ui, cx.list_words, current)).inner.flatten();
-            picked.map(|color| LayersEvent::LabelColor { rows, color }).into_iter().collect()
+        Some((OpenMenu::Eye { rows, current }, at)) => {
+            let shown = menu(words.label_color_menu.clone(), at).open(Bind::bound(&mut still)).show(ui, |ui, _| eye_rows(ui, cx.list_words, current));
+            still &= shown.output.closed.is_none();
+            shown.inner.flatten().map(|color| LayersEvent::LabelColor { rows, color }).into_iter().collect()
         }
-        None => Vec::new(),
-    }
+        None => return (Vec::new(), false),
+    };
+    // A pick closes the menu too.
+    let closed = !still || !events.is_empty();
+    (events, closed)
 }

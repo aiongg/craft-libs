@@ -135,8 +135,6 @@ pub(super) struct RowFacts {
     pub(super) pictures: [Option<PixelRevision>; 4],
     /// The row's depth in the tree, which its indent shows (a filter may list it shallower).
     pub(super) paint_depth: usize,
-    /// The row's layer has layers inside it.
-    pub(super) children: bool,
 }
 
 /// What a band row is built from: the panel's row input, the row's facts and the app's thumbnail source.

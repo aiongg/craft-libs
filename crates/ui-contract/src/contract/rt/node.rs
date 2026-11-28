@@ -457,6 +457,18 @@ impl DescendantWatch {
         }
     }
 
+    /// The nearest collection on the model above the node `cx` handles an event for.
+    fn model_owner(cx: &mut EventCx<'_>) -> Option<NodeId> {
+        let mut from = cx.node();
+        while let Some(watch) = cx.provided_above::<DescendantWatch>(from) {
+            if watch.shared.presses.get() && watch.shared.now.get() {
+                return Some(watch.node);
+            }
+            from = watch.node;
+        }
+        None
+    }
+
     /// The press a part under the collection `kept` claimed, handed on with this event (`hand_on`).
     fn take_claim(kept: &Kept, cx: &EventCx<'_>) -> Option<(Id, Option<PartRef>, Sense)> {
         cx.forwarded_from()?;
@@ -1085,6 +1097,15 @@ impl Element for ComponentNode {
                 if let Some(tip) = kept.tip.as_mut() {
                     tip.hover(*on, cx);
                 }
+                Handled::Yes
+            }
+            // A secondary click no shape took over a row of a collection on the model is the collection's: its run asks
+            // for the row's menu, as it does for a click over its own rows without a model.
+            Event::ContextClick { .. }
+                if !kept.watch.as_ref().is_some_and(|own| own.shared.now.get())
+                    && let Some(collection) = DescendantWatch::model_owner(cx) =>
+            {
+                cx.forward_as(collection, ev.clone());
                 Handled::Yes
             }
             Event::ContextClick { pos, mods, hit } => {

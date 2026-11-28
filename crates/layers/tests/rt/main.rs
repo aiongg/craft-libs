@@ -15,16 +15,19 @@ use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersFooterAction, LayersPanel, take_row_runs};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{Act, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
+use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
-use craft_ui_rt::{Key, Mods, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
+use craft_ui_platform_headless::{Contact, Input};
+use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
 /// The default footer's New Layer button.
 const NEW_LAYER: &str = "Create a new layer";
+/// The one row of the host's row menu.
+const ROW_MENU_ITEM: &str = "Rename Layer…";
 
 /// Every layer's picture: one grey square at the requested side, ready at once.
 struct Grey;
@@ -62,6 +65,7 @@ impl View<App> for Layers {
             .filter_bar(false)
             .deletable(true)
             .document(0u64)
+            .row_menu(|_| vec![Entry::new(String::from("rename"), ROW_MENU_ITEM).into()])
             .on_event(apply)
             .show(app, ui);
     }
@@ -688,7 +692,6 @@ fn a_toggle_press_calls_the_handler_once_and_runs_only_the_toggled_row() {
 }
 
 #[test]
-#[ignore = "needs part claim"]
 fn a_modified_thumbnail_click_loads_instead_of_selecting() {
     let mut h = panel(20);
     let first = row(&h, "Layer 2");
@@ -699,4 +702,31 @@ fn a_modified_thumbnail_click_loads_instead_of_selecting() {
     h.click(&at);
     h.hold(Mods::NONE);
     assert_eq!(h.state().doc.selection.active, Some(2), "an Alt click on a pixel thumbnail acts on its own and selects nothing");
+}
+
+fn right_click(h: &mut Harness<App>, target: &Target) {
+    let at = target.center();
+    h.send(Input::mouse_move(at)).run();
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        h.send(Input::pointer(Contact { button: PointerButton::Secondary, ..Contact::MOUSE }, phase, at)).run();
+    }
+}
+
+#[test]
+fn a_right_click_on_an_unselected_row_selects_it_and_opens_the_row_menu_until_escape() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 2");
+        h.click(&first);
+        assert!(h.query_by_label(ROW_MENU_ITEM).is_none(), "n={n}: no menu before the right-click");
+        let target = row(&h, "Layer 4");
+        right_click(&mut h, &target);
+        h.run_to_rest();
+        assert_eq!(h.state().doc.selection.active, Some(4), "n={n}: the right-click selects the row it lands on");
+        assert!(h.query_by_label(ROW_MENU_ITEM).is_some(), "n={n}: the row menu opens");
+        h.key_press(Key::Escape);
+        h.run_to_rest();
+        assert!(h.query_by_label(ROW_MENU_ITEM).is_none(), "n={n}: Escape closes the menu");
+        assert_eq!(h.state().doc.selection.active, Some(4), "n={n}: closing the menu keeps the selection");
+    }
 }

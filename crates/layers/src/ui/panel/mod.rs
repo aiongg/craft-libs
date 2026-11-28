@@ -43,7 +43,8 @@ use craft_ui::runtime::memory::Remember as _;
 use body::{LayersRowInput, LazyRows, MapState, ModelParts, SourceOf, ToggleSweeps, TreeOf, map_events, reveal_plan, show_body, start_rename};
 use context::{HostCell, HostDrop, HostDrops, LentTree, PanelContext, TrailingCell, TreeRead};
 use footer::show_footer;
-use menu::{OpenMenu, RowMenu, show_row_menus};
+use menu::{CloseMenu, MenuCell};
+use menu::{RowMenu, show_row_menus};
 use std::marker::PhantomData;
 
 use super::filter::{FilterBy, LayerFilter, LayerFilterBar};
@@ -117,7 +118,6 @@ type SharedSweeps = Arc<Mutex<Option<(LayerRowLook, ToggleSweeps)>>>;
 
 #[derive(Clone)]
 pub(super) struct Session<Id> {
-    menu: Option<OpenMenu<Id>>,
     sweeps: SharedSweeps,
     filter: LayerFilter,
     /// The drop preview and the rows' focus last reported, so each is reported when it changes.
@@ -127,7 +127,7 @@ pub(super) struct Session<Id> {
 
 impl<Id> Default for Session<Id> {
     fn default() -> Self {
-        Session { menu: None, sweeps: Arc::default(), filter: LayerFilter::default(), preview: None, focused: false }
+        Session { sweeps: Arc::default(), filter: LayerFilter::default(), preview: None, focused: false }
     }
 }
 
@@ -462,6 +462,10 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
         });
         let current = RefCell::new(LayerFilter::default());
         let unlock_label = words.unlock_layer.clone();
+        // The open menu: the list's handler opens it, the run shows it, and the run's own call closes it.
+        let menu_cell: MenuCell<T::Id> = ui.state(|| None);
+        let mut closer = Handlers::default();
+        closer.set(move |act: &mut Act<'_, A>, _: CloseMenu| menu_cell.set(act, None));
 
         let shown = Stack::new()
             .fill()
@@ -556,7 +560,6 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     lock_column,
                     look,
                     thumbs: thumbnails.as_ref().map(|(cache, _)| cache.clone()),
-                    open_all: filter.active() && filter.lists_closed_contents(),
                 };
                 let on_event = list_handler(
                     &cx,
@@ -565,6 +568,7 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     session.sweeps.clone(),
                     (filter.clone(), opened.clone(), thumbs),
                     unlock_label.clone(),
+                    menu_cell,
                 );
                 let parts = ModelParts {
                     tree: tree_of.clone(),
@@ -575,13 +579,14 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     row_input,
                     on_event,
                 };
-                let sweeps = session.sweeps.clone();
-                let mut held = sweeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let state = MapState { menu: Some(&mut session.menu), sweeps: sweeps_for(&mut held, look) };
-                let body = show_body(ui, app, &cx, parts, &rows, &plan, &unlock_label, state);
-                drop(held);
+                let body = show_body(ui, app, &cx, parts, &rows, &plan);
                 let mut reported = body.events;
-                reported.extend(show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), session));
+                let open = ui.get(menu_cell);
+                let (picked, closed) = show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), open);
+                if closed {
+                    ui.call(&closer, CloseMenu);
+                }
+                reported.extend(picked);
                 reported.extend(commands);
                 if body.drop_preview != session.preview {
                     session.preview = body.drop_preview.clone();
@@ -609,11 +614,13 @@ fn list_handler<A: 'static, T: LayerTree + 'static>(
     sweeps: SharedSweeps,
     (filter, opened, thumbs): (LayerFilter, Vec<T::Id>, craft_ui::list::ThumbSize),
     lock_label: craft_ui::runtime::env::Label,
+    menu_cell: MenuCell<T::Id>,
 ) -> Box<dyn FnMut(&mut Act<'_, A>, CollectionEvent<LayerRowKey<T::Id>, RowEvent>)> {
     let (list, document, options, words, list_words) = (cx.list, cx.document, cx.options.clone(), cx.words.clone(), cx.list_words.clone());
     let (lock_column, visibility_key, look, deletable) = (cx.lock_column, cx.visibility_key, cx.look, cx.deletable);
     Box::new(move |act: &mut Act<'_, A>, event| {
         let mut events = Vec::new();
+        let mut menu = None;
         {
             let app: &A = &*act.app;
             let lent = LentTree { app, tree: &*tree_of };
@@ -633,9 +640,12 @@ fn list_handler<A: 'static, T: LayerTree + 'static>(
             };
             let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
             let mut held = sweeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A context request at event time opens no menu: the menu is the run's (`MapState::menu`).
-            let state = MapState { menu: None, sweeps: sweeps_for(&mut held, look) };
+            let state = MapState { menu: &mut menu, sweeps: sweeps_for(&mut held, look) };
             map_events(&cx, &rows, &lock_label, state, vec![event], &mut events);
+        }
+        // A context request opens its menu, and a right-click on an unselected row selects it, in the same call.
+        if let Some(open) = menu {
+            menu_cell.set(&mut *act, Some(open));
         }
         for event in events {
             handlers.run(act, event);

@@ -17,15 +17,15 @@ use super::rows::{LazyRows, ToggleSweeps, thumb_click_replaces_select, thumb_par
 use crate::ui::sweep::{SweepOut, sweep_events};
 use crate::ui::tree::{LayerRowKey, LayerTree};
 
-/// What mapping the list's events changes besides the events: the row menu a context request opens (a run's; an event
-/// mapped at event time opens none) and the toggle sweeps in progress.
+/// What mapping the list's events changes besides the events: the menu a context request opens, with where it opens,
+/// and the toggle sweeps in progress.
 pub(in crate::ui::panel) struct MapState<'s, Id> {
-    pub(in crate::ui::panel) menu: Option<&'s mut Option<OpenMenu<Id>>>,
+    pub(in crate::ui::panel) menu: &'s mut Option<(OpenMenu<Id>, craft_ui_rt::Pos2)>,
     pub(in crate::ui::panel) sweeps: &'s mut ToggleSweeps,
 }
 
-/// Maps the list's events to the panel's, the same way from the list's run and from its `on_event` at event time. The
-/// tree and the display order are read only for the events that need them.
+/// Maps the list's events to the panel's in its `on_event`, at event time. The tree and the display order are read only
+/// for the events that need them.
 pub(in crate::ui::panel) fn map_events<T: LayerTree>(
     cx: &PanelContext<'_, T>,
     rows: &LazyRows<'_, T>,
@@ -37,7 +37,7 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
     if list.is_empty() {
         return;
     }
-    let MapState { mut menu, sweeps } = state;
+    let MapState { menu, sweeps } = state;
     let tree = cx.tree();
     let parent_of = |id: &T::Id| tree.parent(id);
     let clicks: Vec<(LayerRowKey<T::Id>, ThumbTarget, Mods, u32)> = list
@@ -114,11 +114,10 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                     || matches!(request.key, LayerRowKey::Effects(..) | LayerRowKey::Filters(..));
                 let selection = cx.selection();
                 let selected = selection.layers.contains(&layer);
-                let Some(menu) = menu.as_deref_mut() else { continue };
                 if eye {
                     let rows = if selected { selection.layers.clone() } else { vec![layer] };
                     let current = shared_label(tree, &rows);
-                    *menu = Some(OpenMenu::Eye { rows, current });
+                    *menu = Some((OpenMenu::Eye { rows, current }, request.at));
                 } else if plain {
                     if !selected {
                         events.push(LayersEvent::Select(LayerSelect::new(SelectionChange::Set(vec![layer.clone()]), None).on_row(&request.key)));
@@ -127,17 +126,15 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                     // A right-click on a thumbnail opens the menu for what it shows (a mask).
                     let part =
                         request.part.and_then(ThumbTarget::of_part).map(|which| thumb_part(&request.key, &tree.info(request.key.layer()), which));
-                    *menu = Some(OpenMenu::Row(MenuTarget { row: Some(request.key.clone()), part, on_selection }));
+                    *menu = Some((OpenMenu::Row(MenuTarget { row: Some(request.key.clone()), part, on_selection }), request.at));
                 }
             }
             CollectionEvent::EdgePressed { above: LayerRowKey::Layer(upper), .. } => {
                 let release = tree.info(&upper).clipped;
                 events.push(LayersEvent::ClipLine { upper, release });
             }
-            CollectionEvent::EmptyContextMenu { .. } => {
-                if let Some(menu) = menu.as_deref_mut() {
-                    *menu = Some(OpenMenu::Row(MenuTarget { row: None, part: None, on_selection: false }));
-                }
+            CollectionEvent::EmptyContextMenu { at, .. } => {
+                *menu = Some((OpenMenu::Row(MenuTarget { row: None, part: None, on_selection: false }), at));
             }
             CollectionEvent::Reorder(edit) => {
                 let rows = rows.get();
@@ -204,8 +201,8 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
             continue;
         }
         let replaces = thumb_click_replaces_select(part, *mods, &info);
-        // On the model the list picks at the press, through `on_event`: a modified click that does not act on its own
-        // was that pick already, and only a plain click names its part.
+        // A modified press on a thumbnail is the part's own (the list picks only the presses no part claimed): one that
+        // does not act on its own selects nothing. A plain click was the list's pick, and names its part here.
         if !replaces && *mods != Mods::NONE {
             continue;
         }

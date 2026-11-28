@@ -12,8 +12,9 @@ use super::super::{Groups, LayerRowLook};
 use crate::ui::filter::LayerFilter;
 use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
 
-/// One row of the display order, with what the list reads of it besides its key (its name for type-ahead and rename,
-/// its toggles for a sweep): taken in the walk, so the order holds no tree and is compared by value.
+/// One row of the display order, with what the list reads of it besides its key (its name for type-ahead and rename):
+/// taken in the walk, so the order holds no tree and is compared by value. Toggle states are not in it: the list reads
+/// them per row through `toggled`, so an eye or lock write runs only that row.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) key: LayerRowKey<Id>,
@@ -24,12 +25,10 @@ pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) open: bool,
     thumbnail: bool,
     text: Option<String>,
-    eye: bool,
-    lock: bool,
 }
 
 /// The display order over the tree under a filter and the reveal's opens: the list's `keys`, compared by value, so a
-/// tree edit that moves no row, name or toggle runs nothing of the list.
+/// tree edit that moves no row or name runs nothing of the list.
 #[derive(Debug, PartialEq)]
 pub(in crate::ui::panel) struct RowsModel<Id> {
     pub(in crate::ui::panel) rows: Vec<DisplayRow<Id>>,
@@ -47,8 +46,6 @@ impl<Id: Clone + PartialEq> RowsModel<Id> {
         push_level(&mut walk, tree.children(None), Level { shown: 0, true_depth: 0 }, &mut rows);
         for row in &mut rows {
             row.text = row_text(tree, &row.key);
-            row.eye = toggled(tree, &row.key, &EYE);
-            row.lock = toggled(tree, &row.key, &LOCK);
         }
         let keys = rows.iter().map(|row| row.key.clone()).collect();
         RowsModel { rows, keys, filtered: walk.left_out, thumbs }
@@ -86,11 +83,6 @@ impl<Id: Clone + PartialEq> DisplayOrder<LayerRowKey<Id>> for RowsModel<Id> {
 }
 
 impl<Id: Clone + PartialEq> ItemSource<LayerRowKey<Id>> for RowsModel<Id> {
-    fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
-        let row = &self.rows[at];
-        if *column == EYE { row.eye } else { *column == LOCK && row.lock }
-    }
-
     fn sub_row(&self, at: usize) -> Option<usize> {
         self.rows[at].sub_steps
     }
@@ -126,7 +118,8 @@ fn row_text<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>) -> Option<String> 
     }
 }
 
-fn toggled<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>, column: &ColumnKey) -> bool {
+/// Whether the row `key`'s cell in the eye or lock column is on: the list's `toggled`.
+pub(in crate::ui::panel) fn toggled<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>, column: &ColumnKey) -> bool {
     match key {
         LayerRowKey::Layer(id) if *column == EYE => tree.info(id).visible,
         LayerRowKey::Layer(id) if *column == LOCK => tree.info(id).locks.any(),
@@ -169,8 +162,6 @@ fn leaf<Id>(key: LayerRowKey<Id>, level: Level) -> DisplayRow<Id> {
         open: false,
         thumbnail: false,
         text: None,
-        eye: false,
-        lock: false,
     }
 }
 

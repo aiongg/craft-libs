@@ -260,6 +260,22 @@ impl Ui<'_, '_> {
         self.memo_in(app, deps, move |app, deps, _| f(app, deps))
     }
 
+    /// A cell of the node that runs this call (Compose's `remember { mutableStateOf(init()) }`): made with `init` at its
+    /// first run, the same cell in every run, freed with the node. A pattern keeps its own state there (it has no
+    /// instance, report 4.1): its handlers write it through `Act` (`State::set`), and a run that reads it ([`Ui::get`])
+    /// runs again when a write changes it. Identified by its call site and its ordinal there, as [`Ui::memo`] is.
+    #[track_caller]
+    pub fn state<T: 'static>(&mut self, init: impl FnOnce() -> T) -> craft_ui_rt::State<T> {
+        let site = std::panic::Location::caller();
+        let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-state", site.file(), site.line(), site.column())), IdSource::Auto);
+        self.cx.slot(("craft-state", child), init)
+    }
+
+    /// The value of `state`, read by the running node: a write that changes it runs the node again.
+    pub fn get<T: Clone + 'static>(&mut self, state: craft_ui_rt::State<T>) -> T {
+        state.get(&mut *self.cx)
+    }
+
     /// [`Ui::memo`] whose `f` also reads runtime cells through the memo's context: a collection's band row reads its
     /// collection's lead cell beside the app.
     #[track_caller]
