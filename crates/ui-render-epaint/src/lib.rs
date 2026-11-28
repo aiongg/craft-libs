@@ -64,6 +64,9 @@ pub struct EpaintOptions {
     /// and wait for them, which fills [`FrameTimes::gpu_ms`]. Asks for the device's timestamp
     /// feature where the adapter has it. For benchmarks, never for windows.
     pub gpu_timing: bool,
+    /// False: a frame prepares (tessellates) and stops before the GPU. For benchmarks that compare against a panel
+    /// measured without raster, where a CPU raster (lavapipe) would share the caches with the next frame. Never for windows.
+    pub raster: bool,
 }
 
 impl Default for EpaintOptions {
@@ -75,6 +78,7 @@ impl Default for EpaintOptions {
             config: WgpuConfiguration::default(),
             clear: Rgba([0, 0, 0, 0]),
             gpu_timing: false,
+            raster: true,
         }
     }
 }
@@ -493,7 +497,7 @@ impl EpaintRenderer {
             prims = self.primitives(state, frame, &damage, stats, &mut needed);
         }
         stats.prepare_ms = t.elapsed().as_secs_f64() * 1000.0;
-        if damage.is_empty() {
+        if damage.is_empty() || !self.options.raster {
             return;
         }
         if let Some(delta) = self.text.atlas_delta() {
