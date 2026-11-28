@@ -120,14 +120,13 @@ type SharedSweeps = Arc<Mutex<Option<(LayerRowLook, ToggleSweeps)>>>;
 pub(super) struct Session<Id> {
     sweeps: SharedSweeps,
     filter: LayerFilter,
-    /// The drop preview and the rows' focus last reported, so each is reported when it changes.
+    /// The drop preview last reported, so it is reported when it changes.
     preview: Option<LayerMove<Id>>,
-    focused: bool,
 }
 
 impl<Id> Default for Session<Id> {
     fn default() -> Self {
-        Session { sweeps: Arc::default(), filter: LayerFilter::default(), preview: None, focused: false }
+        Session { sweeps: Arc::default(), filter: LayerFilter::default(), preview: None }
     }
 }
 
@@ -591,11 +590,6 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                 if body.drop_preview != session.preview {
                     session.preview = body.drop_preview.clone();
                     reported.push(LayersEvent::DropPreview(body.drop_preview));
-                }
-                let focused = body.response.has_focus();
-                if focused != session.focused {
-                    session.focused = focused;
-                    reported.push(LayersEvent::Focus(focused));
                 }
                 for event in reported {
                     ui.call(&handlers, event);

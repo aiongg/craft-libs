@@ -150,6 +150,7 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                 }
             },
             CollectionEvent::Delete(keys) => events.push(LayersEvent::Delete(keys)),
+            CollectionEvent::Focus(focused) => events.push(LayersEvent::Focus(focused)),
             CollectionEvent::Toggle(edit) => toggle_events(edit, sweeps, &mut toggle_label, events),
             CollectionEvent::Rename(edit) => {
                 if let EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } = edit
