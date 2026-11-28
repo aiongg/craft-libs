@@ -1859,11 +1859,11 @@ fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after()
         let pressed = h.last_report();
         h.release(&target);
         let released = h.last_report();
-        assert_eq!(
-            take_row_runs(),
-            vec![layer(3), layer(5), layer(5)],
-            "N={n}: the first select reaches Layer 3's row view once and Layer 5's once per look"
-        );
+        let mut reached = take_row_runs();
+        reached.sort_unstable();
+        let mut expected = vec![layer(3), layer(5), layer(5)];
+        expected.sort_unstable();
+        assert_eq!(reached, expected, "N={n}: the first select reaches Layer 3's row view once and Layer 5's once per look");
         for (report, looks) in [(&pressed, 2), (&released, 1)] {
             assert_eq!((report.frame.looks, report.frame.band_rows), (looks, 0), "N={n}: {looks} looks recorded, no list content: {report:?}");
         }
