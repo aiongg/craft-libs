@@ -269,6 +269,30 @@ impl Ui<'_, '_> {
 }
 
 impl Ui<'_, '_> {
+    /// The node of the view [`Ui::view_at`] shows under `key` in this scope, when a call at a rect of `size` would keep
+    /// it unrun and reach nothing under it: shown in this scope's env at that size, and neither it nor a node under it
+    /// marked. A collection on the model leaves such a row unreached (its props hold) and places it by its index.
+    pub(crate) fn kept_view_at(&self, key: u64, size: Vec2) -> Option<craft_ui_rt::NodeId> {
+        let child = craft_ui_rt::hash_key(&("craft-view-at", key));
+        let p = self.cx.peek::<ScopeNode>(self.cx.node(), child)?;
+        let entry = p.local.view.as_ref()?;
+        let holds = p.local.id != Id::NULL && !entry.hidden && entry.env_key == self.env.scope_key() && entry.room == size;
+        let quiet = !p.state.marked && !p.state.path && !p.state.deliver && !p.state.look;
+        (holds && quiet).then_some(p.node)
+    }
+
+    /// The node of the view [`Ui::view_at`] showed under `key` in this scope.
+    pub(crate) fn view_at_node(&self, key: u64) -> Option<craft_ui_rt::NodeId> {
+        self.cx.keyed_child(craft_ui_rt::hash_key(&("craft-view-at", key))).map(|child| child.node)
+    }
+
+    /// Drops the view [`Ui::view_at`] showed under `key` in this scope, in a build that keeps its unreached children.
+    pub(crate) fn drop_view_at(&mut self, key: u64) {
+        self.cx.drop_keyed_child(craft_ui_rt::hash_key(&("craft-view-at", key)));
+    }
+}
+
+impl Ui<'_, '_> {
     /// Calls `handlers`' handler for `E` with `event` and the lent app after this build pass, before the next round, as
     /// [`CxCore::call`](crate::contract::CxCore::call) does for a component: for an event a pattern's run made (a
     /// pattern has no instance, report 4.1). Nothing happens in a measuring run or when `handlers` has none for `E`.

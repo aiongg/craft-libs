@@ -669,6 +669,14 @@ pub(crate) struct ListState<K> {
     /// The keys the gestures held at the last run (`GestureKeys`): a gesture that moves visits only its old and new
     /// key's rows.
     pub(crate) gestures: RefCell<GestureKeys<K>>,
+    /// The key hashes of the rows the last run placed (the band and the rows a gesture holds): a key that leaves them
+    /// drops its row and its cells (`ModelRun::drop_left`).
+    pub(crate) placed: RefCell<Vec<u64>>,
+    /// The key hash of the row the last run placed first: only it and the row first now write their `first` cells.
+    pub(crate) first: Cell<Option<u64>>,
+    /// The rename editor the last run showed among the rows: the content node keeps what its build does not reach, so
+    /// a run that shows no editor, or another one, drops it.
+    pub(crate) editor: Cell<Option<NodeId>>,
 }
 
 impl<K: Clone + 'static> ListState<K> {
@@ -869,6 +877,9 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                         rename_seen: Cell::new(0),
                         band: RefCell::new(None),
                         gestures: RefCell::new(GestureKeys::default()),
+                        placed: RefCell::new(Vec::new()),
+                        first: Cell::new(None),
+                        editor: Cell::new(None),
                     };
                     Rc::new(ModelShared {
                         fns: RefCell::new(ModelFns::default()),
@@ -921,8 +932,6 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 if cx.peek_state(lead).as_ref().is_some_and(|own| order.index_of(own).is_none()) {
                     shared.state.drop_lead(craft_ui_rt::Writes::store_mut(&mut *cx));
                 }
-                // The placement gives each band row its cell again: the map holds the cells of this run's rows alone.
-                shared.state.lead_cells.borrow_mut().clear();
                 lead_now = shared.state.lead_now(cx.runtime().store());
                 (Some(shared), order)
             }
@@ -1005,15 +1014,20 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         label.map_or(row, |(_, label)| label.translate(row.min.to_vec2()))
     }
 
-    /// Shows the band row `key` at `place.rect` as a view keyed by `key`: kept, it moves without a run. The row's
-    /// props hold its key and item, what every band row shares (`common`, one value per run), its gesture facts and
-    /// the handles of its cells, so an insertion, a deletion or a move changes no kept row's props. Its facts of the
-    /// order and its paint flags are keyed cells of the rows' content node, written here only when they differ: a
-    /// change of its order facts runs the row, which reads them, and a flip of a paint flag repaints it and runs
-    /// nothing. Its own-lead cell and, on a collection with an edge press (`above` is `Some`), its cursor memo are
-    /// keyed cells too. The memo's deps are the key of the row above the edge line at the row's top (`None` at the top
-    /// or where the line is none): a line that appears, moves or goes changes the memo's value, which the row's paint
-    /// reads, and leaves its props equal.
+    /// Places the band row `key` at `place.rect` as a view keyed by `key`. Its props hold its key and item, what every
+    /// band row shares (`common`, one value per run), its gesture facts and the handles of its cells, so an insertion,
+    /// a deletion or a move changes no kept row's props. Its facts of the order and its paint flags are keyed cells of
+    /// the rows' content node, written here only when they differ: a change of its order facts runs the row, which
+    /// reads them, and a flip of a paint flag repaints it and runs nothing. Its `first` cell is written only with
+    /// `first` (the rows entering or leaving the first place). On a collection with an edge press (`above` is `Some`)
+    /// its cursor memo is a keyed cell too, whose deps are the key of the row above the edge line at the row's top
+    /// (`None` at the top or where the line is none): a line that appears, moves or goes changes the memo's value,
+    /// which the row's paint reads, and leaves its props equal.
+    ///
+    /// The view is shown when it enters, its props may differ (`named`), its room or env moved or a cell write marked
+    /// it; else it is left unreached, kept where the content's layout places it by its index. Returns the row's node
+    /// and whether it was shown.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn place_row(
         &self,
         ui: &mut Ui<'_, '_>,
@@ -1022,19 +1036,62 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         place: RowPlace,
         common: &Rc<RowCommon>,
         above: Option<Option<K>>,
-    ) {
+        (named, first): (bool, Option<bool>),
+    ) -> (Option<craft_ui_rt::NodeId>, bool) {
         let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
         let cx = ui.build_cx();
+        let RowPlace { item, rect, gesture, order, paint } = place;
+        let order = cx.keyed_value(("craft-list-order", hash), order);
+        let paint = cx.keyed_value(("craft-list-paint", hash), paint);
+        let first = first.map(|first| cx.keyed_value(("craft-list-first", hash), first));
+        let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
+        // Decided after the writes: a row they marked runs in this build, as it is reached.
+        let kept = if named { None } else { ui.kept_view_at(hash, rect.size()) };
+        if kept.is_some() {
+            return (kept, false);
+        }
+        let cx = ui.build_cx();
+        let first = first.unwrap_or_else(|| cx.keyed_state(("craft-list-first", hash), || false));
         let own = cx.peek_state(shared.state.lead).as_ref() == Some(&key);
         let lead = cx.keyed_state(("craft-list-lead", hash), || own);
         shared.state.lead_cells.borrow_mut().insert(hash, lead);
-        let RowPlace { item, rect, gesture, order, paint, first } = place;
-        let order = cx.keyed_value(("craft-list-order", hash), order);
-        let paint = cx.keyed_value(("craft-list-paint", hash), paint);
-        let first = cx.keyed_value(("craft-list-first", hash), first);
-        let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
         let row = BandRow { key, item, common: Rc::clone(common), gesture, order, paint, first, lead, edge, shared: Rc::clone(shared) };
         (self.place)(ui, app, rect, hash, row);
+        (ui.view_at_node(hash), true)
+    }
+
+    /// Ends a placement whose rows are `placed` (key hashes): a key the last run placed and this one does not drops its
+    /// row's view and its keyed cells, and leaves `lead_cells` and the row facts (`forget`, by the row's item id).
+    /// The rename editor this run showed (`editor`) replaces the last run's, which goes.
+    pub(crate) fn drop_left(
+        &self,
+        ui: &mut Ui<'_, '_>,
+        (placed, first, editor): (Vec<u64>, Option<u64>, Option<NodeId>),
+        mut forget: impl FnMut(u64),
+    ) {
+        let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
+        shared.state.first.set(first);
+        if let Some(old) = shared.state.editor.replace(editor).filter(|old| Some(*old) != editor) {
+            ui.build_cx().drop_child(old);
+        }
+        let old = std::mem::replace(&mut *shared.state.placed.borrow_mut(), placed);
+        let now = shared.state.placed.borrow();
+        for hash in old.into_iter().filter(|hash| !now.contains(hash)) {
+            ui.drop_view_at(hash);
+            let cx = ui.build_cx();
+            cx.drop_keyed::<OrderFacts>(("craft-list-order", hash));
+            cx.drop_keyed::<Flags>(("craft-list-paint", hash));
+            cx.drop_keyed::<bool>(("craft-list-first", hash));
+            cx.drop_keyed::<bool>(("craft-list-lead", hash));
+            cx.drop_keyed::<MemoCell<Option<Cursor>>>(("craft-list-edge", hash));
+            shared.state.lead_cells.borrow_mut().remove(&hash);
+            forget(hash);
+        }
+    }
+
+    /// The key hash of the row the last run placed first.
+    pub(crate) fn first_placed(&self) -> Option<u64> {
+        self.shared.as_ref()?.state.first.get()
     }
 }
 
@@ -1047,8 +1104,6 @@ pub(crate) struct RowPlace {
     pub(crate) order: OrderFacts,
     /// `STRIPED` and `UNDIVIDED` as the row's place among the rows gives them (`ItemsHooks::paint_flags`).
     pub(crate) paint: Flags,
-    /// The row is the collection's first.
-    pub(crate) first: bool,
 }
 
 /// The keys the collection's gestures hold in a run: the grabbed row, the row whose menu is open, the renamed row and

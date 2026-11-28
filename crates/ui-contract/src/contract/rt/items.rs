@@ -238,6 +238,15 @@ fn content_node<R>(
             let Ui { cx, flow: built, .. } = ui;
             flow = built;
             facts.drop_unshown();
+            // On the model the band rows lie where their index places them: the rows a build reached place nothing.
+            let places = facts.0.borrow_mut().places.take();
+            if let Some(places) = places {
+                flow.placed.retain(|placed| !places.rows.iter().any(|(node, _)| *node == placed.node));
+                if ck.rows.as_ref().is_none_or(|held| !held.same(&places)) {
+                    ck.rows = Some(places);
+                    cx.request_layout();
+                }
+            }
             // What the rows' build drew over them (a drop mark) is the content node's own, so it moves with the
             // rows when layout glides them.
             super::node::set_drawn(&mut ck.drawn, cx, flow.take_drawn(origin));
@@ -270,6 +279,38 @@ struct RowFactsMap {
     given: HashMap<Id, Arc<ItemFacts>>,
     /// The rows given facts in the build that runs now.
     shown: Vec<Id>,
+    /// The rows are a collection's on the model: the content node keeps the rows its build does not reach, so their
+    /// facts stay until the collection forgets them ([`RowFacts::forget`]).
+    keeps: bool,
+    /// The band rows' placement by index this build gave ([`RowFacts::place_by_index`]).
+    places: Option<RowPlaces>,
+}
+
+/// A collection's band rows on the model as its content node lays them out: each row's node with its index in the
+/// order, and the rect of an index in the content (the kept `ItemLayout`'s extent). The layout places every row from
+/// its index, so an insertion above kept rows moves them with no visit and no per-row write.
+#[derive(Clone)]
+pub(crate) struct RowPlaces {
+    pub(crate) rows: Vec<(NodeId, usize)>,
+    /// The rect of row `at` in the content's coordinates.
+    pub(crate) rect: Rc<dyn Fn(usize) -> Rect>,
+    /// Names the layout `rect` reads: an equal stamp and equal rows place every row where it was.
+    pub(crate) stamp: (usize, Vec2),
+}
+
+impl RowPlaces {
+    /// Places the rows under the content node being laid out.
+    pub(crate) fn place(&self, cx: &mut craft_ui_rt::LayoutCx<'_>, shift: Vec2) {
+        for &(node, at) in &self.rows {
+            let rect = (self.rect)(at);
+            cx.layout_child(node, craft_ui_rt::Constraints::tight(rect.size()));
+            cx.place_child(node, rect.min.to_vec2() - shift);
+        }
+    }
+
+    fn same(&self, other: &RowPlaces) -> bool {
+        self.stamp == other.stamp && self.rows == other.rows
+    }
 }
 
 impl RowFacts {
@@ -342,11 +383,31 @@ impl RowFacts {
         }
     }
 
+    /// The rows are a collection's on the model, which keeps the rows its build does not reach and forgets the ones
+    /// that leave ([`RowFacts::forget`]); its band rows lie where their index places them (`places`).
+    pub(crate) fn place_by_index(&self, places: RowPlaces) {
+        let mut map = self.0.borrow_mut();
+        map.keeps = true;
+        map.places = Some(places);
+    }
+
+    /// Forgets row `id`, which left the band of a collection on the model.
+    pub(crate) fn forget(&self, id: Id) {
+        let mut map = self.0.borrow_mut();
+        map.given.remove(&id);
+        map.cells.remove(&id);
+        map.cell_flags.remove(&id);
+    }
+
     /// Forgets the rows this build did not give facts: rows that left the band or the source. Their
     /// cells are the content node's slots and go with it; a row that comes back finds its slot again.
+    /// A collection on the model forgets its leaving rows itself.
     fn drop_unshown(&self) {
         let mut map = self.0.borrow_mut();
-        let RowFactsMap { cells, cell_flags, given, shown } = &mut *map;
+        if map.keeps {
+            return;
+        }
+        let RowFactsMap { cells, cell_flags, given, shown, .. } = &mut *map;
         cells.retain(|id, _| shown.contains(id));
         cell_flags.retain(|id, _| shown.contains(id));
         given.retain(|id, _| shown.contains(id));

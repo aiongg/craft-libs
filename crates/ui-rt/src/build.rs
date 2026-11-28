@@ -733,6 +733,37 @@ impl BuildCx<'_> {
         kept
     }
 
+    /// Drops the inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, with everything under it,
+    /// in a build that keeps the children it does not reach ([`BuildCx::keep_unreached`]): a collection drops the row
+    /// of a key that left its band and keeps the others unreached. Returns false when no such child exists.
+    pub fn drop_keyed_child(&mut self, key: impl Hash) -> bool {
+        let id = self.node.child(ChildKey::Keyed(hash_key(&key), 0));
+        self.drop_child(id)
+    }
+
+    /// Drops the inline child `node` of this node, with everything under it, in a build that keeps the children it
+    /// does not reach and has not reached `node`: what an earlier build showed and this one no longer shows (a
+    /// collection's rename editor once the rename ended). Returns false when `node` is no such child.
+    pub fn drop_child(&mut self, node: NodeId) -> bool {
+        let owned = self.rt.tree.nodes.get(&node).is_some_and(|n| n.inline && n.parent == Some(self.node)) && !self.children.contains(&node);
+        if owned {
+            self.rt.remove_subtree(node);
+        }
+        owned
+    }
+
+    /// Frees the cell this node keeps under `key` for values of type `T` ([`BuildCx::keyed_state`],
+    /// [`BuildCx::keyed_value`]; `T` is `MemoCell<V>` for a [`BuildCx::keyed_memo`]) now. A build that keeps its
+    /// unreached children keeps the cells it does not ask for: the collection frees a leaving row's cells this way.
+    pub fn drop_keyed<T: 'static>(&mut self, key: impl Hash) {
+        let key = hash_key(&(std::any::TypeId::of::<T>(), key));
+        let Some(node) = self.rt.tree.nodes.get_mut(&self.node) else { return };
+        if let Some(at) = node.keyed.iter().position(|cell| cell.key == key) {
+            let cell = node.keyed.swap_remove(at);
+            self.rt.store.free_slot(cell.at.0, cell.at.1);
+        }
+    }
+
     /// The inline child of this node on `layer` that `inline_layer(layer, key, ..)` reconciles, when
     /// it exists with an element of type `E`: its `Local` and marks, left as they are. An owner
     /// reads a layer child's dismissal this way before deciding to show it again.
@@ -1393,6 +1424,9 @@ fn finish_children(
             if old.iter().chain(&old_layered).any(|child| !new.contains(child) && !new_layered.contains(child) && marked(rt, child)) {
                 rt.tree.mark_build(id);
             }
+            // A child the build dropped ([`BuildCx::drop_keyed_child`]) is no longer in the tree.
+            let live = |children: Vec<NodeId>| children.into_iter().filter(|child| rt.tree.nodes.contains_key(child)).collect::<Vec<_>>();
+            let (old, old_layered) = (live(old), live(old_layered));
             (merge_reached(old, new), merge_reached(old_layered, new_layered))
         }
         Leave::Go => {

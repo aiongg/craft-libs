@@ -17,7 +17,7 @@ use super::{request, rows};
 use crate::contract::ValueOf;
 use crate::contract::collection::{CollectionEvent, CollectionProps, ColumnLayout, Gestures, HoverLead, ItemsOut, Rename, RowState, ShownRow};
 use crate::contract::cx::BodyCx;
-use crate::contract::rt::items::{RowFacts, RowsView, rows_view};
+use crate::contract::rt::items::{RowFacts, RowPlaces, RowsView, rows_view};
 use crate::contract::run::{Measuring, ShapeHooks};
 use crate::contract::{
     Bind, Collection, Context, Cx, Internal, ItemCx, ItemOutput as _, PaintUi, PartsCx, Props, Scroll, Show as _, Sizing, Ui, UiBuilder,
@@ -481,12 +481,18 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let mut row_cells: Vec<(craft_behavior::ColumnKey, Rect)> = Vec::new();
         // The window's id map, which takes each band row's place in the set.
         let node_ids = (!ui.is_measuring()).then(|| crate::contract::rt::ids::NodeIds::of(ui.build_cx())).flatten();
+        // On the model the content node keeps the rows its build does not reach: a row whose props, room and env hold
+        // is left unreached and placed by its index (`RowPlaces`); a key that leaves drops its row (`drop_left`).
+        let (mut placed_keys, mut band_nodes, mut first_key, mut editor) = (Vec::new(), Vec::new(), None, None);
+        let first_before = self.model.as_ref().and_then(|model| model.first_placed());
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
+            if on_model && facts.is_some() {
+                ui.build_cx().keep_unreached();
+            }
             for at in order {
                 if self.source.section_stop(at) {
                     continue;
                 }
-                ui.build_cx().count_band_row();
                 let key = self.source.key(at);
                 let hash = key_hash(&key);
                 let item_id = sub(id, ("key", hash));
@@ -525,7 +531,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     if model.names(&key) {
                         super::measure::counts::count(&super::measure::counts::ROWS_NAMED, item_id);
                     }
-                    facts.hold(item_id);
                     if let Some(ids) = &node_ids {
                         ids.set_place(ui.build_cx(), item_id, position);
                     }
@@ -565,21 +570,35 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                             enabled: self.source.enabled(at),
                         },
                         paint: flags & (crate::style::Flags::STRIPED | crate::style::Flags::UNDIVIDED),
-                        first: state.first,
                     };
                     // The row declares the band of the edge line at its top: the run reads the order for it, never the
                     // modifiers or the cursor.
                     let above = self.edge_above(&*layout, at);
-                    model.place_row(ui, app, (key.clone(), hash), place, common, above);
+                    // A row is shown when it enters, its props may differ (`names`), its room or env moved or a cell
+                    // write marked it; any other row stays unreached. Only the rows entering or leaving the first
+                    // place write their `first` cells (an entering row makes its cell false).
+                    if state.first {
+                        first_key = Some(hash);
+                    }
+                    let first = (state.first || first_before == Some(hash)).then_some(state.first);
+                    let (node, shown) = model.place_row(ui, app, (key.clone(), hash), place, common, above, (model.names(&key), first));
+                    if shown {
+                        ui.build_cx().count_band_row();
+                    }
+                    if let Some(node) = node {
+                        band_nodes.push((node, at));
+                    }
+                    placed_keys.push(hash);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the
                     // run's event.
                     if renaming {
                         let label = model.label(item_id, row);
                         self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
+                        editor = ui.build_cx().last_child();
                     }
-                    shown_rows.push(ShownRow::new(key, item_id, row, row_cells.iter().cloned().collect::<crate::contract::collection::RowCells>()));
                     continue;
                 }
+                ui.build_cx().count_band_row();
                 let cells = std::mem::take(&mut row_cells);
                 let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells).versioned());
                 let column_keys: Vec<craft_behavior::ColumnKey> = cells.iter().map(|(key, _)| key.clone()).collect();
@@ -760,6 +779,14 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 if state.renaming {
                     self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
                 }
+            }
+            if let (Some(model), Some(facts), true) = (&self.model, facts, common.is_some()) {
+                let ended = (std::mem::take(&mut placed_keys), first_key, editor.take());
+                model.drop_left(ui, ended, |hash| facts.forget(sub(id, ("key", hash))));
+                let rows = Arc::clone(&layout);
+                let stamp = (Arc::as_ptr(&layout) as *const () as usize, extent);
+                let rect = Rc::new(move |at: usize| rows.rect(at, ScrollPos::default()));
+                facts.place_by_index(RowPlaces { rows: std::mem::take(&mut band_nodes), rect, stamp });
             }
         };
         Env::run_in(ui, base_env.clone(), |ui| {

@@ -1993,6 +1993,85 @@ fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_r
     assert_eq!(counts[0], counts[1], "an add at the bottom runs the same nodes at 20 and 600 layers");
 }
 
+#[test]
+fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place_and_rect() {
+    // On the model the rows' content node keeps the rows its build does not reach and lays each out from its index in
+    // the order. An insert visits the row that enters alone, a delete or a move only the row the band gains at its end;
+    // the rows that stay move to their new rects and places in the set with no visit. A scroll keeps them too.
+    let mut visits = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let rows_ok = |h: &Harness<App>, what: &str| {
+            // The rows in the tree lie in set order, one row height apart, with consecutive places.
+            let mut rows: Vec<(usize, f32, f32)> = h
+                .query_all_by_role(accesskit::Role::TreeItem)
+                .iter()
+                .map(|r| {
+                    let at = h.tree().data_of(r.id).and_then(|node| node.position_in_set()).expect("a row has its place in the set");
+                    (at, r.rect().min.y, r.rect().height())
+                })
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            for pair in rows.windows(2) {
+                let ((a, ya, height), (b, yb, _)) = (pair[0], pair[1]);
+                assert_eq!(b, a + 1, "N={n}: {what}: the rows in view have consecutive places: {rows:?}");
+                assert!((yb - ya - height).abs() < 0.5, "N={n}: {what}: the row at {b} lies one row under the one at {a}: {rows:?}");
+            }
+        };
+        let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
+        let mut step = |h: &mut Harness<App>, edit: &dyn Fn(&mut App)| {
+            edit(h.state_mut());
+            let report = h.step().last_report();
+            h.settle();
+            report.frame.band_rows
+        };
+        let top = |name: &'static str| {
+            move |app: &mut App| {
+                app.doc.edit(|tree| {
+                    let _ = tree.add(None, LayerInfo::new(name, LayerKind::Pixel), false);
+                    let held = tree.layers.pop().expect("the layer was added");
+                    tree.layers.insert(0, held);
+                });
+            }
+        };
+        // The first row in view keeps its place: the new top row lies above the view.
+        let inserted = step(&mut h, &top("Sky"));
+        assert_eq!((place(&h, "Layer 1"), place(&h, "Layer 2")), (Some(1), Some(2)), "N={n}: the insert moves the rows down the set");
+        rows_ok(&h, "after an insert");
+        let removed = step(&mut h, &|app: &mut App| app.doc.edit(|tree| tree.layers.retain(|layer| layer.id != n + 1)));
+        assert_eq!((place(&h, "Layer 1"), place(&h, "Layer 2")), (Some(0), Some(1)), "N={n}: the delete moves the rows up the set");
+        rows_ok(&h, "after a delete");
+        let moved = step(&mut h, &|app: &mut App| {
+            app.doc.edit(|tree| {
+                let at = tree.layers.iter().position(|layer| layer.id == 3).expect("Layer 3 is in the tree");
+                let held = tree.layers.remove(at);
+                tree.layers.insert(0, held);
+            })
+        });
+        // Layer 1, the first row in view, keeps its place: Layer 3 goes above the view.
+        assert_eq!(
+            (place(&h, "Layer 1"), place(&h, "Layer 2"), place(&h, "Layer 4")),
+            (Some(1), Some(2), Some(3)),
+            "N={n}: the move takes Layer 3 to the top"
+        );
+        rows_ok(&h, "after a move");
+        let first = row(&h, "Layer 2").rect();
+        h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 3.0));
+        h.settle();
+        rows_ok(&h, "after a scroll down");
+        h.wheel_at(first.center(), Vec2::new(0.0, first.height() * 6.0));
+        h.settle();
+        assert_eq!(place(&h, "Layer 3"), Some(0), "N={n}: scrolled to the top, Layer 3 is the first row");
+        rows_ok(&h, "after a scroll back");
+        assert_eq!(inserted, 1, "N={n}: the insert visits the new row alone");
+        assert!(removed <= 1, "N={n}: the delete visits at most the row the band gains: {removed}");
+        // At 20 layers the band holds every row; at 600 the row a delete or a move takes out of it lets the next one in.
+        assert!(moved <= 1, "N={n}: the move visits at most the row the band gains: {moved}");
+        visits.push(inserted);
+    }
+    assert_eq!(visits[0], visits[1], "an insert visits the same rows at 20 and 600 layers");
+}
+
 /// The panel over `n` flat layers under a group at the top that holds the first two, open.
 fn grouped_panel(n: u32) -> Harness<App> {
     let mut state = app(n as usize);

@@ -727,6 +727,8 @@ pub(crate) struct Kept {
     /// its row (`DescendantWatch::hand_on`).
     pub(crate) press_handed: bool,
     pub(crate) placed: Vec<Placed>,
+    /// A collection's content node on the model: its band rows, placed by their index (`items::RowPlaces`).
+    pub(crate) rows: Option<super::items::RowPlaces>,
     /// A scope's returned value; for a shaped component node, what its last pass reported (`ShapeHooks::take_kept`).
     pub(crate) value: Option<Box<dyn Any>>,
     /// A view's props and the place it was entered at, which it restarts from (`rt/view.rs`); `None` for every other
@@ -893,6 +895,7 @@ impl Kept {
             command: None,
             queue: Vec::new(),
             placed: Vec::new(),
+            rows: None,
             value: None,
             sizes: Default::default(),
             plan: None,
@@ -1000,6 +1003,9 @@ impl Kept {
         for p in &self.placed {
             cx.layout_child(p.node, Constraints::tight(p.size));
             cx.place_child(p.node, p.offset - shift);
+        }
+        if let Some(rows) = &self.rows {
+            rows.place(cx, shift);
         }
     }
 
