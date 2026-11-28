@@ -73,9 +73,15 @@ pub struct FooterBar {
     pick_set: bool,
 }
 
-/// The event of [`FooterBar::on_pick`]: the index, in the order given, of the action or button that was picked.
+/// The event of [`FooterBar::on_pick`]: which action or button was picked, and the modifiers held at the pick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pick(pub usize);
+pub struct Pick {
+    /// The index, in the order given, of the action or button.
+    pub at: usize,
+    /// The modifiers held at the click (`Activation::mods`); none for a dialog button's letter or chord, whose
+    /// modifiers belong to the key.
+    pub mods: craft_keymap::Mods,
+}
 
 /// What a dialog button of a footer takes from the keyboard, and when it is live.
 #[derive(Clone, Debug, PartialEq, crate::contract::MemoProps)]
@@ -264,7 +270,7 @@ impl FooterAction {
             button = button.expanded(open);
         }
         if let Some((handlers, at)) = pick {
-            button = button.forward_click(handlers, move |_| Pick(at));
+            button = button.forward_click(handlers, move |click: crate::contract::Click| Pick { at, mods: click.activation.mods });
         }
         button
     }
@@ -737,12 +743,12 @@ impl FooterBar {
         FooterBar { content: Content::Buttons(buttons), arms, keys, ..FooterBar::body() }
     }
 
-    /// Runs `handler` with the app and the index (in the order given) of the action or button that is picked, at the
-    /// event of its click, or after the build pass for a dialog button's letter or chord. The footer then reports no
-    /// pick of those in its output. An Enter that takes the default button is still reported in
+    /// Runs `handler` with the app and the [`Pick`] (the action's or button's index in the order given, and the
+    /// modifiers held), at the event of its click, or after the build pass for a dialog button's letter or chord. The
+    /// footer then reports no pick of those in its output. An Enter that takes the default button is still reported in
     /// [`FooterOutput::picked`]. `A` is the app type the host lends.
-    pub fn on_pick<A: 'static>(mut self, mut handler: impl FnMut(&mut crate::contract::Act<'_, A>, usize) + 'static) -> Self {
-        self.common.handlers().set(move |act: &mut crate::contract::Act<'_, A>, pick: Pick| handler(act, pick.0));
+    pub fn on_pick<A: 'static>(mut self, handler: impl FnMut(&mut crate::contract::Act<'_, A>, Pick) + 'static) -> Self {
+        self.common.handlers().set(handler);
         self.pick_set = true;
         self
     }
@@ -825,7 +831,7 @@ impl FooterBar {
                             widget = widget.default_stop();
                         }
                         if let Some(handlers) = pick {
-                            widget = widget.forward_click(handlers, move |_| Pick(at));
+                            widget = widget.forward_click(handlers, move |click: crate::contract::Click| Pick { at, mods: click.activation.mods });
                         }
                         let clicked = crate::contract::clicked(&widget.show(ui));
                         if live && clicked {
@@ -931,7 +937,7 @@ impl Component for FooterBar {
         if self.pick_set
             && let Some(at) = self.key_pick.take()
         {
-            cx.core.call(Pick(at));
+            cx.core.call(Pick { at, mods: craft_keymap::Mods::NONE });
         }
     }
 

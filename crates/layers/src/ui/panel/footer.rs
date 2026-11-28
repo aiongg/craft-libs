@@ -1,18 +1,22 @@
 //! The footer: `LayersFooterButton`, `LayersFooterAction`, the press menus and the footer drops.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use craft_behavior::IconId;
-use craft_ui::contract::Ui;
+use craft_ui::contract::{Act, Handlers, Id, Ui, View};
 use craft_ui::contract::{PopupKind, Trigger};
 use craft_ui::menu::Menu;
 use craft_ui::primitives::IconSpec;
-use craft_ui::sections::{FooterAction, FooterBar};
+use craft_ui::runtime::env::Env;
+use craft_ui::sections::{FooterAction, FooterBar, Pick};
 
 use super::LayersPanelWords;
-use super::context::PanelContext;
+use super::body::TreeOf;
 use super::drag::LayersDrag;
 use super::events::LayersEvent;
 use crate::ui::tree::LayersFooterState;
-use crate::ui::tree::{LayerRowKey, LayerTree};
+use crate::ui::tree::{LayerRowKey, LayerSelection, LayerTree};
 
 /// The footer buttons that take dropped rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -105,13 +109,79 @@ pub(super) fn accepts_footer_drop<K>(button: LayersFooterButton, drag: &LayersDr
     }
 }
 
-pub(super) fn show_footer<T: LayerTree>(
+/// What the footer's view and its pick handler take from the panel's last run: the tree accessor and the panel's
+/// handlers. One cell of the panel's node, refreshed by each panel run and read when the view runs or a pick arrives, so
+/// the view keeps equal props across panel runs.
+pub(super) struct FooterFns<A, T: LayerTree> {
+    pub(super) tree_of: TreeOf<A, T>,
+    pub(super) handlers: Handlers,
+}
+
+/// The footer as its own view: it reads the footer's facts through a memo, so a change of them (a first selection, a
+/// mask added) runs the footer alone. Its clicks reach the panel's handlers at event time through
+/// [`FooterBar::on_pick`]; its drops and the style and adjustment menus come out of its own run.
+pub(super) struct FooterView<A, T: LayerTree> {
+    pub(super) list: Id,
+    pub(super) fns: Rc<RefCell<FooterFns<A, T>>>,
+}
+
+impl<A, T: LayerTree> PartialEq for FooterView<A, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list && Rc::ptr_eq(&self.fns, &other.fns)
+    }
+}
+
+impl<A: 'static, T: LayerTree + 'static> View<A> for FooterView<A, T> {
+    fn body(&self, app: &A, ui: &mut Ui<'_, '_>) {
+        #[cfg(feature = "screen-testing")]
+        super::note_footer_run();
+        let (tree_of, handlers) = {
+            let fns = self.fns.borrow();
+            (fns.tree_of.clone(), fns.handlers.clone())
+        };
+        let state = ui.memo(app, (), move |app: &A, _: &()| tree_of(app).footer());
+        let words = Env::of(ui).words::<LayersPanelWords>();
+        let fns = Rc::clone(&self.fns);
+        let on_pick = move |act: &mut Act<'_, A>, pick: Pick| {
+            let (tree_of, handlers) = {
+                let fns = fns.borrow();
+                (fns.tree_of.clone(), fns.handlers.clone())
+            };
+            let selection = tree_of(&*act.app).selection();
+            if let Some(action) = footer_action(pick, &selection) {
+                handlers.run(act, LayersEvent::<T::Id>::Footer(action));
+            }
+        };
+        for event in show_footer::<A, T>(ui, self.list, &words, &state, on_pick) {
+            ui.call(&handlers, event);
+        }
+    }
+}
+
+/// The action a click on a footer button makes, from the modifiers held and the selection at the click.
+fn footer_action<Id>(pick: Pick, selection: &LayerSelection<Id>) -> Option<LayersFooterAction> {
+    let mods = pick.mods;
+    match pick.at {
+        LINK => Some(LayersFooterAction::Link),
+        MASK => Some(LayersFooterAction::AddMask { invert: mods.alt }),
+        GROUP => {
+            let from_selection = (mods.shift || selection.layers.len() > 1) && selection.active.is_some();
+            Some(LayersFooterAction::NewGroup { from_selection, ask: mods.alt, below: mods.cmd })
+        }
+        LAYER => Some(LayersFooterAction::NewLayer { ask: mods.alt, below: mods.cmd }),
+        DELETE => Some(LayersFooterAction::Delete { confirm: !mods.alt }),
+        _ => None,
+    }
+}
+
+/// Shows the footer's buttons and menus; returns the drops and menu picks of this run. Clicks go to `on_pick`.
+fn show_footer<A: 'static, T: LayerTree>(
     ui: &mut Ui,
-    cx: &PanelContext<'_, T>,
+    list: Id,
     words: &LayersPanelWords,
     state: &LayersFooterState,
+    on_pick: impl FnMut(&mut Act<'_, A>, Pick) + 'static,
 ) -> Vec<LayersEvent<T::Id>> {
-    let list = cx.list;
     let takes = |button: LayersFooterButton| move |drag: &LayersDrag<T::Id>| accepts_footer_drop(button, drag, list);
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
     let mask_name = state.mask_label.clone().map_or_else(|| words.add_mask.clone(), craft_ui::runtime::env::Label::from);
@@ -127,25 +197,9 @@ pub(super) fn show_footer<T: LayerTree>(
         FooterAction::new(icon("fx"), words.add_style.clone()).popup(PopupKind::Menu),
         FooterAction::new(icon("link_layers"), words.link_layers.clone()).enabled(state.link_enabled),
     ];
-    let out = FooterBar::actions(actions).show_footer(ui);
+    let out = FooterBar::actions(actions).on_pick(on_pick).show_footer(ui);
 
     let mut events = Vec::new();
-    if let Some(at) = out.picked {
-        let mods = out.mods;
-        let selection = cx.selection();
-        let group_selection = (mods.shift || selection.layers.len() > 1) && selection.active.is_some();
-        events.extend(
-            match at {
-                LINK => Some(LayersFooterAction::Link),
-                MASK => Some(LayersFooterAction::AddMask { invert: mods.alt }),
-                GROUP => Some(LayersFooterAction::NewGroup { from_selection: group_selection, ask: mods.alt, below: mods.cmd }),
-                LAYER => Some(LayersFooterAction::NewLayer { ask: mods.alt, below: mods.cmd }),
-                DELETE => Some(LayersFooterAction::Delete { confirm: !mods.alt }),
-                _ => None,
-            }
-            .map(LayersEvent::Footer),
-        );
-    }
     if let Some(dropped) = &out.dropped
         && let (Some(button), Some(drag)) = (button_at(dropped.index), dropped.payload::<LayersDrag<T::Id>>())
     {

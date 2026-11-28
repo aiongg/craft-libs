@@ -12,7 +12,7 @@ extern crate craft_ui_panels as craft_ui;
 use craft_behavior::{EditEvent, SelectionChange};
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::options::LayersSettings;
-use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersFooterAction, LayersPanel, take_row_runs};
+use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
 use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
@@ -54,8 +54,18 @@ struct App {
 #[derive(PartialEq)]
 struct Layers;
 
+thread_local! {
+    static PANEL_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The runs of the panel's view since the last call.
+fn take_panel_runs() -> u32 {
+    PANEL_RUNS.with(|runs| runs.replace(0))
+}
+
 impl View<App> for Layers {
     fn body(&self, app: &App, ui: &mut Ui<'_, '_>) {
+        PANEL_RUNS.with(|runs| runs.set(runs.get() + 1));
         let thumbs = Thumbnails::<LayerThumb<u32>>::in_context(ui.ctx(), "rt-layer-thumbs", ThumbnailOptions::new());
         let _ = LayersPanel::new(|app: &App| &*app.doc)
             .settings(|app: &App| &app.settings)
@@ -179,15 +189,21 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
     let mut first = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
+        let _ = take_row_runs();
         let selects = press_report(&mut h, "Layer 3");
+        let selected = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
         let moves = press_report(&mut h, "Layer 5");
+        let moved = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
         assert_eq!(
-            moves.frame.runs,
-            selects.frame.runs + 1,
-            "N={n}: moving the selection also runs the row it leaves, and no other row: {selects:?} then {moves:?}"
+            moved.len(),
+            selected.len() + 1,
+            "N={n}: moving the selection also runs the row it leaves, and no other row: {selected:?} then {moved:?}"
         );
+        // The first select also moves the footer's facts (Delete and the mask button enable); a move keeps them, so it
+        // runs the two rows and nothing else.
+        assert_eq!(moves.frame.runs as usize, moved.len(), "N={n}: a move runs its two rows alone: {moves:?}");
         // One paint per run: a row records its look once, with its hover and press values as state-keyed values, so
         // the children its paint shows (its RowThumb) show once.
         assert_eq!(moves.frame.paints, moves.frame.runs, "N={n}: each run paints once: {moves:?}");
@@ -428,7 +444,7 @@ fn a_row_press_runs_each_band_row_at_most_once_and_runs_no_list_content() {
         let mut h = panel(n);
         let target = row(&h, "Layer 3");
         h.hover(&target);
-        let _ = take_row_runs();
+        let _ = (take_row_runs(), take_panel_runs(), take_footer_runs());
         h.press(&target);
         let pressed = h.last_report();
         let mut placed = take_row_runs();
@@ -436,6 +452,9 @@ fn a_row_press_runs_each_band_row_at_most_once_and_runs_no_list_content() {
         placed.dedup();
         assert_eq!(placed.len(), all, "N={n}: no row runs twice in the press: {placed:?}");
         assert_eq!(pressed.frame.band_rows, 0, "N={n}: the list's content does not run: {pressed:?}");
+        // The first selection enables Delete and the mask button: the footer's view runs alone, not the panel's.
+        assert_eq!(take_footer_runs(), 1, "N={n}: the footer, whose facts moved, runs once: {pressed:?}");
+        assert_eq!(take_panel_runs(), 0, "N={n}: the panel's view does not run: {pressed:?}");
         costs.push((pressed.frame.rounds, all));
     }
     assert_eq!(costs[0], costs[1], "a row press takes the same rounds and runs the same rows at 20 and 600 layers");
@@ -580,7 +599,7 @@ fn a_release_that_resolves_nothing_runs_nothing() {
 }
 
 #[test]
-fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_two_rounds() {
+fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_one_round() {
     for n in [20, 600] {
         let mut h = panel(n);
         let target = h.get_by_label(NEW_LAYER);
@@ -594,9 +613,40 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_two_rounds() {
         let released = h.last_report();
         let built = take_row_runs();
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
-        assert_eq!(released.frame.rounds, 2, "N={n}: the click's delivery to the panel's run, then the handler's edit: {released:?}");
+        assert_eq!(released.frame.rounds, 1, "N={n}: the handler runs at the click, so the edit's round is the only one: {released:?}");
         assert_eq!(built.len(), 1, "N={n}: the release runs the new layer's row alone: {built:?}");
     }
+}
+
+#[test]
+fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
+    // With Layer 2 selected, New Layer's click reaches the panel's handler at event time, and its edit adds a selected
+    // layer above Layer 2. That moves the list's order and the two rows' selection, not the footer's facts: the round
+    // runs the new row and Layer 2's, reaches the list from the panel's view, and leaves the footer's view kept.
+    let mut costs = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 2");
+        h.click(&first);
+        let target = h.get_by_label(NEW_LAYER);
+        h.hover(&target);
+        h.press(&target);
+        let _ = (take_row_runs(), take_panel_runs(), take_footer_runs());
+        h.release(&target);
+        let released = h.last_report();
+        let mut built = take_row_runs();
+        let (panel, footer) = (take_panel_runs(), take_footer_runs());
+        assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        built.sort_unstable();
+        let mut flipped = vec![layer(2), layer(u32::try_from(n + 1).expect("few layers"))];
+        flipped.sort_unstable();
+        assert_eq!(built, flipped, "N={n}: the new row and the row it deselects run, once each: {released:?}");
+        assert_eq!(footer, 0, "N={n}: the footer's facts hold, so its view does not run: {released:?}");
+        assert!(panel <= 1, "N={n}: the panel's view runs at most once, to reach the list whose order moved: {released:?}");
+        assert_eq!(released.frame.rounds, 1, "N={n}: the edit's round alone: {released:?}");
+        costs.push((panel, released.frame.restarts, released.frame.scopes, released.frame.runs));
+    }
+    assert_eq!(costs[0], costs[1], "an add pick runs the same views and nodes at 20 and 600 layers");
 }
 
 #[test]

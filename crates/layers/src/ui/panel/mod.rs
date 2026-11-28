@@ -42,7 +42,7 @@ use craft_ui::runtime::memory::Remember as _;
 
 use body::{LayersRowInput, LazyRows, MapState, ModelParts, SourceOf, ToggleSweeps, TreeOf, map_events, reveal_plan, show_body, start_rename};
 use context::{HostCell, HostDrop, HostDrops, LentTree, PanelContext, TrailingCell, TreeRead};
-use footer::show_footer;
+use footer::{FooterFns, FooterView};
 use menu::{CloseMenu, MenuCell};
 use menu::{RowMenu, show_row_menus};
 use std::marker::PhantomData;
@@ -146,6 +146,22 @@ thread_local! {
 #[cfg(feature = "screen-testing")]
 fn note_row_run<K: std::hash::Hash>(key: &K) {
     ROW_RUNS.with(|runs| runs.borrow_mut().push(craft_ui_rt::hash_key(key)));
+}
+
+#[cfg(feature = "screen-testing")]
+thread_local! {
+    static FOOTER_RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "screen-testing")]
+fn note_footer_run() {
+    FOOTER_RUNS.with(|runs| runs.set(runs.get() + 1));
+}
+
+/// The runs of the panel's footer view since the last call.
+#[cfg(feature = "screen-testing")]
+pub fn take_footer_runs() -> u32 {
+    FOOTER_RUNS.with(|runs| runs.replace(0))
 }
 
 /// The rows the panel's list ran since the last call, as `craft_ui_rt::hash_key` of each row's `LayerRowKey`, in order.
@@ -454,10 +470,13 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
             deletable,
             drops: drops.as_deref(),
         };
-        // The footer's facts, in a memo of the panel's node: the run reads the tree only when they move.
-        let footer_state = host_footer.is_none().then(|| {
-            let tree_of = tree_of.clone();
-            ui.memo(app, (), move |app: &A, _: &()| tree_of(app).footer())
+        // The footer's view reads the accessor and handlers of the panel's latest run from one cell of the panel's node.
+        let footer_fns = host_footer.is_none().then(|| {
+            let fresh = || FooterFns { tree_of: tree_of.clone(), handlers: handlers.clone() };
+            let cell = ui.state(|| Rc::new(RefCell::new(fresh())));
+            let fns = ui.get(cell);
+            *fns.borrow_mut() = fresh();
+            fns
         });
         let current = RefCell::new(LayerFilter::default());
         let unlock_label = words.unlock_layer.clone();
@@ -525,13 +544,9 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                     }
                 }
             })
-            .footer(|ui, _| match (host_footer.as_mut(), &footer_state) {
+            .footer(|ui, _| match (host_footer.as_mut(), &footer_fns) {
                 (Some(footer), _) => footer(ui),
-                (None, Some(state)) => {
-                    for event in show_footer(ui, &cx, &words, state) {
-                        ui.call(&handlers, event);
-                    }
-                }
+                (None, Some(fns)) => ui.view(app, FooterView { list, fns: Rc::clone(fns) }),
                 (None, None) => {}
             })
             .show(ui, |ui, stack| {
