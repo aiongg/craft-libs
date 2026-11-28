@@ -529,7 +529,7 @@ impl crate::primitives::Services for UpdateText<'_> {
         }
     }
 
-    fn metrics(&self, layout: &craft_ui_rt::TextLayout) -> craft_ui_rt::TextMetrics {
+    fn metrics(&self, layout: &craft_ui_rt::TextLayout) -> Arc<craft_ui_rt::TextMetrics> {
         match self.engine.borrow_mut().as_deref_mut() {
             Some(engine) => engine.metrics(layout),
             None => crate::primitives::Services::metrics(&crate::primitives::NoServices, layout),

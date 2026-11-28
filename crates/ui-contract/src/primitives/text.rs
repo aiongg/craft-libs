@@ -497,7 +497,7 @@ pub(crate) struct Shaped {
 impl Shaped {
     pub(crate) fn of(services: &dyn Services, text: &RichText) -> Shaped {
         let layout = services.layout(text);
-        let metrics = Arc::new(services.metrics(&layout));
+        let metrics = services.metrics(&layout);
         Shaped { layout, metrics }
     }
 

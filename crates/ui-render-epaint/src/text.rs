@@ -510,9 +510,9 @@ impl TextEngine for EpaintText {
         self.stack.as_ref()
     }
 
-    fn metrics(&mut self, layout: &TextLayout) -> TextMetrics {
+    fn metrics(&mut self, layout: &TextLayout) -> Arc<TextMetrics> {
         let Some(s) = shaped(layout) else {
-            return TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false };
+            return Arc::new(TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false });
         };
         let rows = s
             .galley
@@ -524,7 +524,7 @@ impl TextEngine for EpaintText {
             })
             .collect();
         let ink = if s.galley.mesh_bounds.is_finite() { s.galley.mesh_bounds } else { Rect::NOTHING };
-        TextMetrics { text: s.text.clone(), rows, ink, elided: s.galley.elided }
+        Arc::new(TextMetrics { text: s.text.clone(), rows, ink, elided: s.galley.elided })
     }
 
     fn hit_index(&mut self, layout: &TextLayout, pos: Pos2) -> usize {

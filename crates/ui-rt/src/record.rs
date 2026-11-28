@@ -297,9 +297,9 @@ impl TextEngine for FixedText {
 
     /// Rows of at most `per_line` characters, broken at line breaks too; one glyph per character
     /// (a break has none).
-    fn metrics(&mut self, layout: &TextLayout) -> crate::text::TextMetrics {
+    fn metrics(&mut self, layout: &TextLayout) -> Arc<crate::text::TextMetrics> {
         let Some(t) = layout.handle.downcast_ref::<FixedLayout>() else {
-            return crate::text::TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false };
+            return Arc::new(crate::text::TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false });
         };
         let mut rows = Vec::new();
         for line in t.text.split('\n') {
@@ -317,6 +317,6 @@ impl TextEngine for FixedText {
             }
         }
         let ink = rows.iter().fold(Rect::NOTHING, |ink, row| ink.union(row.rect));
-        crate::text::TextMetrics { text: t.text.clone(), rows, ink, elided: false }
+        Arc::new(crate::text::TextMetrics { text: t.text.clone(), rows, ink, elided: false })
     }
 }

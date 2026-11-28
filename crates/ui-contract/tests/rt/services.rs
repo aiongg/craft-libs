@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use crate::skeleton::{IconButton, Stack};
+use crate::skeleton::{Chip, IconButton, Stack};
 use craft_behavior::{CursorIcon, IconId};
 use craft_i18n::Direction;
 use craft_ui_contract::contract::{Common, Component, Cx, Id, MeasureCx, Props as _, Response, Role, Show, Ui, spec};
@@ -756,4 +756,35 @@ mod moved_panel {
         assert_eq!(frame(&mut rig, &memory, [main, other], main), [(main, 1)]);
         assert_eq!(frame(&mut rig, &memory, [main, other], other), [(other, 2)], "the moved panel reads what it wrote before");
     }
+}
+
+fn two_chips(ui: &mut Ui<'_, '_>, labels: &mut [String; 2]) {
+    Stack::new().show(ui, |ui| {
+        let _ = Chip::new(&labels[0]).show(ui);
+        let _ = Chip::new(&labels[1]).show(ui);
+    });
+}
+
+#[test]
+fn a_text_the_cache_holds_is_laid_out_again_without_a_copy_and_a_miss_adds_only_the_engine_s_shaping() {
+    // The first chip takes a label the second one shows (the runtime's text cache holds its layout), then a new one of
+    // the same length: the two frames run the same chip and differ only by the one shaping miss. A hit copies nothing
+    // of the ask or of the metrics; a miss adds the engine's layout and metrics (the recording engine's: its layout's
+    // handle, the row, its glyphs and their vectors) and the cache's key and entry.
+    use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
+    let mut h = Harness::builder().build_ui_state(two_chips, ["Name 1".to_owned(), "Name 2".to_owned()]);
+    h.settle();
+    let mut show = |h: &mut Harness<[String; 2]>, label: &str| {
+        h.state_mut()[0] = label.to_owned();
+        let before = thread_allocations();
+        let report = h.step_dt(FRAME);
+        (thread_allocations() - before, report.frame.text_layouts)
+    };
+    let _ = (show(&mut h, "Name 3"), show(&mut h, "Name 5"));
+    let (hit, hit_shaped) = show(&mut h, "Name 2");
+    let (miss, miss_shaped) = show(&mut h, "Name 4");
+    assert!(installed(), "the rt binary installs the counting allocator");
+    assert_eq!((hit_shaped, miss_shaped), (0, 1), "the held label shapes nothing, the new one shapes once");
+    // Measured: 11 more for the miss (98 and 109).
+    assert!(miss.saturating_sub(hit) <= 12, "a shaping miss adds the engine's allocations and a few of the cache: hit {hit}, miss {miss}");
 }

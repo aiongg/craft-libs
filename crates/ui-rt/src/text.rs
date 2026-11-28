@@ -503,10 +503,10 @@ pub trait TextEngine {
         None
     }
 
-    /// The rows, glyphs and ink of `layout`. An engine without glyph metrics gives one row of the
-    /// layout's size and no glyphs.
-    fn metrics(&mut self, layout: &TextLayout) -> TextMetrics {
+    /// The rows, glyphs and ink of `layout`, shared: the runtime's cache keeps them once per layout and every
+    /// later ask clones the `Arc`. An engine without glyph metrics gives one row of the layout's size and no glyphs.
+    fn metrics(&mut self, layout: &TextLayout) -> Arc<TextMetrics> {
         let rect = Rect::from_min_size(Pos2::ZERO, layout.size);
-        TextMetrics { text: Arc::from(""), rows: vec![TextRow { rect, glyphs: Vec::new() }], ink: rect, elided: false }
+        Arc::new(TextMetrics { text: Arc::from(""), rows: vec![TextRow { rect, glyphs: Vec::new() }], ink: rect, elided: false })
     }
 }

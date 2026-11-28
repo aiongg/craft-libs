@@ -477,7 +477,7 @@ impl TextEngine for SkiaText {
 
     /// Each line with the characters whose box centre is nearest it, in text order; the ink is the union of the
     /// characters' boxes.
-    fn metrics(&mut self, layout: &TextLayout) -> TextMetrics {
+    fn metrics(&mut self, layout: &TextLayout) -> Arc<TextMetrics> {
         let sh = shaped(layout);
         let mut rows: Vec<TextRow> = sh.rows.iter().map(|&rect| TextRow { rect, glyphs: Vec::new() }).collect();
         let mut ink = Rect::NOTHING;
@@ -491,7 +491,7 @@ impl TextEngine for SkiaText {
             let chr = sh.text[b.start..].chars().next().unwrap_or(' ');
             row.glyphs.push(GlyphPlace { chr, x: b.rect.min.x - row.rect.min.x, advance: b.rect.width(), rtl: b.rtl });
         }
-        TextMetrics { text: sh.text.clone(), rows, ink, elided: sh.elided }
+        Arc::new(TextMetrics { text: sh.text.clone(), rows, ink, elided: sh.elided })
     }
 }
 

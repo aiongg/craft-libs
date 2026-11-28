@@ -237,7 +237,7 @@ impl Services for RunHost<'_, '_, '_> {
         self.services(|s| s.layout(text))
     }
 
-    fn metrics(&self, layout: &craft_ui_rt::TextLayout) -> craft_ui_rt::TextMetrics {
+    fn metrics(&self, layout: &craft_ui_rt::TextLayout) -> Arc<craft_ui_rt::TextMetrics> {
         self.services(|s| s.metrics(layout))
     }
 

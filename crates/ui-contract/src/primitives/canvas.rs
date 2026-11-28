@@ -23,7 +23,7 @@ pub trait Services {
     /// Shapes `text` at the window's scale.
     fn layout(&self, text: &RichText) -> RtLayout;
     /// The rows, glyphs and ink of `layout`.
-    fn metrics(&self, layout: &RtLayout) -> TextMetrics;
+    fn metrics(&self, layout: &RtLayout) -> Arc<TextMetrics>;
     /// Registers the pixels `make` builds under `key`, sampled by `options`, unless `key` is already there.
     fn image(&self, key: ImageKey, options: ImageOptions, make: &mut dyn FnMut() -> Arc<RgbaImage>);
     /// Registers what `make` builds under `key` as [`image`](Self::image) does, `make` giving `None` when there is
@@ -105,10 +105,10 @@ impl Services for FrameServices<'_> {
         }
     }
 
-    fn metrics(&self, layout: &RtLayout) -> TextMetrics {
+    fn metrics(&self, layout: &RtLayout) -> Arc<TextMetrics> {
         match self.text.borrow_mut().as_deref_mut() {
             Some(engine) => engine.metrics(layout),
-            None => TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false },
+            None => NoServices.metrics(layout),
         }
     }
 
@@ -163,8 +163,8 @@ impl Services for NoServices {
         empty_layout()
     }
 
-    fn metrics(&self, _: &RtLayout) -> TextMetrics {
-        TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false }
+    fn metrics(&self, _: &RtLayout) -> Arc<TextMetrics> {
+        Arc::new(TextMetrics { text: Arc::from(""), rows: Vec::new(), ink: Rect::NOTHING, elided: false })
     }
 
     fn image(&self, _: ImageKey, _: ImageOptions, _: &mut dyn FnMut() -> Arc<RgbaImage>) {}
