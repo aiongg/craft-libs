@@ -59,6 +59,10 @@ pub(crate) trait ShapeHooks<C: Component> {
         None
     }
 
+    /// Before step 4, in the node's build (`None` in a measuring run, which has no node): what the shape reads from
+    /// the lent app as the node's own tracked reads (a collection's key order on the model).
+    fn begin(&mut self, _comp: &mut C, _cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {}
+
     /// Step 4: the shape's part of the value step (selection snapshot, scroll offset).
     fn read(&mut self, _comp: &mut C, _stage: &mut MemoryStage, _id: Id, _env: &Env) {}
 
@@ -189,6 +193,7 @@ pub(crate) fn show_items<'r, C: crate::contract::Collection>(
     ui: &mut super::Ui,
     source: &dyn craft_behavior::ItemSource<C::Key>,
     item: &mut super::ItemFn<'r, C>,
+    app: Option<&dyn std::any::Any>,
 ) -> C::Output {
     let mut component = slot.take().expect("a collection is shown once");
     // The collection is an instance of its command scope as a container is (`Begun::enter_instance`).
@@ -197,6 +202,7 @@ pub(crate) fn show_items<'r, C: crate::contract::Collection>(
     }
     let theme = component.props(Internal::new()).theme.clone();
     let mut hooks = crate::contract::items::ItemsHooks::<C>::new(source, item);
+    hooks.lend(app);
     let place = Env::of(ui);
     let Some(theme) = theme else {
         return crate::contract::rt::run::show_shaped(component, ui, (ShowAt::Flow, place), None, &mut hooks);

@@ -40,11 +40,11 @@ mod sampler;
 mod settle;
 mod shell;
 pub(crate) mod steps;
-mod view;
 pub(crate) mod text;
 pub mod toast;
 pub mod tooltip;
 mod values;
+mod view;
 
 pub use crate::bind_tracked;
 pub use crate::layout::{BodyLayout, RowAlign};
@@ -95,6 +95,7 @@ pub use hosted::{Hosted, HostedKey, Hosting};
 pub use items::item_node;
 pub use items::lead_position;
 pub use items::{ColumnCommands, SweepApply, SweepStep, item_part_open, request_rename, section_part};
+pub use items::{ListModel, RowOrder, RowUi};
 #[doc(hidden)]
 pub use items::{measure_item, show_item, show_item_in_flow};
 #[cfg(feature = "testing")]
@@ -116,7 +117,6 @@ pub use memo_view::{MemoView, Outbox};
 pub use overlay::{Overlay, OverlayUi, Overlays, Popup, PopupHandle, SizeLimits, Trigger};
 pub use pages::Pages;
 pub use paint_ui::PaintUi;
-pub use view::View;
 pub use props::{Common, Props, Resolved, Tooltip, TooltipAt, TooltipSpec, TooltipWhen};
 #[doc(hidden)]
 pub use registry::{CollectionEntry, ContainerEntry, Exemption, LeafEntry, PatternKind, PatternProbe, Probe, Registration, ShowEntry};
@@ -127,6 +127,7 @@ pub use settle::SettleCx;
 pub use steps::counts::{take_env_steps, take_style_lookups, take_thin_keeps};
 pub use text::EDIT_MENU;
 pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoValue, Outcome, Response, Shown, Validity, ValueOf, clicked, pressed};
+pub use view::View;
 
 pub use crate::primitives::{Id, IdSalt};
 #[doc(hidden)]
@@ -681,6 +682,12 @@ pub trait Collection: Component + HasProps + Meta<Shape = shape::Items> {
     /// Plain data: selection mode, reorder, rename, columns.
     fn items(&self) -> &CollectionProps;
 
+    /// The collection on the model (api-redesign 2.4): its keys, `selected` test and `row` closure over the app the
+    /// host lends, shown with `ShowCollection::show_model`. `None` for a collection shown with `show_items`.
+    fn model(&self) -> Option<&items::ListModel<Self::Key>> {
+        None
+    }
+
     /// The selection binding; `None` keeps it in session memory.
     fn selection(&mut self) -> Option<BindMut<'_, Self::Selection>> {
         None
@@ -940,7 +947,16 @@ pub trait ShowContainer: Container + sealed::ShowContainer {
 pub trait ShowCollection: Collection + sealed::ShowCollection {
     /// Shows the visible items of `source`, one `item` call each.
     fn show_items<'r>(self, ui: &mut Ui, source: &dyn ItemSource<Self::Key>, item: &mut ItemFn<'r, Self>) -> Self::Output {
-        run::show_items(&mut Some(self), ui, source, item)
+        run::show_items(&mut Some(self), ui, source, item, None)
+    }
+
+    /// Shows the collection on the model (`Collection::model`) with the app the host lends: its rows are views keyed
+    /// by the model's keys, built from its `row` closure.
+    fn show_model<A: 'static>(self, ui: &mut Ui, app: &A) -> Self::Output {
+        let mut item = |_: &Self::Key, _: &mut ItemCx<'_, '_, Self::Key>| -> Self::Item<'_> {
+            unreachable!("a collection on the model builds its rows as views, never through an item fn")
+        };
+        run::show_items(&mut Some(self), ui, &items::NoRows, &mut item, Some(app))
     }
 }
 

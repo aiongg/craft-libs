@@ -85,6 +85,15 @@ impl<'e, O: 'static> HandleCx<'_, 'e, O> {
         true
     }
 
+    /// Queues the call `make` builds from the node's handlers and its id, run with the lent app once this event's
+    /// dispatch ends: an input whose result needs the app (a collection's pick reads `selected`). False when `make`
+    /// builds none.
+    pub(crate) fn queue_with(&mut self, make: impl FnOnce(&super::Handlers, NodeId) -> Option<craft_ui_rt::Call>) -> bool {
+        let Some(call) = make(self.handlers, self.event.node()) else { return false };
+        self.event.queue_call(call);
+        true
+    }
+
     /// Whether the node has a handler for `E`.
     pub fn handles<E: 'static>(&self) -> bool {
         self.handlers.has::<E>()

@@ -474,6 +474,10 @@ pub(crate) struct ItemsInstance {
     pub(super) toggles: ToggleCells,
     /// Where the rows sit, to take a press point to the cells' coordinates.
     pub(super) rows: RowsPlace,
+    /// A collection on the model picks at the press, with the app, and delivers nothing.
+    pub(super) model: Option<std::rc::Rc<dyn super::model::ModelPress>>,
+    /// The rows view's offset cell, which a press on the model reads: scrolls since the last run ran no collection.
+    pub(super) offset_cell: Option<craft_ui_rt::State<Vec2>>,
 }
 
 /// Where the rows sat at the last run or delivery: their rect in the node's coordinates, whether the layout mirrors
@@ -520,6 +524,13 @@ impl crate::contract::Instance for ItemsInstance {
                     cx.deliver(toggle);
                     return Took::Yes;
                 }
+                if let (Some(model), craft_ui_rt::PointerButton::Primary, Gesture::Down { clicks }) = (&self.model, *button, gesture) {
+                    // The offset the rows view placed the rows at now: scrolls since the last run ran no collection.
+                    let offset = self.offset_cell.map_or(self.rows.offset, |cell| cell.get(cx.event()));
+                    let (model, point, mods, clicks) = (std::rc::Rc::clone(model), *pos, *mods, *clicks);
+                    cx.queue_with(|handlers, node| model.press(point, mods, clicks, offset, handlers, node));
+                    return Took::Yes;
+                }
                 true
             }
             Gesture::DragStart { .. } | Gesture::Drag { .. } | Gesture::LongPress => {
@@ -552,7 +563,20 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             offset: Vec2::new(offset.x as f32, offset.y as f32),
         };
         let waits = self.drags.waits_for_release() || props.menu_on_click;
+        let model = self.model.as_ref().map(|model| -> std::rc::Rc<dyn super::model::ModelPress> {
+            std::rc::Rc::new(super::model::Press::<C::Key, C::ItemEvent> {
+                order: std::sync::Arc::clone(&model.order),
+                layout: std::sync::Arc::new(layout.clone()),
+                shared: std::rc::Rc::clone(&model.shared),
+                rows: rows.rect,
+                mirrored: rows.mirrored,
+                mode: props.select,
+                beside_current: props.picks_beside_current,
+                event: std::marker::PhantomData,
+            })
+        });
         let mut instance = cx.core.instance(ItemsInstance::default);
+        instance.model = model;
         instance.waits_for_release = waits;
         instance.middle_latches = props.middle_button == craft_behavior::MiddleButton::AutoScroll;
         instance.toggles = toggles;

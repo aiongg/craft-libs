@@ -168,6 +168,7 @@ pub(crate) fn rows_view<R>(
     view: RowsView,
     (scroll, jump, follow, keep_place, zones): (Option<Scroll>, Option<Vec2>, bool, f32, Option<super::drag::SharedDropMap>),
     extent: Vec2,
+    offset_out: Option<&mut Option<State<Vec2>>>,
     build: impl FnOnce(&mut Ui<'_, '_>, &RowFacts) -> R,
 ) -> Option<R> {
     if ui.flow.measuring.is_some() {
@@ -182,6 +183,9 @@ pub(crate) fn rows_view<R>(
             cx.inline(ScrollNode { scroll }, |sk: &mut ScrollKept, _, cx| {
                 sk.subscribe(cx);
                 let placed = follow.then(|| sk.offset_cell(cx));
+                if let Some(out) = offset_out {
+                    *out = Some(sk.offset_cell(cx));
+                }
                 if let Some(zones) = &zones {
                     zones.borrow_mut().placed = Some(sk.offset_cell(cx));
                 }
@@ -278,7 +282,9 @@ impl RowFacts {
     /// this build; the same facts mark nothing.
     pub(crate) fn put(&self, cx: &mut BuildCx<'_>, id: Id, facts: ItemFacts) {
         let mut map = self.0.borrow_mut();
-        map.shown.push(id);
+        if !map.shown.contains(&id) {
+            map.shown.push(id);
+        }
         match map.cells.get(&id).copied() {
             Some(cell) => {
                 if **cx.peek_state(cell) != facts {
@@ -292,6 +298,15 @@ impl RowFacts {
                 }
                 map.cells.insert(id, cell);
             }
+        }
+    }
+
+    /// Keeps row `id`'s facts through this build without setting them: a band row kept as a view, whose own body set
+    /// them at its last run.
+    pub(crate) fn hold(&self, id: Id) {
+        let mut map = self.0.borrow_mut();
+        if !map.shown.contains(&id) {
+            map.shown.push(id);
         }
     }
 

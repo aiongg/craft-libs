@@ -80,6 +80,14 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
 
     /// Step 4. `stage` is the collection node's memory: in a measuring run the driver lends the kept node's memory
     /// when the node exists, so its kept row measures serve.
+    fn begin(&mut self, comp: &mut C, cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {
+        let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
+        let run = super::model::ModelRun::begin(model, app, cx);
+        run.follow_lead(app);
+        self.source = Source::Model(Arc::clone(&run.order));
+        self.model = Some(run);
+    }
+
     fn read(&mut self, comp: &mut C, stage: &mut MemoryStage, id: Id, env: &Env) {
         let ctx = stage.ctx().clone();
         self.sizes = RowSizes::read(stage, id);
@@ -424,6 +432,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         // that ended, a row that left the band) goes.
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
+        let (on_model, mut offset_cell) = (self.model.is_some(), None);
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -483,6 +492,16 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     menu_open: state.menu_open,
                     toggle_nodes,
                 };
+                // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
+                // memo of its selected and lead facts restarts it alone when they flip.
+                if let (Some(model), Some(facts), Some(app)) = (&self.model, facts, self.app) {
+                    facts.hold(item_id);
+                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
+                    let depth = self.source.depth(at);
+                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, depth);
+                    shown_rows.push(ShownRow::new(key, item_id, row, shown_cells));
+                    continue;
+                }
                 // The row's facts reach it before it is built: a change marks the row, and a marked row is built. Its
                 // place in the set goes to its access node alone, kept or built: an insertion above it runs nothing in it.
                 if let Some(facts) = facts {
@@ -646,7 +665,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     canvas.over(|| crate::contract::ghost::record_drop_mark(&draw, canvas, &mark_env.tokens, &mark_env.view(), *mark, preview));
                 }
             } else {
-                rows_view(ui, view, (scroll, jump, follow, keep_place, zones.clone()), extent, |ui, facts| {
+                let offset_out = on_model.then_some(&mut offset_cell);
+                rows_view(ui, view, (scroll, jump, follow, keep_place, zones.clone()), extent, offset_out, |ui, facts| {
                     if let Some(at) = reveal {
                         ui.flow.reveal = Some(at);
                     }
@@ -661,6 +681,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         });
         if !ui.is_measuring() {
             self.sizes.kept = next_kept;
+        }
+        if let Some(cell) = offset_cell {
+            cx.core.instance(ItemsInstance::default).offset_cell = Some(cell);
         }
         if C::MEMBERS {
             Env::run_in(ui, base_env, |ui| self.show_members(comp, ui, cx, ((&ctx, id, rtl), env), members, &mut shown_rows));

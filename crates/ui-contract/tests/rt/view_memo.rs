@@ -11,9 +11,11 @@ use std::cell::Cell;
 
 const SIZES: [usize; 2] = [20, 600];
 
-/// The app: one document every row reads through its memo, and the rows' run counter.
+/// The app: one document every row reads through its memo, the row count (untracked, so the root reads no document)
+/// and the rows' run counter.
 struct App {
     doc: Tracked<Vec<u32>>,
+    rows: usize,
     row_runs: Cell<u32>,
 }
 
@@ -30,11 +32,11 @@ impl View<App> for Row {
 }
 
 fn harness(n: usize) -> Harness<App> {
-    let app = App { doc: Tracked::new(vec![0; n]), row_runs: Cell::new(0) };
+    let app = App { doc: Tracked::new(vec![0; n]), rows: n, row_runs: Cell::new(0) };
     let mut h = Harness::builder().with_size(Vec2::new(300.0, 200.0)).build_ui_state(
         |ui: &mut Ui<'_, '_>, app: &mut App| {
             let app: &App = app;
-            for at in 0..app.doc.len() {
+            for at in 0..app.rows {
                 ui.view(app, Row(at));
             }
         },
@@ -53,7 +55,6 @@ fn after(h: &mut Harness<App>, edit: impl FnOnce(&mut App)) -> (FrameReport, u32
 }
 
 #[test]
-#[ignore = "open: the memo's change reruns row 3 through its owners (restarts 0, root reached), not as a restart; r4-list-report.md Left 1"]
 fn a_document_write_evaluates_each_row_memo_once_and_restarts_only_the_rows_whose_value_changed() {
     for n in SIZES {
         let mut h = harness(n);

@@ -103,6 +103,9 @@ pub use measure::counts::{take_collection_measures, take_layout_builds, take_row
 pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;
+mod model;
+pub(crate) use model::NoRows;
+pub use model::{ListModel, RowOrder, RowUi};
 mod output;
 mod press;
 mod rename;
@@ -231,6 +234,8 @@ impl<S: Default> Default for Held<S> {
 enum Source<'s, K> {
     Given(&'s dyn ItemSource<K>),
     Filtered(Box<dyn ItemSource<K> + 's>),
+    /// The order of a collection on the model, as its order memo holds it.
+    Model(Arc<dyn model::RowOrder<K>>),
 }
 
 impl<'s, K> std::ops::Deref for Source<'s, K> {
@@ -240,6 +245,7 @@ impl<'s, K> std::ops::Deref for Source<'s, K> {
         match self {
             Source::Given(given) => *given,
             Source::Filtered(view) => &**view,
+            Source::Model(order) => &**order as &dyn ItemSource<K>,
         }
     }
 }
@@ -333,6 +339,10 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     zones_glide: bool,
     /// The access sub-nodes the rows declared this run (toggle cells, the collection's section headings).
     sub_nodes: Vec<crate::runtime::access::SubNode>,
+    /// The app the host lends to a collection shown on the model (`ShowCollection::show_model`).
+    app: Option<&'s dyn std::any::Any>,
+    /// The model of this run: the band rows are views built from it.
+    model: Option<model::ModelRun<C::Key>>,
 }
 
 /// The primary-ness, click count, position in the layout's coordinates and scroll offset of a press on a row.
@@ -404,7 +414,14 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             edge_rate: 0.0,
             glide: None,
             zones_glide: false,
+            app: None,
+            model: None,
         }
+    }
+
+    /// The app the host lends to a collection shown on the model; `None` for one shown with `show_items`.
+    pub(super) fn lend(&mut self, app: Option<&'s dyn std::any::Any>) {
+        self.app = app;
     }
 }
 
