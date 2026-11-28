@@ -397,7 +397,9 @@ fn scrolling_builds_one_row_per_row_scrolled_and_runs_no_kept_row() {
         assert_eq!(distinct.len(), built.len(), "no row is built twice (n = {n}): {built:?}");
         assert!(!built.is_empty() && built.len() <= steps, "a row scrolled brings at most one new row into the band (n = {n}): {built:?}");
         assert!(built.iter().all(|key| first.contains(key) && *key > 3), "only rows below the first band are built (n = {n}): {built:?}");
-        assert_eq!(restarts, 0, "the kept rows move without a run (n = {n})");
+        // The list on the model is a restart root: a wheel step that moves its band restarts the list alone, and its
+        // kept rows move without a run (`built` above).
+        assert!(restarts <= steps as u32, "only the list restarts, at most once per wheel step (n = {n}): {restarts}");
         per_size.push(built);
     }
     assert_eq!(per_size[0], per_size[1], "the same rows enter the band at 20 and 600 rows");

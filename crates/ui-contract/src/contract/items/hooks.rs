@@ -180,14 +180,20 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let sizing = comp.props(Internal::new()).sizing;
         // A collection that measured its width from its content takes that width; the column it sits in holds it.
         // Otherwise it fills the width its room gives.
-        let width = if self.content_sized(comp) || self.from_content.0 || !self.room.x.is_finite() { size.x } else { self.room.x };
-        let height = match (self.scrolls && self.room.y.is_finite(), sizing) {
-            (true, Sizing::Fill | Sizing::FillHeight) if !self.from_content.1 && !self.capped => self.room.y,
-            (true, Sizing::Fill | Sizing::FillHeight) => size.y.min(self.room.y),
-            (true, Sizing::Content | Sizing::FillWidth) => size.y.min(self.room.y),
-            (false, _) => size.y,
+        let wide = self.content_sized(comp) || self.from_content.0 || !self.room.x.is_finite();
+        let width = if wide { size.x } else { self.room.x };
+        let (height, tall) = match (self.scrolls && self.room.y.is_finite(), sizing) {
+            (true, Sizing::Fill | Sizing::FillHeight) if !self.from_content.1 && !self.capped => (self.room.y, false),
+            (true, Sizing::Fill | Sizing::FillHeight) => (size.y.min(self.room.y), true),
+            (true, Sizing::Content | Sizing::FillWidth) => (size.y.min(self.room.y), true),
+            (false, _) => (size.y, true),
         };
+        self.asked.set(Some(Vec2::new(if wide { size.x } else { 0.0 }, if tall { self.rows_asked } else { 0.0 })));
         Vec2::new(width, height)
+    }
+
+    fn asked(&self) -> Option<Vec2> {
+        self.asked.get()
     }
 
     /// The surface the props name, under the header and the rows, as a container's lies under its regions, and a live
@@ -1319,6 +1325,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let empty = if self.source.is_empty() { at.with_ui(|ui| comp.empty_height(width, ui, scx)) } else { 0.0 };
         let rows = self.content.y.max(empty).max(floor);
         let height = cap.map_or(rows, |cap| rows.min(cap)) + self.header.height;
+        // The height the rows ask for before the room caps it, which `sized` reports as the collection's ask.
+        self.rows_asked = height;
         if !(self.scrolls && room.y.is_finite()) {
             let wide = if from_content {
                 asked.unwrap_or_else(|| at.with_ui(|ui| self.width_from_content(comp, (ui, env), id, room, item, scx)))

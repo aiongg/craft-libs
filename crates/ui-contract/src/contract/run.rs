@@ -93,6 +93,13 @@ pub(crate) trait ShapeHooks<C: Component> {
         size
     }
 
+    /// What this pass's step 5 asked of the room along the axes the node takes from its content, before the room
+    /// capped it (0 along an axis the room decides alone); `None` when no step 5 ran. A restart of a collection on the
+    /// model whose ask changed runs its owner, which lays it out from the new ask.
+    fn asked(&self) -> Option<Vec2> {
+        None
+    }
+
     /// The node's first line from its top, for row alignment, at its measured height: a collection
     /// whose rows run along X is one line. `None` defers to the component.
     fn first_line(&self, _comp: &C, _height: f32) -> Option<f32> {
@@ -242,9 +249,10 @@ where
             let held = kept.collection.take().and_then(|entry| entry.into_any().downcast::<ModelEntry<C>>().ok());
             show.inputs_hold = Some(held.as_ref().is_some_and(|held| held.parts.env_key == env_key && same_model(&held.instance, &component)));
             // A reveal a restart found goes to the flow around the collection at its owner's next visit.
-            if let Some(reveal) = held.and_then(|held| held.reveal) {
+            if let Some(reveal) = held.as_ref().and_then(|held| held.reveal) {
                 show.flow.reveal.get_or_insert(reveal);
             }
+            let asked = held.and_then(|held| held.asked);
             let parts = EntryParts {
                 place: show.place.clone(),
                 shown_in: show.shown_in.clone(),
@@ -256,7 +264,8 @@ where
                 env_key,
             };
             let (instance, out) = crate::contract::rt::run::node_body(component, kept, state, cx, show, hooks, keep_instance::<C>);
-            kept.collection = Some(Box::new(ModelEntry { instance, parts, output: ModelOutput::of(&out), reveal: None }));
+            let asked = hooks.asked().or(asked);
+            kept.collection = Some(Box::new(ModelEntry { instance, parts, output: ModelOutput::of(&out), reveal: None, asked }));
             out
         })
     })
@@ -369,6 +378,8 @@ struct ModelEntry<C: crate::contract::Collection> {
     output: ModelOutput<C::Key>,
     /// A reveal a restart found, for the flow around the collection at its owner's next visit.
     reveal: Option<craft_ui_rt::Pos2>,
+    /// What its last step 5 asked of its room along the axes it takes from its content (`ShapeHooks::asked`).
+    asked: Option<Vec2>,
 }
 
 impl<C> crate::contract::rt::node::RestartCollection for ModelEntry<C>
@@ -388,7 +399,7 @@ where
         cx: &mut craft_ui_rt::BuildCx<'_>,
         state: craft_ui_rt::InlineState,
     ) {
-        let ModelEntry { instance, parts, output, reveal } = *self;
+        let ModelEntry { instance, parts, output, reveal, asked } = *self;
         let app: &dyn std::any::Any = app;
         let mut item = no_item::<C>;
         let mut hooks = crate::contract::items::ItemsHooks::<C>::new(&crate::contract::items::NoRows, &mut item);
@@ -422,10 +433,13 @@ where
         };
         let now = ModelOutput::of(&out);
         let reveal = flow.reveal.take().or(reveal);
-        if kept.size != size || now != output || reveal.is_some() {
+        // The room is the one its owner gave it last: a collection sized from its content, whose content asks for
+        // another size, is laid out again by its owner.
+        let ask = hooks.asked();
+        if kept.size != size || now != output || reveal.is_some() || ask.is_some_and(|ask| Some(ask) != asked) {
             cx.rebuild_owner();
         }
-        kept.collection = Some(Box::new(ModelEntry { instance, parts, output: now, reveal }));
+        kept.collection = Some(Box::new(ModelEntry { instance, parts, output: now, reveal, asked: ask.or(asked) }));
     }
 }
 

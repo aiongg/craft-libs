@@ -271,6 +271,10 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     /// What the layout of this pass (or, before step 5, of the last pass) was built from; `None` without a revision.
     layout_stamp: Option<LayoutStamp>,
     content: Vec2,
+    /// What step 5 asked of the room along the axes the collection takes from its content (`ShapeHooks::asked`).
+    asked: std::cell::Cell<Option<Vec2>>,
+    /// The height step 5's rows ask for before the room caps it (`ItemsHooks::items_extent`).
+    rows_asked: f32,
     room: Vec2,
     /// One step of a tree's indent: the icon side at the collection's size, as its rows indent.
     indent_step: f32,
@@ -380,6 +384,8 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             previous: None,
             layout_stamp: None,
             content: Vec2::ZERO,
+            asked: std::cell::Cell::new(None),
+            rows_asked: 0.0,
             room: Vec2::ZERO,
             indent_step: 0.0,
             from_content: (false, false),
