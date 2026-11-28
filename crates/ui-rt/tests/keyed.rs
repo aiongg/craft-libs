@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use craft_ui_rt::record::RecordingRenderer;
-use craft_ui_rt::{BuildCx, Driver, Element, MemoCell, Runtime, State, Vec2};
+use craft_ui_rt::{BuildCx, Driver, Element, MemoCell, Runtime, Show, State, Vec2};
 
 use super::common::{MAIN, TestPlatform, tokens};
 
