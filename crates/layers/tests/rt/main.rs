@@ -1952,11 +1952,11 @@ fn divider_under(h: &Harness<App>, label: &str) -> bool {
 }
 
 #[test]
-#[ignore = "R6t open: after the bottom layer is deleted while scrolled to the end, the row above it is missing from the access tree"]
 fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_row_alone() {
     // Dividers fall between rows, so the last row has none: the row's `UNDIVIDED` flag is a paint fact, which the
-    // collection writes to the row's cell. Deleting the bottom layer makes the row above it the last, and adding one
-    // under it gives it its divider back, which the row's look kept: the add runs the new row alone.
+    // collection writes to the row's cell. Deleting the bottom layer of rows scrolled to their end makes the row above
+    // it the last and moves the rows down by one row, and adding one under it gives it its divider back, which the
+    // row's look kept: the add runs the new row alone.
     let mut counts = Vec::new();
     for n in [20u32, 600] {
         let mut h = panel(n as usize);
@@ -1970,9 +1970,12 @@ fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_r
         h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 20.0));
         h.settle();
         assert!(divider_under(&h, &above) && !divider_under(&h, &last), "N={n}: the last row alone has no divider");
+        let bottom = row(&h, &last).rect().max.y;
         h.state_mut().doc.edit(|tree| tree.layers.retain(|layer| layer.id != n));
         h.settle();
         let _ = take_row_runs();
+        let moved = row(&h, &above).rect().max.y;
+        assert!((moved - bottom).abs() < 0.5, "N={n}: the rows move down by one row, {above} ends where {last} did: {moved} != {bottom}");
         assert!(!divider_under(&h, &above), "N={n}: {above}, now the last row, paints no divider");
         h.state_mut().doc.edit(|tree| {
             let _ = tree.add(None, LayerInfo::new(format!("Layer {n}"), LayerKind::Pixel), false);
@@ -1980,7 +1983,11 @@ fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_r
         let added = h.step().last_report();
         h.settle();
         assert_eq!(take_row_runs(), vec![layer(n)], "N={n}: the add at the bottom runs the new row alone: {added:?}");
-        assert!(divider_under(&h, &above) && !divider_under(&h, &last), "N={n}: {above} has its divider back, the new last row none");
+        assert!(divider_under(&h, &above), "N={n}: {above} has its divider back");
+        // The new row lies under the view, which stays where it was: scrolled to it, it shows no divider.
+        h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 20.0));
+        h.settle();
+        assert!(!divider_under(&h, &last), "N={n}: the new last row has no divider");
         counts.push(added.frame.runs);
     }
     assert_eq!(counts[0], counts[1], "an add at the bottom runs the same nodes at 20 and 600 layers");

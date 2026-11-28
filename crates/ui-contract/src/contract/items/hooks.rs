@@ -249,11 +249,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let rtl = cx.core.flow.is_rtl();
         let unclamped = self.offset;
         self.offset = self.offset.clamp(0.0, self.max_offset(view));
-        // The rows view moves by as much as the anchor moved the offset and the clamp kept: rows that fit after an
-        // insert above the first row in view stay at the top.
-        if self.keep_place != 0.0 {
-            self.keep_place -= (unclamped - self.offset) as f32;
-        }
+        // The rows view moves by as much as the anchor moved the offset and the clamp kept, so the offset the rows are
+        // placed at is the one the rows view lays them out at: rows that fit after an insert above the first row in view
+        // stay at the top, and a cut at the end of rows scrolled to their end moves them down once.
+        self.keep_place -= (unclamped - self.offset) as f32;
         let header_held = self.header_step(cx);
         self.offset_x = self.offset_x.clamp(0.0, f64::from((self.content.x - rect.width()).max(0.0)));
         // On the model the lead is the list's cell, which the input calls move: the run's own steps start from it.
