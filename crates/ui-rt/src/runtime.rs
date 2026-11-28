@@ -23,7 +23,7 @@ use crate::layout::{layout_pass, place_layers};
 use crate::paint::paint_pass;
 use crate::platform::{Cursor, ImeRequest, PlatformEvent, WindowCommand, WindowEvent, WindowSpec};
 use crate::state::{Access, Reads, SourceReads, State, Store, Writes};
-use crate::text::TextEngine;
+use crate::text::{FaceInstall, FontStack, RichText, TextEngine, TextLayout, TextMetrics, TextSpec};
 use crate::tree::{Node, Role, Tree};
 use crate::window::{Env, Window, WindowGeometry, Windows};
 
@@ -59,6 +59,15 @@ pub struct FrameReport {
     pub access_ms: f64,
     /// Nodes in the frame's `TreeUpdate`s.
     pub access_nodes: u32,
+    /// Contract components a build reached that held their outputs, and band rows their collection kept unbuilt
+    /// ([`crate::BuildCx::count_kept`]).
+    pub kept: u32,
+    /// Band rows a collection's placement visited, built or kept ([`crate::BuildCx::count_band_row`]).
+    pub band_rows: u32,
+    /// Calls of a collection's item fn, in placement and in measure ([`crate::BuildCx::count_item_fn`]).
+    pub item_fns: u32,
+    /// Text layouts asked of the text engine (`layout` and `layout_rich`).
+    pub text_layouts: u32,
 }
 
 #[derive(Default)]
@@ -70,6 +79,54 @@ pub(crate) struct Counters {
     pub(crate) scopes: u32,
     pub(crate) measures: u32,
     pub(crate) access_builds: u32,
+    pub(crate) kept: u32,
+    pub(crate) band_rows: u32,
+    pub(crate) item_fns: u32,
+}
+
+/// The frame's text engine, counting the layouts asked of it for [`FrameReport::text_layouts`]. Every method goes to
+/// the engine, so an engine's own overrides stay in force.
+struct CountingText<'a> {
+    inner: &'a mut dyn TextEngine,
+    layouts: u32,
+}
+
+impl TextEngine for CountingText<'_> {
+    fn layout(&mut self, spec: &TextSpec, scale: f32) -> TextLayout {
+        self.layouts += 1;
+        self.inner.layout(spec, scale)
+    }
+    fn hit_index(&mut self, layout: &TextLayout, pos: Pos2) -> usize {
+        self.inner.hit_index(layout, pos)
+    }
+    fn caret_rect(&mut self, layout: &TextLayout, index: usize) -> Rect {
+        self.inner.caret_rect(layout, index)
+    }
+    fn layout_rich(&mut self, text: &RichText, scale: f32) -> TextLayout {
+        self.layouts += 1;
+        self.inner.layout_rich(text, scale)
+    }
+    fn install_face(&mut self, face: FaceInstall) -> bool {
+        self.inner.install_face(face)
+    }
+    fn has_face(&self, family: &str) -> bool {
+        self.inner.has_face(family)
+    }
+    fn remove_face(&mut self, family: &str) -> bool {
+        self.inner.remove_face(family)
+    }
+    fn set_stack(&mut self, stack: &FontStack) {
+        self.inner.set_stack(stack);
+    }
+    fn stack_generation(&self) -> u64 {
+        self.inner.stack_generation()
+    }
+    fn stack(&self) -> Option<&FontStack> {
+        self.inner.stack()
+    }
+    fn metrics(&mut self, layout: &TextLayout) -> TextMetrics {
+        self.inner.metrics(layout)
+    }
 }
 
 /// The cells every window shares.
@@ -855,7 +912,14 @@ impl Runtime {
         self.run_frame(text, Some(roots))
     }
 
-    fn run_frame(&mut self, text: &mut dyn TextEngine, mut roots: Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>) -> FrameReport {
+    fn run_frame(&mut self, text: &mut dyn TextEngine, roots: Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>) -> FrameReport {
+        let mut counting = CountingText { inner: text, layouts: 0 };
+        let mut report = self.run_frame_counted(&mut counting, roots);
+        report.text_layouts = counting.layouts;
+        report
+    }
+
+    fn run_frame_counted(&mut self, text: &mut dyn TextEngine, mut roots: Option<&mut dyn FnMut(WindowId, &mut BuildCx<'_>)>) -> FrameReport {
         let mut report = FrameReport::default();
         self.counters = Counters::default();
         self.sources.clear();
@@ -921,6 +985,9 @@ impl Runtime {
         report.scopes = self.counters.scopes;
         report.measures = self.counters.measures;
         report.access_builds = self.counters.access_builds;
+        report.kept = self.counters.kept;
+        report.band_rows = self.counters.band_rows;
+        report.item_fns = self.counters.item_fns;
         self.tree.build_q.extend(held);
         report
     }

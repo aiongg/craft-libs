@@ -749,6 +749,21 @@ impl BuildCx<'_> {
         self.rt.counters.access_builds += 1;
     }
 
+    /// Counts a contract component the build reached that held its outputs, or a band row kept unbuilt.
+    pub fn count_kept(&mut self) {
+        self.rt.counters.kept += 1;
+    }
+
+    /// Counts a band row a collection's placement visited.
+    pub fn count_band_row(&mut self) {
+        self.rt.counters.band_rows += 1;
+    }
+
+    /// Counts a call of a collection's item fn.
+    pub fn count_item_fn(&mut self) {
+        self.rt.counters.item_fns += 1;
+    }
+
     /// Counts a run of a scope's closure in the frame's report.
     pub fn count_scope(&mut self) {
         self.rt.counters.scopes += 1;

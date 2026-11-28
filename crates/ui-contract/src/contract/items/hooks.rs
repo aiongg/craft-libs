@@ -417,6 +417,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 if self.source.section_stop(at) {
                     continue;
                 }
+                ui.build_cx().count_band_row();
                 let key = self.source.key(at);
                 let hash = key_hash(&key);
                 let item_id = sub(id, ("key", hash));
@@ -554,6 +555,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let mut icx = item_cx!(cells);
                 #[cfg(feature = "testing")]
                 super::measure::counts::count(&super::measure::counts::ROW_ITEMS, item_id);
+                ui.build_cx().count_item_fn();
                 let item = (self.item)(&key, &mut icx);
                 let mut item = comp.dress(item, &state);
                 let tip = icx.tip.take();
