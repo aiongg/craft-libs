@@ -179,6 +179,8 @@ pub struct Store {
     unread: Vec<Unread>,
     /// A node left the tree since the watches were last checked.
     gone: bool,
+    /// Cells of [`Store::pass_cell`] by key, freed at the end of the build pass.
+    pass: Vec<(u64, (u32, u32))>,
 }
 
 impl Default for Store {
@@ -195,6 +197,7 @@ impl Default for Store {
             log: track::new_log(),
             unread: Vec::new(),
             gone: false,
+            pass: Vec::new(),
         }
     }
 }
@@ -312,6 +315,48 @@ impl Store {
 
     pub fn remove<T>(&mut self, state: State<T>) {
         self.free_slot(state.index, state.generation);
+    }
+
+    /// The cell `key` names until the end of the build pass: made with `init` on first use, the same cell for the same
+    /// key until the pass ends, then freed. What a measuring run holds ahead of the node that will own it, and what it
+    /// hands that node's run in the same pass. Nothing may keep it past the pass.
+    pub fn pass_cell<T: 'static>(&mut self, key: impl std::hash::Hash, init: impl FnOnce() -> T) -> State<T> {
+        let key = crate::id::hash_key(&(std::any::TypeId::of::<T>(), key));
+        if let Some(state) = self.find_pass(key) {
+            return state;
+        }
+        let state = self.create(init());
+        self.pass.push((key, state.slot_ref()));
+        state
+    }
+
+    /// The cell [`Store::pass_cell`] made for `key` in this build pass, if it did; never makes one.
+    pub fn find_pass_cell<T: 'static>(&self, key: impl std::hash::Hash) -> Option<State<T>> {
+        self.find_pass(crate::id::hash_key(&(std::any::TypeId::of::<T>(), key)))
+    }
+
+    fn find_pass<T: 'static>(&self, key: u64) -> Option<State<T>> {
+        self.pass.iter().find(|(held, _)| *held == key).map(|(_, at)| State::from_slot(*at))
+    }
+
+    /// Frees the cells [`Store::pass_cell`] made: the build pass ended.
+    pub(crate) fn end_pass(&mut self) {
+        for (_, (index, generation)) in std::mem::take(&mut self.pass) {
+            self.free_slot(index, generation);
+        }
+    }
+
+    /// `f`'s value with `app`, evaluated once as a memo that goes at once, its reads with it: nothing reads it and
+    /// nothing it read keeps it as a reader. A measuring run takes a value this way ahead of the node that will own its
+    /// memo.
+    pub fn evaluate_once<A: 'static, T: PartialEq + 'static>(&mut self, app: &A, f: impl Fn(&A, &mut MemoCx<'_>) -> T + 'static) -> T {
+        let State { index, generation, .. } = self.memo(app, f).0;
+        let value = self.slot_mut(index, generation).value.take();
+        self.free_slot(index, generation);
+        match value.map(|value| value.downcast::<T>()) {
+            Some(Ok(value)) => *value,
+            _ => unreachable!("a memo holds its value of its own type once evaluated"),
+        }
     }
 
     /// Gives the memo `cell` the closure `f` and evaluates it now with `app`; true when the value changed. It marks no

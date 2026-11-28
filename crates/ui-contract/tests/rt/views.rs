@@ -149,9 +149,7 @@ fn a_restart_that_keeps_its_size_restarts_no_parent() {
     for n in [20, 600] {
         // The rows scroll inside the panel, so the panel keeps its size when a row grows.
         let mut t = Trial::new(App::new(n, 1, true));
-        // The first build measured the rows in the scroll body's measuring run, which read their values for the
-        // container: the first write runs the panel once, and the container's real run drops those reads.
-        let _ = t.after(|app| *app.cells[0][2] = 1);
+        // The first build measured the rows in the scroll body's measuring run, which reads nothing for the container.
         let kept = t.after(|app| *app.cells[0][2] = 7);
         assert_eq!((kept.restarts, kept.panels, kept.rows), (1, 0, 1), "N = {n}: {kept:?}");
         // A second chip makes the row taller: the panel, whose scroll body placed it, runs once; the root does not.

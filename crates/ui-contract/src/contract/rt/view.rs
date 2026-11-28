@@ -6,6 +6,7 @@
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
 
+use craft_behavior::Proposal;
 use craft_ui_rt::{BuildCx, InlineState, Pos2, Rect, State, Vec2};
 
 use super::node::{Kept, ScopeNode};
@@ -92,12 +93,27 @@ impl<'u, 'c> Ui<'u, 'c> {
         let at = ScopeAt::next(self, &scope);
         let env_key = self.env.scope_key();
         if let Some(under) = self.flow.measuring {
-            let kept = |p: &craft_ui_rt::Peek<'_, Kept>| {
-                let entry = p.local.view.as_ref()?;
-                let same = !entry.hidden && entry.props.same(&props) && entry.env_key == env_key;
-                (same && !p.state.path && !p.state.marked && p.local.place == at.place).then_some(((), p.local.size))
-            };
-            let _ = measure_scope(self, &at, under, kept, &mut |ui| body(&props, ui));
+            // A kept view answers from its size cache; on a miss its body runs as a measuring run and fills the cache.
+            // The run is no one's reads: the view's own run reads what it shows, and its restart on a size change
+            // runs the node that placed it.
+            let room = at.place.room;
+            let holds = |p: &craft_ui_rt::Peek<'_, Kept>| holds_entry(p, &props, env_key);
+            let kept = |p: &craft_ui_rt::Peek<'_, Kept>| holds(p).then(|| p.local.cached(Proposal::Ideal, room)).flatten().map(|size| ((), size));
+            let mut measured = Vec2::ZERO;
+            let shown = craft_ui_rt::untracked(|| {
+                measure_scope(self, &at, under, kept, &mut |ui| {
+                    body(&props, ui);
+                    measured = ui.flow.content_size();
+                })
+            });
+            if shown.is_some_and(|shown| shown.fresh) {
+                // The view's run in this pass (a new view's first run, one with new props) caches it too.
+                let measures = self.cx.pass_cell((MEASURED, at.id), Vec::new);
+                measures.update(&mut *self.cx, |measures: &mut Vec<(Vec2, Vec2)>| measures.push((room, measured)));
+                if let Some(p) = under.and_then(|under| self.cx.peek::<ScopeNode>(under, at.child)).filter(|p| holds(p)) {
+                    p.local.cache(Proposal::Ideal, room, measured);
+                }
+            }
             return;
         }
         let env = Env::inherited();
@@ -139,6 +155,12 @@ impl<'u, 'c> Ui<'u, 'c> {
                 flow.absorb(&inner);
                 flow.allocate(Some(cx.node()), inner.content_size(), false);
                 settle_scope(cx, kept, &inner, shown);
+                sized_in(kept, at.place.room);
+                if let Some(measures) = cx.find_pass_cell::<Vec<(Vec2, Vec2)>>((MEASURED, at.id)) {
+                    for (room, size) in cx.peek_state(measures) {
+                        kept.cache(Proposal::Ideal, *room, *size);
+                    }
+                }
                 kept.id = at.id;
                 kept.note_id(cx, at.id);
                 kept.place = at.place;
@@ -158,6 +180,25 @@ impl<'u, 'c> Ui<'u, 'c> {
             })
         });
     }
+}
+
+/// The pass cell (`BuildCx::pass_cell`) where the measuring runs of a view's body in a build pass leave the rooms and
+/// sizes they measured, keyed with the view's craft `Id`: the view's own run in that pass, on the same props, caches
+/// them.
+const MEASURED: &str = "craft-view-measured";
+
+/// Whether the view kept on `p` holds for a measure: shown, with `props` and the env key it ran with, and nothing it
+/// or anything under it read changed.
+fn holds_entry<P: 'static>(p: &craft_ui_rt::Peek<'_, Kept>, props: &P, env_key: u128) -> bool {
+    let same = p.local.view.as_ref().is_some_and(|entry| !entry.hidden && entry.props.same(props) && entry.env_key == env_key);
+    same && !p.state.path && !p.state.marked
+}
+
+/// After a run of the view's body in `room` that its owner lays out again: its size cache holds only that run's size.
+fn sized_in(kept: &Kept, room: Vec2) {
+    let mut sizes = kept.sizes.borrow_mut();
+    sizes.clear();
+    sizes.push((Proposal::Ideal, room, kept.size));
 }
 
 impl Ui<'_, '_> {
@@ -268,11 +309,23 @@ impl Ui<'_, '_> {
     pub fn state<T: 'static>(&mut self, init: impl FnOnce() -> T) -> craft_ui_rt::State<T> {
         let site = std::panic::Location::caller();
         let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-state", site.file(), site.line(), site.column())), IdSource::Auto);
+        // A measuring run makes no cell on the node it runs in: it takes the measured node's own cell, or one that lives
+        // until the end of the build pass before that node has one.
+        if let Some(under) = self.flow.measuring {
+            return match under.and_then(|node| self.cx.find_slot_of::<T>(node, ("craft-state", child))) {
+                Some(state) => state,
+                None => self.cx.pass_cell(("craft-state", child), init),
+            };
+        }
         self.cx.slot(("craft-state", child), init)
     }
 
-    /// The value of `state`, read by the running node: a write that changes it runs the node again.
+    /// The value of `state`, read by the running node: a write that changes it runs the node again. A measuring run
+    /// reads it untracked.
     pub fn get<T: Clone + 'static>(&mut self, state: craft_ui_rt::State<T>) -> T {
+        if self.is_measuring() {
+            return self.cx.peek_state(state).clone();
+        }
         state.get(&mut *self.cx)
     }
 
@@ -287,6 +340,18 @@ impl Ui<'_, '_> {
     ) -> T {
         let site = std::panic::Location::caller();
         let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-memo", site.file(), site.line(), site.column())), IdSource::Auto);
+        // A measuring run makes no memo on the node it runs in and reads none: it peeks the measured node's memo when
+        // it holds these deps, else evaluates `f` once with no reader.
+        if let Some(under) = self.flow.measuring {
+            let cx = &*self.cx;
+            let held = under
+                .and_then(|node| cx.find_slot_of::<Option<(D, craft_ui_rt::MemoCell<T>)>>(node, ("craft-memo", child)))
+                .and_then(|holder| cx.peek_state(holder).as_ref().filter(|(held, _)| *held == deps).map(|(_, cell)| *cell));
+            return match held {
+                Some(cell) => cx.peek_state(cell.state()).clone(),
+                None => self.cx.evaluate_once(app, move |app, mcx| f(app, &deps, mcx)),
+            };
+        }
         let cx = &mut *self.cx;
         let holder = cx.slot(("craft-memo", child), || None::<(D, craft_ui_rt::MemoCell<T>)>);
         let held = cx.peek_state(holder).as_ref().map(|(held, cell)| (*held == deps, *cell));
@@ -346,8 +411,14 @@ pub(crate) fn restart(kept: &mut Kept, app: &mut dyn Any, cx: &mut BuildCx<'_>, 
     if inner.reveal.is_some() {
         entry.reveal = inner.reveal;
     }
+    // A restart that keeps the view's size, column reports and scroll facts keeps its owner's layout, which the sizes
+    // cached for other rooms (its owner's measuring runs) are part of; one that changes them runs the owner, which
+    // measures again.
     if resized || kept.column_reports != reports || limited != inner.limited || inner.reveal.is_some() {
+        sized_in(kept, entry.room);
         cx.rebuild_owner();
+    } else {
+        kept.cache(Proposal::Ideal, entry.room, kept.size);
     }
     kept.view = Some(entry);
 }

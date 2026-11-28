@@ -8,7 +8,8 @@
 //! a press a row's part claims picks nothing, and only a plain press on a part that picks its item does. A focus move
 //! reaches `on_event` as `Focus` from the list's instance, so the first press on an unfocused list runs no list content;
 //! a press a part claims focuses the list. Enter in the rename editor ends the rename at event time: one `Rename`
-//! commit, and the renamed row runs once. Each trial runs at N = 20 and 600 rows; relations only, no times.
+//! commit, and the renamed row runs once. A list sized to its rows in a footer its container measures is measured with
+//! its new order when the order changes. Each trial runs at N = 20 and 600 rows; relations only, no times.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -17,13 +18,15 @@ use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, Pre
 use craft_ui::contract::{
     Act, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx,
     EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Response, Role, RowUi, SelectMode, Show,
-    ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui,
+    ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui, View,
 };
 use craft_ui::style::StyleCx;
 use craft_ui::testing::Harness;
 use craft_ui_platform_headless::Input;
 use craft_ui_rt::{FrameReport, Key, Mods, Pos2, Rect, Sense, Vec2};
 use craft_ui_test_kit::contract::PlainStyle;
+
+use crate::skeleton::Footed;
 
 const SIZES: [usize; 2] = [20, 600];
 const ROW_H: f32 = 20.0;
@@ -204,9 +207,13 @@ fn apply(selected: &mut Vec<usize>, change: SelectionChange<usize>) {
 }
 
 fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
-    let app: &App = app;
+    show_list(ui, app, Sizing::Fill);
+}
+
+/// Shows the list with `sizing` and keeps its rect.
+fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     let mut list =
-        ModelList { common: Common::new(), props: ContainerProps::new().sizing(Sizing::Fill), items: app.props.clone(), model: ListModel::default() };
+        ModelList { common: Common::new(), props: ContainerProps::new().sizing(sizing), items: app.props.clone(), model: ListModel::default() };
     list.model.keys(|app: &App| Arc::new(app.order.to_vec()));
     list.model.selected(|app: &App, key: &usize| app.selected.contains(key));
     list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
@@ -238,7 +245,14 @@ fn harness_with(n: usize, view: Vec2, props: CollectionProps) -> Harness<App> {
 
 /// A list whose rows declare their parts and whose toggle handler writes the eye cells.
 fn harness_of(n: usize, view: Vec2, props: CollectionProps, parts: bool) -> Harness<App> {
-    let app = App {
+    let mut h = Harness::builder().with_size(view).build_ui_state(app_ui, app_of(n, props, parts));
+    h.run();
+    h
+}
+
+/// The app of a list of `n` rows.
+fn app_of(n: usize, props: CollectionProps, parts: bool) -> App {
+    App {
         order: Tracked::new((0..n).collect()),
         selected: Tracked::new(Vec::new()),
         built: RefCell::new(Vec::new()),
@@ -248,10 +262,7 @@ fn harness_of(n: usize, view: Vec2, props: CollectionProps, parts: bool) -> Harn
         eyes: Tracked::new(vec![false; n]),
         parts,
         names: (0..n).map(|_| Tracked::new(String::new())).collect(),
-    };
-    let mut h = Harness::builder().with_size(view).build_ui_state(app_ui, app);
-    h.run();
-    h
+    }
 }
 
 /// The window position of the row at `at`'s centre while the list is scrolled to its top.
@@ -566,5 +577,40 @@ fn a_rename_commit_reaches_on_event_once_and_runs_the_renamed_row_once() {
         assert_eq!(count(&h, "rename-commit"), 1, "Enter commits the rename once (n = {n}): {:?}", h.state().calls);
         assert_eq!(*h.state().names[2], "x", "the handler applies the typed name (n = {n})");
         assert_eq!(built, vec![2], "the renamed row runs once (n = {n}): {report:?}");
+    }
+}
+
+/// The list sized to its rows in the footer of a container, in a view: the container measures the footer, so the
+/// footer is as tall as the list measured.
+#[derive(PartialEq)]
+struct FootedList;
+
+impl View<App> for FootedList {
+    fn body(&self, app: &App, ui: &mut Ui) {
+        let _ = Footed::new(0, |ui| show_list(ui, app, Sizing::FillWidth)).show(ui, |_| {});
+    }
+}
+
+#[test]
+fn a_content_sized_list_whose_order_changes_is_measured_with_the_new_order() {
+    for n in SIZES {
+        // The first build measured the list before its node existed; the window holds the list with a row added.
+        let view = Vec2::new(300.0, ROW_H * (n as f32 + 1.0) + 200.0);
+        let app = app_of(n, CollectionProps::new().select(SelectMode::Multi), false);
+        let mut h = Harness::builder().with_size(view).build_ui_state(
+            |ui: &mut Ui<'_, '_>, app: &mut App| {
+                let app: &App = app;
+                ui.view(app, FootedList);
+            },
+            app,
+        );
+        h.run();
+        let before = h.state().rect.get();
+        h.state_mut_quiet().order.push(n);
+        h.run();
+        let after = h.state().rect.get();
+        assert_eq!(after.height(), before.height() + ROW_H, "n = {n}: the list shows the added row: {before:?} -> {after:?}");
+        assert_eq!(after.max.y, before.max.y, "n = {n}: the footer stays at the container's bottom: {before:?} -> {after:?}");
+        assert_eq!(after.min.y, before.min.y - ROW_H, "n = {n}: the footer measured with the new order is a row taller: {before:?} -> {after:?}");
     }
 }

@@ -1120,6 +1120,7 @@ impl Runtime {
                 build_node(self, id);
             }
         }
+        self.store.end_pass();
     }
 
     fn damage_touched_images(&mut self) {

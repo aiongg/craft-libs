@@ -1,8 +1,9 @@
 //! The trials' stand-in components on the real `contract::Component`: `IconButton` (a leaf whose look
 //! follows the pointer and which reports clicks), `Stack` (a container that lays its body out one
 //! child under another), `Slider` (a value dragged along a track part), `Toggle` (a sweeping on/off
-//! value) and `ScrollArea` (a container the wheel scrolls). Test-local: they stand in for the
-//! `ui-widgets` components, which depend on this crate.
+//! value), `ScrollArea` (a container the wheel scrolls) and `Footed` (a container with a measured
+//! footer region). Test-local: they stand in for the `ui-widgets` components, which depend on this
+//! crate.
 
 use std::ops::RangeInclusive;
 
@@ -213,6 +214,55 @@ impl Component for ScrollArea {
 }
 
 impl Container for ScrollArea {}
+
+/// A container that fills its room, with a body and a footer region that shows `footer`: the container measures the
+/// footer in all the room it has before it lays the footer out at the height it measured. `stamp` is part of its key:
+/// a new stamp runs its own hooks, so it measures its footer again.
+#[derive(Component)]
+#[component(container, unregistered)]
+pub struct Footed<'a> {
+    #[common]
+    common: Common,
+    #[container]
+    props: ContainerProps,
+    stamp: u64,
+    #[key(skip)]
+    footer: Box<dyn FnMut(&mut Ui<'_, '_>) + 'a>,
+}
+
+impl<'a> Footed<'a> {
+    /// A container whose footer runs `footer`.
+    pub fn new(stamp: u64, footer: impl FnMut(&mut Ui<'_, '_>) + 'a) -> Footed<'a> {
+        let mut props = ContainerProps::new().footer(FooterRegion::new()).sizing(Sizing::Fill);
+        props.body_gap = Gap::Stack;
+        Footed { common: Common::new(), props, stamp, footer: Box::new(footer) }
+    }
+
+    /// Shows the container with `body` as its body; its response.
+    pub fn show(self, ui: &mut Ui<'_, '_>, mut body: impl FnMut(&mut Ui<'_, '_>)) -> Response {
+        ShowContainer::show(self, ui, |ui, _| body(ui)).output
+    }
+}
+
+impl Component for Footed<'_> {
+    const ROLE: Role = Role::GROUP;
+    type Style = PlainStyle;
+    type Output = Response;
+
+    fn style(_: &StyleCx<'_>, _: FootedStyleKey) -> PlainStyle {
+        PlainStyle::default()
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> Response {
+        cx.response.clone()
+    }
+}
+
+impl Container for Footed<'_> {
+    fn footer(&mut self, ui: &mut Ui, _: &mut BodyCx<'_>) {
+        (self.footer)(ui);
+    }
+}
 
 /// A horizontal slider over `range`: a press on its track sets the value there, a drag follows the
 /// pointer, the release commits.

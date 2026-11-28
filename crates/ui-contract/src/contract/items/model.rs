@@ -692,8 +692,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
             RunAt::Measuring(cx, node) => {
                 let held =
                     node.and_then(|node| cx.find_slot_of::<Option<MemoCell<Order<K>>>>(node, ORDER_SLOT)).and_then(|slot| *cx.peek_state(slot));
+                // A measuring run reads no order: the node's memo, peeked, or the keys taken once before the node exists.
+                // An order change runs the node, whose restart path measures it again.
                 match held {
-                    Some(cell) => (None, cell.get(&mut *cx).0),
+                    Some(cell) => (None, cx.peek_state(cell.state()).0.clone()),
                     None => (None, craft_ui_rt::untracked(|| keys(app))),
                 }
             }
