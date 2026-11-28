@@ -697,6 +697,17 @@ pub(crate) mod counts {
         pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_SELECTIONS: Log = const { RefCell::new(Vec::new()) };
+        static EDGE_CURSORS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(in crate::contract::items) fn count_edge_cursor() {
+        EDGE_CURSORS.with(|count| count.set(count.get() + 1));
+    }
+
+    /// How many times a band row's edge cursor memo evaluated since the last take.
+    #[doc(hidden)]
+    pub fn take_edge_cursors() -> u32 {
+        EDGE_CURSORS.with(|count| count.replace(0))
     }
 
     pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {

@@ -5,6 +5,7 @@ mod boundary;
 mod common;
 mod frames;
 mod input;
+mod keyed;
 mod routing;
 mod text_edit;
 mod windows;

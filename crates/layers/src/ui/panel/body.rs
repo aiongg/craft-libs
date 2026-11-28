@@ -125,6 +125,8 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .rename_column(NAME)
         .columns(columns)
         .keys((filter, opened, thumbs), move |app: &A, (filter, opened, thumbs): &(LayerFilter, Vec<T::Id>, ThumbSize)| {
+            #[cfg(feature = "screen-testing")]
+            super::note_walk();
             Arc::new(RowsModel::walk(keys_tree(app), filter, opened, *thumbs))
         })
         .selected(move |app: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| match key {

@@ -1279,6 +1279,8 @@ impl<K: PartialEq> PartialEq for EdgeDeps<K> {
 impl<K> EdgeDeps<K> {
     /// The band of the line above the row: the rule's cursor for the row above, `None` where it gives none.
     fn read(&self, app: &dyn Any) -> Option<EdgeBand> {
+        #[cfg(feature = "testing")]
+        super::measure::counts::count_edge_cursor();
         let rule = self.shared.fns.borrow().edge.clone()?;
         Some(EdgeBand { cursor: (rule.cursor)(app, &self.above)?, mods: rule.mods })
     }

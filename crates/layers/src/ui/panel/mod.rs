@@ -157,6 +157,22 @@ fn note_footer_run() {
     FOOTER_RUNS.with(|runs| runs.set(runs.get() + 1));
 }
 
+#[cfg(feature = "screen-testing")]
+thread_local! {
+    static WALKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "screen-testing")]
+fn note_walk() {
+    WALKS.with(|walks| walks.set(walks.get() + 1));
+}
+
+/// The walks of the tree that the panel's list order took since the last call.
+#[cfg(feature = "screen-testing")]
+pub fn take_walks() -> u32 {
+    WALKS.with(|walks| walks.replace(0))
+}
+
 /// The runs of the panel's footer view since the last call.
 #[cfg(feature = "screen-testing")]
 pub fn take_footer_runs() -> u32 {

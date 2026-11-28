@@ -222,6 +222,7 @@ fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     });
     list.model.selected(|app: &App, key: &usize, _: &mut Reader<'_>| app.selected.contains(key));
     list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
+    list.model.text(|app: &App, key: &usize| app.names.get(*key).map(|name| String::clone(&**name)));
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
         let _ = app.names.get(*row.key()).map(|name| name.len());
@@ -659,5 +660,47 @@ fn an_unclaimed_modified_press_on_a_claiming_part_is_a_row_press() {
         let mut picked = h.state().selected.to_vec();
         picked.sort_unstable();
         assert_eq!(picked, vec![1, 2, 3, 4], "Alt is claimed: the thumbnail's press picks nothing (n = {n})");
+    }
+}
+
+#[test]
+fn a_run_that_keeps_every_band_row_allocates_the_same_at_any_band_length() {
+    // Two keys swapped below the band run the list, which places every band row again where it was: a kept row's
+    // props hold the facts all band rows share by handle and its own inline, so placing it allocates nothing. The two
+    // lists' bands (35 and 60 rows) fill per-run vectors of the same capacity, so a difference is per-row allocation.
+    use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
+    let mut counts = Vec::new();
+    for height in [460.0, 800.0] {
+        let mut h = harness(600, Vec2::new(300.0, height));
+        // A first run makes what any first run makes (lazily built state); the second is the one counted.
+        h.state_mut_quiet().order.swap(500, 501);
+        let _ = h.step_now();
+        h.state().built.borrow_mut().clear();
+        h.state_mut_quiet().order.swap(500, 501);
+        let before = thread_allocations();
+        let report = h.step_now().frame;
+        let allocations = thread_allocations() - before;
+        assert!(h.state().built.borrow().is_empty(), "no row is built (height {height}): {report:?}");
+        counts.push((allocations, report.band_rows));
+    }
+    assert!(installed(), "the rt binary installs the counting allocator");
+    assert!(counts[0].1 < counts[1].1, "the taller list places more band rows: {counts:?}");
+    let (more_rows, more_allocations) = (counts[1].1 - counts[0].1, counts[1].0.saturating_sub(counts[0].0));
+    assert!(more_allocations * 8 < more_rows as u64, "the {more_rows} more band rows allocate nothing; vectors may grow once: {counts:?}");
+}
+
+#[test]
+fn a_rename_takes_no_keys_and_type_ahead_finds_the_new_name() {
+    // The order holds keys alone and the list asks a row's text when it needs it (`ListModel::text`): a rename runs no
+    // `keys`, and a letter typed afterwards finds the row by its new name.
+    for n in SIZES {
+        let mut h = harness_with(n, Vec2::new(300.0, 300.0), CollectionProps::new().select(SelectMode::Multi).type_ahead(true));
+        let _ = press(&mut h, 3);
+        h.state().orders.set(0);
+        *h.state_mut().names[7] = String::from("Zeta");
+        let renamed = h.step_now().frame;
+        assert_eq!(h.state().orders.get(), 0, "the rename takes no keys (n = {n}): {renamed:?}");
+        h.type_key(Key::Z, "z");
+        assert_eq!(*h.state().selected, vec![7], "typing z picks the row renamed Zeta (n = {n})");
     }
 }

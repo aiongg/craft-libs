@@ -32,6 +32,9 @@ pub struct BuildCx<'a> {
     text: Option<&'a mut dyn TextEngine>,
     /// This visit runs the node's build ([`BuildCx::runs`]): its reads replace the earlier runs' reads.
     runs: bool,
+    /// Inside [`BuildCx::reshow`]: a child already reconciled in this build reconciles to the same node again, and
+    /// the children it had not reached are noted here.
+    reshow: Option<Vec<NodeId>>,
 }
 
 /// The observer that ran before [`BuildCx::begin_tracking`], given back by [`BuildCx::end_tracking`].
@@ -467,8 +470,38 @@ impl BuildCx<'_> {
             }
         };
         let id = self.node.child(key);
-        self.children.push(id);
+        self.push_child(id);
         id
+    }
+
+    /// Lists `id` among the children this build reached. A child reached again keeps its first place, inside
+    /// [`BuildCx::reshow`]; outside it, a node that shows one child twice is a mistake.
+    fn push_child(&mut self, id: NodeId) {
+        if self.children.contains(&id) {
+            debug_assert!(self.reshow.is_some(), "a node shows two children with one key");
+            return;
+        }
+        if let Some(fresh) = &mut self.reshow {
+            fresh.push(id);
+        }
+        self.children.push(id);
+    }
+
+    /// Runs `f`, which shows again children this build has shown (a node's paint recorded for a second look): each
+    /// child already reconciled in this build reconciles to the same node again (a child whose props held is a keep)
+    /// and keeps its first place. True when `f` reached no other child. A child `f` reaches that the build had not
+    /// reached goes with its subtree: what `f` shows adds no child to the build. Unkeyed children after `f` take the
+    /// places they would have had without it.
+    pub fn reshow<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, bool) {
+        let (outer, pos) = (self.reshow.replace(Vec::new()), self.pos);
+        let out = f(self);
+        let fresh = std::mem::replace(&mut self.reshow, outer).unwrap_or_default();
+        self.pos = pos;
+        for &id in &fresh {
+            self.children.retain(|&child| child != id);
+            self.rt.remove_subtree(id);
+        }
+        (out, fresh.is_empty())
     }
 
     /// Reconciles an inline child: a node whose content this build creates, through `f`, instead
@@ -500,8 +533,11 @@ impl BuildCx<'_> {
         f: impl FnOnce(&mut E::Local, InlineState, &mut BuildCx<'_>) -> R,
     ) -> R {
         let id = self.node.child(ChildKey::Layer(layer.index(), hash_key(&key)));
-        debug_assert!(!self.layered.contains(&id), "a node shows two layer children with one key");
-        self.layered.push(id);
+        if self.layered.contains(&id) {
+            debug_assert!(self.reshow.is_some(), "a node shows two layer children with one key");
+        } else {
+            self.layered.push(id);
+        }
         let Some(w) = self.rt.windows.get_mut(&self.window) else {
             return f(&mut el.init(self), InlineState::default(), self);
         };
@@ -590,6 +626,7 @@ impl BuildCx<'_> {
             reach,
             text,
             runs: false,
+            reshow: None,
         };
         let slot = boxed.as_any_mut().downcast_mut::<ElementBox<E>>().expect("the element's type was checked");
         let local = match &mut slot.local {
@@ -668,7 +705,7 @@ impl BuildCx<'_> {
         let kept = self.rt.tree.nodes.get(&id).is_some_and(|node| node.inline && node.parent == Some(self.node));
         if kept {
             self.rt.counters.reached += 1;
-            self.children.push(id);
+            self.push_child(id);
         }
         kept
     }
@@ -1156,6 +1193,7 @@ pub(crate) fn build_node(rt: &mut Runtime, id: NodeId) {
         reach: false,
         text: None,
         runs: true,
+        reshow: None,
     };
     let since = cx.rt.store.begin_run();
     let tracking = cx.begin_tracking();
@@ -1225,6 +1263,7 @@ pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &mut dyn std::any
         reach: false,
         text,
         runs: false,
+        reshow: None,
     };
     let since = cx.rt.store.begin_run();
     el.restart(app, &mut cx, state);
@@ -1272,6 +1311,7 @@ fn build_root<R>(
         reach: false,
         text,
         runs: true,
+        reshow: None,
     };
     let since = cx.rt.store.begin_run();
     // Creates the root's `Local` on the first build; the element's own build adds nothing.

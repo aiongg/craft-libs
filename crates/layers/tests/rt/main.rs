@@ -13,12 +13,13 @@ use craft_behavior::IconId;
 use craft_behavior::{EditEvent, SelectionChange};
 use craft_layers::ui::mock::{FakeLayers, take_selection_builds};
 use craft_layers::ui::options::LayersSettings;
-use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
+use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs, take_walks};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, SubRowGroup, SubRows};
 use craft_ui::contract::PlainData;
 use craft_ui_panels::contract::{
-    Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_selections,
+    Act, Entry, Tracked, Ui, View, take_collection_measures, take_edge_cursors, take_row_builds, take_row_items, take_row_measures,
+    take_row_selections,
 };
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
@@ -437,9 +438,9 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 }
 
 /// The bench's add: New Layer clicked again and again. Each new layer goes in above the active one (the last new
-/// layer, at the top) and is selected, so each click runs the new row and the row under it, whose edge line it moves
-/// (the deselect repaints); the frame after a click restarts the new thumbnail's view alone. The same nodes at 20 and
-/// 600 layers.
+/// layer, at the top) and is selected, so each click runs the new row and the row under it, which gains its first edge
+/// line (the deselect repaints); the frame after a click restarts the new thumbnail's view alone. The same nodes at 20
+/// and 600 layers.
 #[test]
 fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
     let mut counts = Vec::new();
@@ -453,8 +454,8 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
             let mut built = take_row_runs();
             let next = h.step_dt(FRAME);
             assert_eq!(h.state().doc.layers.len() as u32, n + 1 + k, "N={n}: click {k} adds one layer");
-            // The row under the new one (the old top row, then the last new layer) runs for its edge line, which now
-            // lies under the new layer; its deselect is a repaint (its selected and active facts are read in paint).
+            // The row under the new one (the old top row, then the last new layer) was the top row, with no edge line
+            // above it: it runs to declare the line that now lies under the new layer. Its deselect is a repaint.
             let under = if k == 0 { layer(1) } else { layer(n + k) };
             let mut expect = vec![layer(n + 1 + k), under];
             built.sort_unstable();
@@ -473,6 +474,62 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_under_it_at_any_length() {
         counts.push(clicks);
     }
     assert_eq!(counts[0], counts[1], "repeated footer clicks run the same nodes at 20 and 600 layers");
+}
+
+#[test]
+fn a_second_add_keeps_the_row_under_whose_line_it_moves_and_records_no_look() {
+    // With Layer 3 selected, each New Layer goes in above the active layer, under Layer 2, and is selected. The second
+    // add moves the line above the first new layer, whose cursor holds, and deselects that layer: its row keeps its node
+    // and shows the unselected look its run recorded beside the selected one. So the add runs the new row alone,
+    // records no look, reaches no other row's view and evaluates at most the two cursors of the lines it moves.
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let third = row(&h, "Layer 3");
+        h.click(&third);
+        let target = h.get_by_label(NEW_LAYER);
+        let _ = click(&mut h, target.clone());
+        let _ = h.step_dt(FRAME);
+        let _ = (take_row_runs(), take_edge_cursors());
+        h.hover(&target);
+        h.press(&target);
+        let pressed = h.last_report();
+        h.release(&target);
+        let released = h.last_report();
+        let next = h.step_dt(FRAME);
+        assert_eq!(h.state().doc.layers.len() as u32, n + 2, "N={n}: two adds");
+        assert_eq!(take_row_runs(), vec![layer(n + 2)], "N={n}: the second add runs the new row alone: {released:?}");
+        for report in [&pressed, &released, &next] {
+            assert_eq!(report.frame.looks, 0, "N={n}: the add records no look: {report:?}");
+        }
+        // Every cursor memo reads the one document value, so the add evaluates the band's; none changes value.
+        let cursors = take_edge_cursors();
+        assert!(cursors <= released.frame.band_rows + 1, "N={n}: the add evaluates at most the band's cursors: {cursors} {released:?}");
+        counts.push((released.frame.runs, released.frame.restarts, released.frame.rounds, released.frame.memo_evals, cursors));
+    }
+    assert_eq!(counts[0], counts[1], "a second add runs and evaluates the same at 20 and 600 layers");
+    println!("runs, restarts, rounds, memo evaluations and cursors of the second add's release: {:?}", counts[0]);
+}
+
+#[test]
+fn rows_scrolled_out_and_back_leave_the_reads_they_had() {
+    // Each band row's lead cell and edge cursor memo live as long as its row: scrolled out, they go with it, and
+    // scrolled back, the rows read what they read before.
+    let mut counts = Vec::new();
+    for n in [100, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 2").rect();
+        let shown = h.driver.runtime.store().registrations();
+        h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 40.0));
+        h.settle();
+        assert!(h.query_by_role_and_label(accesskit::Role::TreeItem, "Layer 2").is_none(), "N={n}: Layer 2 scrolled out");
+        h.wheel_at(first.center(), Vec2::new(0.0, first.height() * 40.0));
+        h.settle();
+        let back = h.driver.runtime.store().registrations();
+        assert_eq!(back, shown, "N={n}: the rows scrolled out and back read what they read before");
+        counts.push(shown);
+    }
+    assert_eq!(counts[0], counts[1], "the reads do not grow with the number of layers");
 }
 
 /// The texts the text engine shaped in a click on `target` (hover, press and release, one step each) and the two
@@ -747,8 +804,8 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_one_round() {
 fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
     // With Layer 2 selected, New Layer's click reaches the panel's handler at event time, and its edit adds a selected
     // layer above Layer 2. That moves the list's order, the two rows' selection and Layer 2's edge line, not the
-    // footer's facts: the round runs the new row and Layer 2's (for its edge line; its deselect is a repaint), restarts
-    // the list's own view, and leaves the panel's and the footer's views kept.
+    // footer's facts: the round runs the new row alone (Layer 2's line keeps its cursor, and its deselect is a
+    // repaint), restarts the list's own view, and leaves the panel's and the footer's views kept.
     let mut costs = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -763,10 +820,9 @@ fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
         let mut built = take_row_runs();
         let (panel, footer) = (take_panel_runs(), take_footer_runs());
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
-        let mut expect = vec![layer(u32::try_from(n + 1).expect("few layers")), layer(2)];
         built.sort_unstable();
-        expect.sort_unstable();
-        assert_eq!(built, expect, "N={n}: the new row and Layer 2's, whose edge line it moves, run once each: {released:?}");
+        let expect = vec![layer(u32::try_from(n + 1).expect("few layers"))];
+        assert_eq!(built, expect, "N={n}: the new row runs once, and Layer 2's, whose edge line it moves, not at all: {released:?}");
         assert_eq!(footer, 0, "N={n}: the footer's facts hold, so its view does not run: {released:?}");
         assert_eq!(panel, 0, "N={n}: the list's own view restarts for its new order; the panel's view does not run: {released:?}");
         assert_eq!(released.frame.rounds, 1, "N={n}: the edit's round alone: {released:?}");
@@ -1490,17 +1546,43 @@ impl CellLayers {
 
     /// Selects `id` alone: writes the facts of the layers that flip and the selection.
     fn select(&mut self, id: u32) {
+        self.set(vec![id], Some(id));
+    }
+
+    /// Selects `ids` with `active` the active layer: writes the facts of the layers that flip and the selection.
+    fn set(&mut self, ids: Vec<u32>, active: Option<u32>) {
         let before = craft_ui_rt::untracked(|| (*self.selection).clone());
-        for old in before.layers.iter().filter(|old| **old != id) {
+        for old in before.layers.iter().filter(|old| !ids.contains(old)) {
             self.cells.get_mut(old).expect("a selected layer").selected.edit(|on| *on = false);
         }
-        if let Some(old) = before.active.filter(|old| *old != id) {
+        if let Some(old) = before.active.filter(|old| Some(*old) != active) {
             self.cells.get_mut(&old).expect("the active layer").active.edit(|on| *on = false);
         }
-        let cell = self.cells.get_mut(&id).expect("a layer");
-        cell.selected.edit(|on| *on = true);
-        cell.active.edit(|on| *on = true);
-        self.selection.edit(|selection| *selection = LayerSelection::new(vec![id], Some(id), LayerPart::Pixels));
+        for id in ids.iter().filter(|id| !before.layers.contains(id)) {
+            self.cells.get_mut(id).expect("a layer").selected.edit(|on| *on = true);
+        }
+        if let Some(id) = active.filter(|id| before.active != Some(*id)) {
+            self.cells.get_mut(&id).expect("a layer").active.edit(|on| *on = true);
+        }
+        self.selection.edit(|selection| *selection = LayerSelection::new(ids, active, LayerPart::Pixels));
+    }
+
+    /// Adds `id` to the selection or takes it out; the active layer stays.
+    fn toggle(&mut self, id: u32) {
+        let (mut ids, active) = craft_ui_rt::untracked(|| (self.selection.layers.clone(), self.selection.active));
+        match ids.iter().position(|held| *held == id) {
+            Some(at) => {
+                ids.remove(at);
+            }
+            None => ids.push(id),
+        }
+        self.set(ids, active);
+    }
+
+    /// Renames `id`: writes its own facts alone.
+    fn rename(&mut self, id: u32, name: impl Into<String>) {
+        let name = name.into();
+        self.cells.get_mut(&id).expect("a layer").info.edit(|info| info.name = name);
     }
 
     /// New Layer: above the active layer, selected.
@@ -1593,8 +1675,32 @@ impl View<CellApp> for CellPanel {
             .blend_rows(false)
             .filter_bar(false)
             .document(0u64)
+            .on_event(cell_apply)
             .show(app, ui);
     }
+}
+
+/// The selection events, as the experiment's v6 glue applies them to its per-layer facts: a `Set` makes its last layer
+/// the active one.
+fn cell_apply(act: &mut Act<'_, CellApp>, event: LayersEvent<u32>) {
+    let tree = &mut act.app.tree;
+    match event {
+        LayersEvent::Select(select) => match select.change {
+            SelectionChange::Set(ids) => {
+                let active = ids.last().copied();
+                tree.set(ids, active);
+            }
+            SelectionChange::Toggle(id) => tree.toggle(id),
+            SelectionChange::Clear => tree.set(Vec::new(), None),
+            _ => {}
+        },
+        LayersEvent::Rename { layer, text, .. } => tree.rename(layer, text),
+        _ => {}
+    }
+}
+
+fn cell_row(h: &Harness<CellApp>, label: &str) -> Target {
+    h.get_by_role_and_label(accesskit::Role::TreeItem, label)
 }
 
 fn cell_panel(n: u32) -> Harness<CellApp> {
@@ -1613,10 +1719,14 @@ fn with_facts_per_layer_an_add_evaluates_the_same_memos_at_any_length() {
     let mut counts = Vec::new();
     for n in [20, 600] {
         let mut h = cell_panel(n);
-        let _ = take_row_runs();
+        let _ = (take_row_runs(), take_edge_cursors());
         h.state_mut().tree.add();
         let added = h.step().last_report();
         let mut built = take_row_runs();
+        // The cursor memos read their own layers' facts: the add evaluates the one of the line it puts under the new
+        // layer, and at most one more.
+        let cursors = take_edge_cursors();
+        assert!(cursors <= 2, "N={n}: the add evaluates at most two cursor memos: {cursors}");
         let mut expect = vec![layer(n + 1), layer(1)];
         built.sort_unstable();
         expect.sort_unstable();
@@ -1680,4 +1790,48 @@ fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after()
     }
     assert_eq!(recorded[0], recorded[1], "the first select records the same at 20 and 600 layers");
     println!("painted, runs and restarts of the first select's press: {:?}", recorded[0]);
+}
+
+#[test]
+fn with_facts_per_layer_a_press_evaluates_the_selection_memos_of_the_rows_it_flips_alone() {
+    // The list's own lead is one cell per band row and the app's lead is each layer's active fact, which each row asks
+    // of its own layer: a press evaluates the selection memos of the rows whose selected or lead fact flips, and no
+    // other, at any length. The first press flips the app's lead row (Layer 1, which stops following it) and the
+    // pressed row alone.
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = cell_panel(n);
+        let mut per = Vec::new();
+        for (label, mods, flipped) in [("Layer 5", Mods::NONE, 2), ("Layer 7", Mods::SHIFT, 3), ("Layer 2", Mods::CMD, 2)] {
+            let target = cell_row(&h, label);
+            h.hover(&target);
+            let _ = take_row_selections();
+            h.hold(mods);
+            h.press(&target);
+            h.release(&target);
+            h.hold(Mods::NONE);
+            let evaluated = take_row_selections();
+            assert_eq!(evaluated.len(), flipped, "N={n}: {label} with {mods:?} evaluates the memos of the {flipped} rows it flips: {evaluated:?}");
+            per.push((evaluated.len(), evaluated.iter().map(|(_, count)| count).sum::<u32>()));
+        }
+        let mut chosen = craft_ui_rt::untracked(|| h.state().tree.selection.layers.clone());
+        chosen.sort_unstable();
+        assert_eq!(chosen, vec![2, 5, 6, 7], "N={n}: the presses select Layer 5, extend to Layer 7, then add Layer 2");
+        counts.push(per);
+    }
+    assert_eq!(counts[0], counts[1], "a press evaluates the same memos at 20 and 600 layers");
+}
+
+#[test]
+fn with_facts_per_layer_a_rename_walks_nothing() {
+    // The walk reads the order and the rows' tree facts, never a name (the list asks a row's name when it needs it: a
+    // rename's draft, a drag's badge): a rename evaluates no order.
+    for n in [20u32, 600] {
+        let mut h = cell_panel(n);
+        let _ = take_walks();
+        h.state_mut().tree.rename(9, "Zeta");
+        let renamed = h.step().last_report();
+        assert_eq!(take_walks(), 0, "N={n}: the rename walks nothing: {renamed:?}");
+        let _ = cell_row(&h, "Zeta");
+    }
 }
