@@ -98,6 +98,10 @@ bitflags! {
         /// it that senses a drag, with its start. Released within slop it is the shape's click. Declared with `CLICK`,
         /// without `DRAG`.
         const PASSES_DRAG = 131072;
+        /// A part of an item of a collection whose every press phase is the collection's: the press goes on to the
+        /// collection at the `Down`, and the part's own component takes none of its phases, so its release runs
+        /// nothing in the item (a row's edge band, `EDGE_BAND`).
+        const HANDED_ON = 262144;
     }
 }
 

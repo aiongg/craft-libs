@@ -1427,6 +1427,14 @@ impl ComponentNode {
             return;
         }
         DescendantWatch::note(kept, cx, p, part);
+        // A part whose phases are its collection's (`Sense::HANDED_ON`): the watch above took them, and this node
+        // queues none, so the release marks nothing here.
+        if kept.sense_of(part).contains(Sense::HANDED_ON) {
+            if matches!(p.gesture, Gesture::Up { .. } | Gesture::Cancel(_)) {
+                kept.press = None;
+            }
+            return;
+        }
         if super::sweep::on_pointer(self.tag, kept, cx, p) {
             return;
         }

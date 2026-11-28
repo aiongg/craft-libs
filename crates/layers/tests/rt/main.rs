@@ -1317,11 +1317,11 @@ fn the_line_band_takes_an_alt_press_on_either_side_of_the_line_and_over_the_rows
             assert_eq!(clipped(&h, upper), clip, "N={n}: an Alt click at ({x}, line {dy:+}) clips or releases Layer {upper}");
             assert_eq!(selected(&h), before, "N={n}: an Alt click at ({x}, line {dy:+}) picks no row");
             // The edge press is reported at the press: its clip runs the two rows it changes, and the press itself runs
-            // no row of its own (the lower row runs once, for its cursor). The release is the band part's: it is queued
-            // on the lower row's node and runs that row once more.
+            // no row of its own (the lower row runs once, for its cursor). The band's phases are the collection's
+            // (`Sense::HANDED_ON`), so the release runs no row.
             pressed.sort_unstable();
             assert_eq!(pressed, expect, "N={n}: an Alt press at ({x}, line {dy:+}) runs the rows its clip changes, once each");
-            assert_eq!(released, vec![layer(lower)], "N={n}: the release at ({x}, line {dy:+}) runs the lower row alone");
+            assert_eq!(released, Vec::<u64>::new(), "N={n}: the release at ({x}, line {dy:+}) runs no row");
         }
     }
 }
@@ -1364,11 +1364,9 @@ fn a_clip_runs_only_the_clipped_row_and_the_row_under_its_line() {
         assert!(clipped(&h, upper), "N={n}: the Alt click clips Layer {upper}");
         let mut ran = take_row_runs();
         ran.sort_unstable();
-        // The lower row runs again at the release, which the band part's node takes (see the line band trial).
-        ran.dedup();
         let mut expect = vec![layer(upper), layer(lower)];
         expect.sort_unstable();
-        assert_eq!(ran, expect, "N={n}: the clip runs the clipped layer's row and the row under its line");
+        assert_eq!(ran, expect, "N={n}: the clip runs the clipped layer's row and the row under its line, once each");
         counts.push(ran.len());
     }
     assert_eq!(counts[0], counts[1], "a clip runs the same rows at 20 and 600 layers");

@@ -855,7 +855,7 @@ impl ListRow<'_> {
         for (at, shape) in EdgeBand::rects(rect, cut).into_iter().enumerate() {
             let _ = cx
                 .part(EDGE_BAND.at(at as u64), shape)
-                .sense(Sense::CLICK)
+                .sense(Sense::CLICK | Sense::HANDED_ON)
                 .only_with(ModClaims::NONE.with(band.mods))
                 .cursor(band.cursor.clone())
                 .over()
