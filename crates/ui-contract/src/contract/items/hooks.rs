@@ -229,10 +229,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Some(Rc::new(Rows { rects, offset: view.offset, view: view.rect }))
     }
 
-    /// The header's parts, the edge band and the member rows' parts. The rows' scroll bar is the rows view's.
+    /// The header's parts and the member rows' parts. The rows' scroll bar is the rows view's; the edge bands are their
+    /// own node over the band rows (`edge.rs`).
     fn parts(&mut self, comp: &mut C, _: Rect, pcx: &mut PartsCx<'_, C>) {
         self.header.parts(pcx, self.offset_x as f32);
-        self.edge_parts(comp, pcx);
         self.row_parts(pcx);
         self.notch = comp.items().wheel_notch(pcx.tokens.typography.body.line_height);
     }
@@ -280,7 +280,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             self.reveal_with(&layout, lead);
         }
         // A press lands on the rows the user saw: the rows view's kept offset, which only layout moves.
-        self.edge_step(cx);
         self.presses_in_order(comp, cx, &props, &layout, at);
         if props.select_under_drag {
             self.drag_select(comp, cx, &layout, at);
@@ -458,6 +457,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
         let (on_model, mut offset_cell) = (self.model.is_some(), None);
+        // The edge bands of the band rows, shown after them as their own node: the run reads no modifier and runs no
+        // edge test.
+        let edges = self.edge_rows(&*layout, &order, Rect::from_min_size(view.content_origin(), extent));
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -705,6 +707,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                         ui.flow.reveal = Some(at);
                     }
                     place_rows(ui, Some(facts));
+                    if let Some(edges) = edges {
+                        edges.show(ui);
+                    }
                     if let Some((mark, preview)) = &drop_mark {
                         let draw = ui.draw();
                         let canvas = draw.canvas();

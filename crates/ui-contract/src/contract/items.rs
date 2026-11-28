@@ -99,7 +99,7 @@ mod lead;
 mod measure;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use measure::counts::{take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_widest_runs};
+pub use measure::counts::{take_collection_measures, take_edge_runs, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_widest_runs};
 pub(crate) use measure::report_cell_width;
 mod members;
 pub use members::item_node;
@@ -124,8 +124,6 @@ pub(super) struct Rows<K> {
 }
 
 const SECTION: craft_behavior::PartKey = craft_behavior::PartKey::new("section");
-/// The band of the line between two rows that an edge press takes (`Collection::edge_press`).
-const EDGE: craft_behavior::PartKey = craft_behavior::PartKey::new("items_edge");
 /// The sub-node of a toggle cell of an item row; the index is the hash of the row's key and the column.
 const TOGGLE_CELL: craft_behavior::PartKey = craft_behavior::PartKey::new("toggle_cell");
 /// The hover-only part over an item row's rect; the index is the hash of the row's key. The parts under the pointer
@@ -325,8 +323,6 @@ pub(super) struct ItemsHooks<'s, 'r, C: Collection> {
     page_reveal: Option<usize>,
     /// The row this pass scrolls into view, placed before the rows are built (`place_reveal`).
     revealing: Option<usize>,
-    /// The rows above and below each edge-press band declared this run, by the band's part index.
-    edges: Vec<(C::Key, C::Key)>,
     /// The item rows that declare their `ROW` part this pass: the hash of the row's key, the row and its rect in the
     /// rows' view.
     row_parts: Vec<(u64, usize, Rect)>,
@@ -409,7 +405,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             revealing: None,
             lead_at_read: None,
             renaming_at_read: None,
-            edges: Vec::new(),
             row_parts: Vec::new(),
             member_looks: Vec::new(),
             sub_nodes: Vec::new(),

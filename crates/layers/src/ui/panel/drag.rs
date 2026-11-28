@@ -7,6 +7,7 @@ use craft_ui::contract::{DropAt, ListDrag, ReorderMove};
 use std::sync::Arc;
 
 use super::LayersPanelCommands;
+use super::body::RowsModel;
 use super::events::{LayerDrop, LayerMove, LayerPosition, LayersEvent, MaskMove, RowTransfer, SubRowMove};
 use crate::ui::tree::{LayerKind, LayerRowKey, LayerTree, SubRowGroup};
 
@@ -251,20 +252,14 @@ pub(super) fn part_drop_event<K: Clone + PartialEq>(
     Some(LayersEvent::Drop(EditEvent::set(Mixed::Mixed, drop, label, None)))
 }
 
-/// The cursor of the line between the rows `above` and `below` while Alt is held, where a click there clips the upper
-/// layer to the lower or releases it: both are layers of one parent, next to each other in its stack, so the line is
-/// not inside an open group, under a group's last layer or across layers a filter hides. `None` elsewhere.
-pub(super) fn clip_cursor<T: LayerTree>(tree: &T, above: &LayerRowKey<T::Id>, below: &LayerRowKey<T::Id>) -> Option<Cursor> {
-    let (LayerRowKey::Layer(upper), LayerRowKey::Layer(lower)) = (above, below) else { return None };
-    let parent = tree.parent(upper);
-    if tree.parent(lower) != parent {
-        return None;
-    }
-    let siblings = tree.children(parent.as_ref());
-    let at = siblings.iter().position(|id| id == upper)?;
-    if siblings.get(at + 1) != Some(lower) {
-        return None;
-    }
+/// The cursor of the line under row `above` of the display order `rows` while Alt is held, where a click there clips
+/// the upper layer to the one below it or releases it: the walk marked the row as stacked on the next one (a layer
+/// whose next sibling follows it), so the line is not inside an open group, under a group's last layer, beside a
+/// sub-row or across layers a filter hides. `None` elsewhere. It walks no siblings: a document write costs one
+/// `info` per line in the band.
+pub(super) fn clip_cursor<T: LayerTree>(tree: &T, rows: &RowsModel<T::Id>, above: usize) -> Option<Cursor> {
+    let row = rows.rows.get(above).filter(|row| row.stacked)?;
+    let LayerRowKey::Layer(upper) = &row.key else { return None };
     let icon = if tree.info(upper).clipped { "clip_release" } else { "clip_below" };
     Some(Cursor::Painted(PaintedCursor::tool(IconId::new(icon), craft_ui_rt::Vec2::from(CLIP_HOTSPOT), None)))
 }

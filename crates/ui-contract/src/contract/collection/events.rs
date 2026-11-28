@@ -258,7 +258,7 @@ pub enum CollectionEvent<K, E> {
     /// The user asked for an item's context menu.
     ContextMenu(ContextMenuRequest<K>),
     /// A click on the line between two adjacent rows, with the modifiers of the collection's edge press
-    /// (`Collection::edge_press`). Neither row is picked.
+    /// (`ListModel::edge_press`). Neither row is picked.
     #[non_exhaustive]
     EdgePressed {
         /// The row above the line.

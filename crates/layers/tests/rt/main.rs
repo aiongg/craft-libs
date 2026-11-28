@@ -13,6 +13,7 @@ use craft_behavior::{EditEvent, SelectionChange};
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
+use craft_ui_panels::contract::take_edge_runs;
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
 use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
@@ -111,6 +112,7 @@ fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
             }
         }
         LayersEvent::Rename { layer, text, .. } => doc.edit(|tree| tree.layer_mut(layer).info.name = text),
+        LayersEvent::ClipLine { upper, release } => doc.edit(|tree| tree.layer_mut(upper).info.clipped = !release),
         LayersEvent::Footer(LayersFooterAction::NewLayer { .. }) => doc.edit(|tree| {
             let id = tree.layers.len() + 1;
             let info = craft_layers::ui::tree::LayerInfo::new(format!("Layer {id}"), craft_layers::ui::tree::LayerKind::Pixel);
@@ -1096,4 +1098,105 @@ fn a_shift_click_and_a_cmd_click_run_only_the_rows_whose_selection_or_lead_flipp
         counts.push((shift, cmd, plain));
     }
     assert_eq!(counts[0], counts[1], "the clicks run the same rows the same number of times at 20 and 600 layers");
+}
+
+/// The line between the rows `a` and `b`, which lie next to each other: the layer of the row above it, the layer of
+/// the row below it, and a point on the line's band (just inside the lower row, in the rows' name area).
+fn line(h: &Harness<App>, a: &str, b: &str) -> (u32, u32, Pos2) {
+    let id = |label: &str| label.trim_start_matches("Layer ").parse::<u32>().expect("a layer row's label");
+    let (ra, rb) = (row(h, a).rect(), row(h, b).rect());
+    let ((upper, upper_id), (lower, lower_id)) = if ra.top() < rb.top() { ((ra, id(a)), (rb, id(b))) } else { ((rb, id(b)), (ra, id(a))) };
+    assert!((upper.bottom() - lower.top()).abs() < 0.5, "the rows lie next to each other: {upper:?} {lower:?}");
+    (upper_id, lower_id, Pos2::new(upper.center().x, lower.top() + 1.0))
+}
+
+fn clipped(h: &Harness<App>, id: u32) -> bool {
+    h.state().doc.layers.iter().find(|layer| layer.id == id).is_some_and(|layer| layer.info.clipped)
+}
+
+fn edge_runs() -> u32 {
+    take_edge_runs().iter().map(|(_, runs)| runs).sum()
+}
+
+#[test]
+fn an_alt_click_on_the_line_between_two_layers_clips_the_upper_and_a_plain_click_selects_the_row() {
+    // The edge bands are their own node over the band rows, and take hits only while Alt is held.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let (upper, lower, point) = line(&h, "Layer 3", "Layer 4");
+        let before = selected(&h);
+        h.hold(Mods::ALT);
+        h.click_at(point);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert!(clipped(&h, upper), "N={n}: the Alt click on the line clips the upper layer");
+        assert_eq!(selected(&h), before, "N={n}: the Alt click picks no row");
+        h.click_at(point);
+        h.settle();
+        assert!(clipped(&h, upper), "N={n}: a plain click on the line clips nothing");
+        assert_eq!(selected(&h), vec![lower], "N={n}: a plain click on the line selects the row under the pointer");
+        h.hold(Mods::ALT);
+        h.click_at(point);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert!(!clipped(&h, upper), "N={n}: a second Alt click on the line releases the upper layer");
+    }
+}
+
+#[test]
+fn a_modifier_change_over_the_line_runs_no_node_and_shows_the_clip_cursor_only_under_alt() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let (_, _, point) = line(&h, "Layer 3", "Layer 4");
+        h.hover(&Target::area(Rect::from_center_size(point, Vec2::splat(1.0))));
+        h.settle();
+        let plain = h.cursor_icon();
+        assert_ne!(plain, craft_ui_rt::Cursor::Hidden, "N={n}: with no modifier the row's cursor shows");
+        let _ = (take_row_runs(), edge_runs());
+        for mods in [Mods::ALT, Mods::NONE, Mods::ALT, Mods::SHIFT, Mods::NONE] {
+            h.send(Input::Modifiers(mods));
+            let changed = h.last_report();
+            assert_eq!((changed.frame.runs, changed.frame.scopes), (0, 0), "N={n}: a change to {mods:?} runs no node: {changed:?}");
+            assert_eq!((take_row_runs(), edge_runs()), (Vec::new(), 0), "N={n}: a change to {mods:?} runs no row and no edge node");
+            // The clip cursor is painted at the pointer: the platform's cursor under it is hidden.
+            let expected = if mods == Mods::ALT { craft_ui_rt::Cursor::Hidden } else { plain };
+            assert_eq!(h.cursor_icon(), expected, "N={n}: with {mods:?} the line shows the clip cursor only under Alt");
+        }
+    }
+}
+
+#[test]
+fn the_edge_node_runs_only_when_its_lines_or_their_clip_state_change() {
+    // A collection run whose band rows hold keeps the edge node; a document write evaluates its test memo and runs it
+    // only when a line's cursor changed.
+    let mut counts = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let (upper, _, point) = line(&h, "Layer 6", "Layer 7");
+        let _ = edge_runs();
+        h.click(&row(&h, "Layer 4"));
+        h.settle();
+        assert_eq!(edge_runs(), 0, "N={n}: a select runs no edge node");
+        h.key_press(Key::F2);
+        let opened = h.last_report();
+        h.settle();
+        h.key_press(Key::Escape);
+        let ended = h.last_report();
+        h.settle();
+        assert!(opened.frame.band_rows + ended.frame.band_rows > 0, "N={n}: the rename's start and end run the list: {opened:?} {ended:?}");
+        assert_eq!(edge_runs(), 0, "N={n}: a list run whose band rows hold runs no edge node");
+        let eye = h.get_by_label("Visibility Layer 3");
+        h.click(&eye);
+        h.settle();
+        assert_eq!(edge_runs(), 0, "N={n}: an eye toggle runs no edge node");
+        h.hold(Mods::ALT);
+        h.click_at(point);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert!(clipped(&h, upper), "N={n}: the Alt click clips Layer {upper}");
+        let clip = edge_runs();
+        assert_eq!(clip, 1, "N={n}: a clip changes one line's cursor and runs the edge node once");
+        counts.push(clip);
+    }
+    assert_eq!(counts[0], counts[1], "the edge node runs the same at 20 and 600 layers");
 }

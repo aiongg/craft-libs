@@ -331,6 +331,21 @@ type SelectedFn<K> = Rc<dyn Fn(&dyn Any, &K) -> bool>;
 type RowFn<K> = Rc<dyn for<'u, 'a, 'c> Fn(&dyn Any, &mut RowUi<'u, 'a, 'c, K>)>;
 type LeadFn<K> = Rc<dyn Fn(&dyn Any) -> Option<K>>;
 type ToggleFn<K> = Rc<dyn Fn(&dyn Any, &K, &ColumnKey) -> bool>;
+/// The edge press's test over the app and the order, for the line between rows `above` and `above + 1`.
+pub(crate) type EdgeTest<K> = Rc<dyn Fn(&dyn Any, &dyn RowOrder<K>, usize, usize) -> Option<craft_behavior::Cursor>>;
+
+/// The edge press of a collection on the model (`ListModel::edge_press`): the modifiers it takes the line under and
+/// its test.
+pub(crate) struct EdgeRule<K> {
+    pub(crate) mods: Mods,
+    pub(crate) test: EdgeTest<K>,
+}
+
+impl<K> Clone for EdgeRule<K> {
+    fn clone(&self) -> Self {
+        EdgeRule { mods: self.mods, test: Rc::clone(&self.test) }
+    }
+}
 
 /// The closures of a collection on the model, over the app behind `dyn Any`; the typed setters check the app's type.
 pub(crate) struct ModelFns<K> {
@@ -340,6 +355,7 @@ pub(crate) struct ModelFns<K> {
     pub(crate) lead: Option<LeadFn<K>>,
     pub(crate) toggled: Option<ToggleFn<K>>,
     pub(crate) toggle_enabled: Option<ToggleFn<K>>,
+    pub(crate) edge: Option<EdgeRule<K>>,
 }
 
 impl<K> Clone for ModelFns<K> {
@@ -351,13 +367,14 @@ impl<K> Clone for ModelFns<K> {
             lead: self.lead.clone(),
             toggled: self.toggled.clone(),
             toggle_enabled: self.toggle_enabled.clone(),
+            edge: self.edge.clone(),
         }
     }
 }
 
 impl<K> Default for ModelFns<K> {
     fn default() -> Self {
-        ModelFns { keys: None, selected: None, row: None, lead: None, toggled: None, toggle_enabled: None }
+        ModelFns { keys: None, selected: None, row: None, lead: None, toggled: None, toggle_enabled: None, edge: None }
     }
 }
 
@@ -366,11 +383,12 @@ struct Lent<K> {
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
     order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, KeysFn<K>) -> MemoCell<Order<K>>,
     follow: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Option<K>>>, LeadFn<K>) -> MemoCell<Option<K>>,
+    edges: fn(&mut Ui<'_, '_>, &dyn Any, Rect, super::edge::EdgeRows<K>),
 }
 
 impl<K> Clone for Lent<K> {
     fn clone(&self) -> Self {
-        Lent { place: self.place, order: self.order, follow: self.follow }
+        Lent { place: self.place, order: self.order, follow: self.follow, edges: self.edges }
     }
 }
 
@@ -416,14 +434,14 @@ impl<K> std::fmt::Debug for ListModel<K> {
 }
 
 /// The app the host lends, as `A`.
-fn lent<A: 'static>(app: &dyn Any) -> &A {
+pub(super) fn lent<A: 'static>(app: &dyn Any) -> &A {
     app.downcast_ref::<A>()
         .unwrap_or_else(|| panic!("a collection's model reads the app as {}, but the host lends another", std::any::type_name::<A>()))
 }
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     fn lend<A: 'static>(&mut self) {
-        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K>, follow: lead_memo::<A, K> });
+        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K>, follow: lead_memo::<A, K>, edges: super::edge::place_edges::<A, K> });
     }
 
     /// The rows' keys in display order (an `ItemSource`, compared by value): the collection reconciles its rows when
@@ -465,6 +483,28 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     pub fn toggle_enabled<A: 'static>(&mut self, enabled: impl Fn(&A, &K, &ColumnKey) -> bool + 'static) {
         self.lend::<A>();
         self.fns.toggle_enabled = Some(Rc::new(move |app: &dyn Any, key: &K, column: &ColumnKey| enabled(lent::<A>(app), key, column)));
+    }
+
+    /// While exactly `mods` are held, the line between two adjacent rows that `test` gives a cursor for is a target of
+    /// its own (Photoshop's Alt-click between two layers clips the upper one): the band around the line shows the
+    /// cursor and a click there reports `CollectionEvent::EdgePressed`, picking neither row. `test` reads the app and
+    /// the order `keys` gave (of type `O`) and names the rows above and below the line by their place in it. The bands
+    /// are their own node over the band rows, which runs when the rows in the band or what `test` read change; the
+    /// collection's run reads neither the modifiers nor the test, and the node keeps its cursors while what `test` read
+    /// holds, so `test` depends on nothing else. A toggle cell keeps its press.
+    pub fn edge_press<A: 'static, O: 'static>(
+        &mut self,
+        mods: Mods,
+        test: impl Fn(&A, &O, usize, usize) -> Option<craft_behavior::Cursor> + 'static,
+    ) {
+        self.lend::<A>();
+        let test = move |app: &dyn Any, order: &dyn RowOrder<K>, above: usize, below: usize| {
+            let order = order.as_any().downcast_ref::<O>().unwrap_or_else(|| {
+                panic!("a collection's edge press reads its order as {}, but its keys give another", std::any::type_name::<O>())
+            });
+            test(lent::<A>(app), order, above, below)
+        };
+        self.fns.edge = Some(EdgeRule { mods, test: Rc::new(test) });
     }
 
     /// What the rows show besides the app's data (a panel's look settings): handed to `row` (`RowUi::row_input`), and
@@ -574,6 +614,8 @@ pub(crate) struct TypedFns<K> {
     pub(crate) report: ReportFn<K>,
     /// The call that reports a rename's end at event time and ends the rename.
     pub(crate) end_rename: EndRenameFn<K>,
+    /// The call that reports a click on an edge band (`CollectionEvent::EdgePressed`).
+    pub(crate) edge: super::edge::EdgePressFn<K>,
 }
 
 impl<K> Clone for TypedFns<K> {
@@ -587,7 +629,7 @@ impl<K> Copy for TypedFns<K> {}
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> TypedFns<K> {
     /// The calls of a collection whose items report events of type `E`.
     pub(crate) fn of<E: 'static>() -> Self {
-        TypedFns { report: report_item::<K, E>, end_rename: end_rename::<K, E> }
+        TypedFns { report: report_item::<K, E>, end_rename: end_rename::<K, E>, edge: super::edge::edge_pressed::<K, E> }
     }
 }
 
@@ -634,6 +676,8 @@ pub(crate) struct ModelRun<K> {
     pub(crate) shared: Option<Rc<ModelShared<K>>>,
     pub(crate) order: Arc<dyn RowOrder<K>>,
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
+    /// Shows the edge bands' node, typed over the lent app (`ListModel::edge_press`).
+    pub(crate) edges: fn(&mut Ui<'_, '_>, &dyn Any, Rect, super::edge::EdgeRows<K>),
     inputs: RowInputs,
     /// The lead as the input calls left it, for the run's own steps (the rename key, a reveal).
     pub(crate) lead: Option<K>,
@@ -747,7 +791,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 }
             }
         };
-        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, rename_ask, reads_focus }
+        ModelRun { shared, order, place: lent.place, edges: lent.edges, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, rename_ask, reads_focus }
     }
 
     /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.

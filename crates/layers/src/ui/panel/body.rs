@@ -113,6 +113,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let selected_tree = tree.clone();
     let lead_tree = tree.clone();
     let toggled_tree = tree.clone();
+    let edge_tree = tree.clone();
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
         .tree(true)
@@ -139,7 +140,9 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .takes_drop(DropKind::new(DropPlace::Onto, move |drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
             accepts_part_drop(cx.tree(), list_id, drag, at)
         }))
-        .edge_press(Mods::ALT, |above: &LayerRowKey<T::Id>, below: &LayerRowKey<T::Id>| clip_cursor(cx.tree(), above, below));
+        // The edge bands are their own node, which reads the clip state through the app: a document write runs it only
+        // when a line's cursor changes.
+        .edge_press(Mods::ALT, move |app: &A, rows: &RowsModel<T::Id>, above: usize, _below: usize| clip_cursor(edge_tree(app), rows, above));
     if let Some(drops) = cx.drops {
         list = drops.kinds(list, &host_place);
     }
