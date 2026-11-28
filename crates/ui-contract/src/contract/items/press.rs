@@ -639,6 +639,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                     mode: props.select,
                     beside_current: props.picks_beside_current,
                     allow_empty: props.allow_empty,
+                    marquee: props.marquee,
                     arrows_select: props.arrows_select,
                     arrows_wrap: props.arrows_wrap,
                     space: props.space,

@@ -445,9 +445,9 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
         self.fns.row = Some(Rc::new(move |app: &dyn Any, ui: &mut RowUi<'_, '_, '_, K>| row(lent::<A>(app), ui)));
     }
 
-    /// The app's active item, which is the collection's lead (Layers' active layer): read in a memo of the collection's
-    /// node, as the keys are, so a change flips the old and the new lead row alone. A key that moves the lead reports
-    /// `LeadMoved` and the app moves its active item.
+    /// The app's active item (Layers' active layer): the collection's lead until its input moves the lead, and again
+    /// once the row the input moved it to leaves the order. Read in a memo of the collection's node, as the keys are,
+    /// so a change flips the old and the new lead row alone. A key that moves the lead reports `LeadMoved`.
     pub fn lead<A: 'static>(&mut self, lead: impl Fn(&A) -> Option<K> + 'static) {
         self.lend::<A>();
         self.fns.lead = Some(Rc::new(move |app: &dyn Any| lead(lent::<A>(app))));
@@ -483,10 +483,12 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
 /// The interaction state of a collection on the model: the lead, in cells of its node that the band rows' memos read
 /// (a lead move flips the old and the new lead row alone), and the anchor of range picks, which no row reads.
 pub(crate) struct ListState<K> {
-    /// The lead the list's input moved, with the app's lead (`ListModel::lead`) as it was then.
-    pub(crate) lead: State<Option<OwnLead<K>>>,
-    /// The memo of the app's lead (`ListModel::lead`). The lead follows it whenever it moves; in between, the list's
-    /// input moves the lead on its own (a Cmd click on a row that leaves the active item where it is).
+    /// The lead the list's input moved. It stays where the input put it while its row is in the order, whatever the app
+    /// selects (a Cmd click that leaves the active item where it is, a duplicate that makes the copy active), as the
+    /// bridge's lead does.
+    pub(crate) lead: State<Option<K>>,
+    /// The memo of the app's lead (`ListModel::lead`): the lead while the input has moved none, or after the row it
+    /// moved left the order.
     pub(crate) follow: Cell<Option<MemoCell<Option<K>>>>,
     pub(crate) anchor: RefCell<Option<K>>,
     /// The collection node's focus, which the lead shows only with, for a collection that takes focus on press.
@@ -520,29 +522,10 @@ pub(crate) struct ListState<K> {
     pub(crate) rename_seen: Cell<u64>,
 }
 
-/// The lead the list's input moved (`key`), and the version of the app's lead memo then (`app`; 0 when the app gives
-/// no lead).
-#[derive(Clone, PartialEq)]
-pub(crate) struct OwnLead<K> {
-    pub(crate) key: K,
-    pub(crate) app: u64,
-}
-
-/// The lead: the list's own while the app's lead has not moved since the list moved its own, else the app's. `app` is
-/// the app's lead and its memo's version.
-fn lead_of<K: Clone>(own: Option<&OwnLead<K>>, app: Option<(&Option<K>, u64)>) -> Option<K> {
-    match (own, app) {
-        (Some(own), Some((_, version))) if own.app == version => Some(own.key.clone()),
-        (Some(own), None) => Some(own.key.clone()),
-        (_, app) => app.and_then(|(lead, _)| lead.clone()),
-    }
-}
-
 impl<K: Clone + 'static> ListState<K> {
-    /// The lead now, read with no tracking (the input calls, a run's own steps).
+    /// The lead now, read with no tracking (the input calls, a run's own steps): the list's own, else the app's.
     pub(crate) fn lead_now(&self, store: &craft_ui_rt::Store) -> Option<K> {
-        let app = self.follow.get().map(|follow| (store.peek(follow.state()), follow.state().version(store)));
-        lead_of(store.peek(self.lead).as_ref(), app)
+        store.peek(self.lead).clone().or_else(|| self.follow.get().and_then(|follow| store.peek(follow.state()).clone()))
     }
 
     /// Asks the collection's next run to rename the row `key` (a double click on its name).
@@ -551,23 +534,24 @@ impl<K: Clone + 'static> ListState<K> {
         self.rename_asks.update(store, |count| *count += 1);
     }
 
-    /// The list's input moves the lead to `key`, until the app's lead moves.
+    /// The list's input moves the lead to `key`.
     pub(crate) fn move_lead(&self, store: &mut craft_ui_rt::Store, key: K)
     where
         K: PartialEq,
     {
-        let app = self.follow.get().map_or(0, |follow| follow.state().version(store));
-        self.lead.set_if_changed(store, Some(OwnLead { key, app }));
+        self.lead.set_if_changed(store, Some(key));
     }
 
-    /// Whether `key` is the lead, read in a memo: it runs again when the list's own lead or the app's lead moves.
+    /// Whether `key` is the lead, read in a memo: it runs again when the list's own lead moves, and while the input has
+    /// moved none, when the app's lead moves.
     fn is_lead(&self, cx: &mut MemoCx<'_>, key: &K) -> bool
     where
         K: PartialEq,
     {
-        let own = self.lead.get(cx);
-        let app = self.follow.get().map(|follow| (follow.get(cx), follow.state().read_version(cx)));
-        lead_of(own.as_ref(), app.as_ref().map(|(lead, version)| (lead, *version))).as_ref() == Some(key)
+        match self.lead.get(cx) {
+            Some(own) => own == *key,
+            None => self.follow.get().is_some_and(|follow| follow.get(cx).as_ref() == Some(key)),
+        }
     }
 }
 
@@ -679,7 +663,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let (mut lead_now, mut reveal, mut rename_ended, mut rename_ask) = (None, None, false, None);
         let (shared, order) = match at {
             RunAt::Node(cx, handlers) => {
-                let lead = cx.slot("craft-list-lead", || None::<OwnLead<K>>);
+                let lead = cx.slot("craft-list-lead", || None::<K>);
                 let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
                 let renames_ended = cx.slot("craft-list-renames-ended", || 0_u64);
                 let rename_asks = cx.slot("craft-list-rename-asks", || 0_u64);
@@ -726,7 +710,6 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 shared.state.follow.set(follow);
                 let node = cx.node();
                 shared.state.focused.set(if reads_focus { cx.interaction_fact_cell(node, InteractFact::Focused) } else { None });
-                lead_now = shared.state.lead_now(cx.runtime().store());
                 let count = reveal_count.get(&mut *cx);
                 if shared.state.reveal_seen.replace(count) != count {
                     reveal = shared.state.reveal_key.borrow_mut().take();
@@ -744,7 +727,14 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                     holder.set(&mut *cx, Some(cell));
                 }
                 shared.order.set(Some(cell));
-                (Some(shared), cell.get(&mut *cx).0)
+                let order = cell.get(&mut *cx).0;
+                // The row the input moved the lead to left the order: the app's lead takes over, as the bridge's lead
+                // moves to the host's current item.
+                if cx.peek_state(lead).as_ref().is_some_and(|own| order.index_of(own).is_none()) {
+                    lead.set(&mut *cx, None);
+                }
+                lead_now = shared.state.lead_now(cx.runtime().store());
+                (Some(shared), order)
             }
             RunAt::Measuring(cx, node) => {
                 let held =

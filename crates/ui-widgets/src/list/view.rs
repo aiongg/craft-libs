@@ -265,7 +265,7 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
-    /// The app's active item, which the list's lead follows (Layers' active layer).
+    /// The app's active item (Layers' active layer): the list's lead until the list's input moves the lead.
     #[must_use]
     pub fn lead<A: 'static>(mut self, lead: impl Fn(&A) -> Option<K> + 'static) -> Self {
         self.model.get_or_insert_default().lead(lead);

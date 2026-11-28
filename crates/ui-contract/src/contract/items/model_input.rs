@@ -100,6 +100,7 @@ pub(crate) struct KeyProps {
     pub(crate) mode: SelectMode,
     pub(crate) beside_current: bool,
     pub(crate) allow_empty: bool,
+    pub(crate) marquee: bool,
     pub(crate) arrows_select: bool,
     pub(crate) arrows_wrap: bool,
     pub(crate) space: SpaceAction,
@@ -128,13 +129,19 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         if self.mirrored { Pos2::new(self.rows.width() - local.x, local.y) } else { local }
     }
 
-    /// The row under `point` (node coordinates) at scroll `offset` that takes a press.
-    fn hit(&self, point: Pos2, offset: Vec2) -> Option<usize> {
-        if !self.rows.contains(point) {
+    /// What a primary press at `point` (node coordinates) at scroll `offset` is on: a row that takes it, a section
+    /// row (which takes no press here), or the empty space, which a disabled row counts as. A press above the rows
+    /// (on the header) is on neither.
+    fn hit(&self, point: Pos2, offset: Vec2) -> Option<Hit> {
+        if self.local(point).y < 0.0 {
             return None;
         }
-        let at = self.layout.hit(self.local(point), ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) })?;
-        (self.order.enabled(at) && !self.order.is_section(at) && self.layout.shown(at)).then_some(at)
+        let at = self.rows.contains(point).then(|| self.layout.hit(self.local(point), ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) }));
+        Some(match at.flatten().filter(|&at| self.order.enabled(at) && self.layout.shown(at)) {
+            Some(at) if self.order.is_section(at) => Hit::Section,
+            Some(at) => Hit::Row(at),
+            None => Hit::Empty,
+        })
     }
 
     /// Whether `point` (node coordinates) at scroll `offset` lies in the rename column.
@@ -206,6 +213,42 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
     }
 }
 
+/// What a press on the rows is on (`Press::hit`).
+enum Hit {
+    Row(usize),
+    Section,
+    Empty,
+}
+
+impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
+    /// What a primary press on the empty space with `mods` makes, with the app, as the bridge's press does: a double
+    /// click reports `EmptyActivated`, and a press that may empty the selection clears it when it holds a row. A
+    /// modified press under a marquee starts the marquee instead.
+    fn press_empty(
+        shared: &ModelShared<K>,
+        fallback: &Arc<dyn RowOrder<K>>,
+        props: KeyProps,
+        (mods, clicks): (Mods, u32),
+        (handlers, node): (&Handlers, NodeId),
+        app: &mut dyn Any,
+        rt: &mut Runtime,
+    ) {
+        let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
+        if clicks == 2 {
+            events.push(CollectionEvent::EmptyActivated);
+        }
+        let clears = props.allow_empty && !(props.marquee && (mods.shift || mods.cmd || mods.alt)) && !matches!(props.mode, SelectMode::None);
+        if clears {
+            let order = Self::now(shared, fallback, rt).order;
+            let selected = shared.fns.borrow().selected.clone();
+            if selected.is_some_and(|selected| (0..order.len()).any(|at| selected(&*app, &order.key(at)))) {
+                events.push(CollectionEvent::Selection { change: SelectionChange::Clear, by: LeadSource::Pointer, mods });
+            }
+        }
+        emit(events, handlers, node, app, rt);
+    }
+}
+
 /// Calls the collection's `on_event` handler with each of `events`, in order, with the app.
 fn emit<K: 'static, E: 'static>(events: Vec<CollectionEvent<K, E>>, handlers: &Handlers, node: NodeId, app: &mut dyn Any, rt: &mut Runtime) {
     for event in events {
@@ -215,8 +258,8 @@ fn emit<K: 'static, E: 'static>(events: Vec<CollectionEvent<K, E>>, handlers: &H
     }
 }
 
-/// Moves the lead to `key`; whether it moved. The lead stays there until the input moves it again or the app's lead
-/// (`ListModel::lead`) moves.
+/// Moves the lead to `key`; whether it moved. The lead stays there until the input moves it again or its row leaves the
+/// order.
 fn moves_lead<K: Clone + PartialEq + 'static>(state: &super::model::ListState<K>, rt: &mut Runtime, key: &K) -> bool {
     if state.lead_now(rt.store()).as_ref() == Some(key) {
         return false;
@@ -252,9 +295,18 @@ fn retype<K, E>(event: CollectionEvent<K, ()>) -> CollectionEvent<K, E> {
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress for Press<K, E> {
     fn press(&self, point: Pos2, mods: Mods, clicks: u32, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {
-        let key = self.order.key(self.hit(point, offset)?);
-        let names = clicks == 2 && self.on_rename_column(point, offset);
         let (fallback, shared, handlers, props) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone(), self.props);
+        let at = match self.hit(point, offset)? {
+            Hit::Row(at) => at,
+            Hit::Section => return None,
+            Hit::Empty => {
+                return Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
+                    Self::press_empty(&shared, &fallback, props, (mods, clicks), (&handlers, node), app, rt);
+                }));
+            }
+        };
+        let key = self.order.key(at);
+        let names = clicks == 2 && self.on_rename_column(point, offset);
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
             Self::press_row(&shared, &fallback, props, (key, mods, clicks, names), (&handlers, node), app, rt);
         }))
@@ -306,7 +358,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
     }
 
     fn claimed(&self, point: Pos2, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {
-        let key = self.order.key(self.hit(point, offset)?);
+        let Hit::Row(at) = self.hit(point, offset)? else { return None };
+        let key = self.order.key(at);
         let (shared, handlers) = (Rc::clone(&self.shared), handlers.clone());
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
             let state = &shared.state;

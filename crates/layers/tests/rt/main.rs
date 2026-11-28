@@ -12,7 +12,7 @@ extern crate craft_ui_panels as craft_ui;
 use craft_behavior::{EditEvent, SelectionChange};
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::options::LayersSettings;
-use craft_layers::ui::panel::{LayerColumn, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
+use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
 use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
@@ -97,12 +97,22 @@ fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
                 });
             }
         }
-        LayersEvent::Select(select) => {
-            if let SelectionChange::Set(ids) = select.change {
+        LayersEvent::Select(select) => match select.change {
+            SelectionChange::Set(ids) => {
                 let active = ids.last().copied();
                 doc.edit(|tree| tree.selection = LayerSelection::new(ids, active, LayerPart::Pixels));
             }
-        }
+            SelectionChange::Clear => doc.edit(|tree| tree.selection = LayerSelection::new(Vec::new(), None, LayerPart::Pixels)),
+            _ => {}
+        },
+        // An Alt drop duplicates the layers, and the copies become the selection and the active layer.
+        LayersEvent::Drop(EditEvent::Set { after: LayerDrop::Layers(mv), .. }) if mv.copy => doc.edit(|tree| {
+            for id in mv.layers {
+                let mut info = tree.layer_mut(id).info.clone();
+                info.name = format!("{} copy", info.name);
+                tree.add_above_active(info);
+            }
+        }),
         LayersEvent::Toggle(toggle) if toggle.column == LayerColumn::Visibility => {
             if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = toggle.edit {
                 doc.edit(|tree| {
@@ -954,4 +964,43 @@ fn new_layer_from_the_footer_scrolls_nothing_when_the_rows_fit() {
     let list = h.get_by_role(accesskit::Role::List).rect();
     assert_eq!(row(&h, "Layer 13").rect().min.y, list.min.y, "the new layer is the first row, at the list's top");
     assert_eq!(row(&h, "Layer 1").rect().min.y, list.min.y + first.height(), "Layer 1 follows it");
+}
+
+#[test]
+fn a_click_on_the_empty_space_under_the_rows_clears_the_selection() {
+    // The empty space shows only while the rows fit: twelve layers.
+    let mut h = panel_first_selected(12);
+    let second = row(&h, "Layer 2");
+    h.click(&second);
+    let fifth = row(&h, "Layer 5");
+    h.hold(Mods::SHIFT);
+    h.click(&fifth);
+    h.hold(Mods::NONE);
+    assert_eq!(h.state().doc.selection.layers.len(), 4, "Shift extends the selection to Layers 2 to 5");
+    let list = h.get_by_role(accesskit::Role::List).rect();
+    let last = h.query_all_by_role(accesskit::Role::TreeItem).iter().map(|item| item.rect().max.y).fold(f32::MIN, f32::max);
+    assert!(last > list.min.y && list.max.y - last > 8.0, "the rows leave empty space under them: {last} in {list:?}");
+    let empty = Rect::from_center_size(Pos2::new(list.center().x, (last + list.max.y) * 0.5), Vec2::splat(1.0));
+    h.click(&Target::area(empty));
+    h.settle();
+    let selection = &h.state().doc.selection;
+    assert_eq!((selection.layers.clone(), selection.active), (Vec::new(), None), "a click on the empty space clears the selection");
+}
+
+#[test]
+fn an_alt_drag_that_duplicates_a_row_keeps_the_lead_on_the_dragged_row() {
+    for n in [20, 600] {
+        let mut h = panel_first_selected(n);
+        let from = row(&h, "Layer 4").rect();
+        let over = row(&h, "Layer 9").rect();
+        h.hold(Mods::ALT);
+        h.drag_hold_at(from.center(), Vec2::new(0.0, 12.0));
+        let at = Pos2::new(over.center().x, over.min.y + over.height() * 0.75);
+        h.hover(&Target::area(Rect::from_center_size(at, Vec2::splat(1.0))));
+        h.release_at(at);
+        h.hold(Mods::NONE);
+        h.settle();
+        assert!(h.state().doc.layers.iter().any(|layer| layer.info.name == "Layer 4 copy"), "N={n}: the Alt drop duplicates Layer 4");
+        assert_eq!(access_focus(&h).as_deref(), Some("Layer 4"), "N={n}: the lead stays on the row the drag pressed");
+    }
 }

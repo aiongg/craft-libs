@@ -694,18 +694,6 @@ impl<T: 'static> State<T> {
         store.slot(self.index, self.generation).map_or(0, |s| s.version)
     }
 
-    /// The version, recording the read as [`get`](Self::get) does: the reader runs again at every write.
-    ///
-    /// Runtime-internal; app code never uses it. The list's own lead is a pure derivation ("own lead until the app's
-    /// lead moves") that must not come back when the app's lead returns to an earlier value, so it compares the
-    /// runtime's change count, not values.
-    #[doc(hidden)]
-    pub fn read_version(self, cx: &mut impl Reads) -> u64 {
-        let Access { store, reader } = cx.access();
-        store.read(self.index, self.generation, reader);
-        store.slot(self.index, self.generation).map_or(0, |s| s.version)
-    }
-
     pub(crate) fn slot_ref(self) -> (u32, u32) {
         (self.index, self.generation)
     }
