@@ -747,6 +747,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
     fn settled(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
         // Its step 5 and content ran on what the read step took: the row sizes, kept rows and layout go back.
         self.keep_layout(cx, cx.core.id);
+        // The content hosts the rename editor, which a kept visit reaches when it holds input: what it typed stays.
+        *cx.core.memory.session::<Renaming<C::Key>>(sub(cx.core.id, "rename")) = self.renaming.clone();
         self.outputs(comp, cx);
     }
 
