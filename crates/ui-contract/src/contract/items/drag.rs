@@ -576,15 +576,19 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// A press on a toggle cell flips it. On a sweepable column it also starts a sweep of the new value; on an
     /// exclusive column, turning a cell on turns the column's other cells off. A cell that is not open to toggling
     /// does nothing and starts no sweep.
-    pub(super) fn begin_toggle(&mut self, cx: &mut Cx<'_, C>, at: usize, (column, toggle, cell): (ColumnKey, ToggleColumn, Rect)) {
-        if toggle.sweepable
-            && let Some(start) = cx.core.press.phase.start()
-        {
-            let mods = super::press_mods(cx.core.input());
+    /// `mods` are the keys held at the press.
+    pub(super) fn begin_toggle(
+        &mut self,
+        cx: &mut Cx<'_, C>,
+        at: usize,
+        (column, toggle, cell): (ColumnKey, ToggleColumn, Rect),
+        mods: craft_keymap::Mods,
+    ) {
+        if toggle.sweepable {
             self.drags.sweep =
                 Some(Sweep { column: column.clone(), on: false, mods, crossed: vec![at], last: None, span: cell.x_range(), open: Vec::new() });
         }
-        match self.flip_toggle(cx, at, column, toggle) {
+        match self.flip_toggle(cx, at, column, toggle, mods) {
             Some(on) => {
                 if let Some(sweep) = &mut self.drags.sweep {
                     sweep.on = on;
@@ -595,13 +599,20 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     }
 
     /// Flips the toggle cell of row `at` in `column` and returns its new value. On an exclusive column, turning a
-    /// cell on turns the column's other cells off. `None` when the cell is not open to toggling.
-    pub(super) fn flip_toggle(&mut self, cx: &mut Cx<'_, C>, at: usize, column: ColumnKey, toggle: ToggleColumn) -> Option<bool> {
+    /// cell on turns the column's other cells off. `None` when the cell is not open to toggling. `mods` are the keys
+    /// held at the press or key that flips it.
+    pub(super) fn flip_toggle(
+        &mut self,
+        cx: &mut Cx<'_, C>,
+        at: usize,
+        column: ColumnKey,
+        toggle: ToggleColumn,
+        mods: craft_keymap::Mods,
+    ) -> Option<bool> {
         if !self.toggle_open(at, &column) {
             return None;
         }
         let on = !self.source.toggled(at, &column);
-        let mods = super::press_mods(cx.core.input());
         self.emit_toggle(cx, at, &column, on, mods);
         if toggle.exclusive && on {
             // Collected first: emitting needs `self` mutably while the source is read through it.

@@ -1129,7 +1129,6 @@ pub(crate) fn run_member<I: Component>(
         toggle_keys: Vec::new(),
         closed_toggles: Vec::new(),
         aligns: Vec::new(),
-        pressed: None,
         menu_open: false,
         toggle_nodes: Vec::new(),
     }));

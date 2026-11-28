@@ -3,7 +3,6 @@
 use super::columns::{ColumnSort, ColumnSpec};
 use super::events::ListDrag;
 use crate::contract::{Notch, ScrollAnchor};
-pub use crate::runtime::env::RowPressed;
 use crate::runtime::env::{Counted, Label};
 use crate::style::StyleCx;
 use craft_behavior::{Axis, ColumnKey, CopyKeys, MiddleButton, ReorderKeys};
@@ -748,8 +747,6 @@ pub struct RowState {
     /// The pointer is over the row, whether or not a press there would reach it: a drop target reads it while another
     /// component holds the press.
     pub pointer_over: bool,
-    /// The collection holds a press on the row, which the item shows on the part it acts on.
-    pub pressed: Option<RowPressed>,
     /// The collection asked for this row's menu and a menu hung from the collection is open: the row keeps its menu
     /// button shown.
     pub menu_open: bool,

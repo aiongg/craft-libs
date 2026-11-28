@@ -228,7 +228,7 @@ impl ListRow<'_> {
         }
     }
 
-    /// Takes the toggle columns, their keys, the ones that do not flip in this row, the columns' alignments and the press the collection holds on the row from
+    /// Takes the toggle columns, their keys, the ones that do not flip in this row, the columns' alignments and the open menu from
     /// the facts it recorded for this row: an end-aligned column's text ends at the cell's end (mirrored in a
     /// right-to-left interface) and a numeric column's figures are tabular.
     pub(super) fn adopt_facts(&mut self, env: &EnvView<'_>, id: craft_ui::Id) {
@@ -237,9 +237,6 @@ impl ListRow<'_> {
             self.toggle_keys.clone_from(&facts.toggle_keys);
             self.closed_toggles.clone_from(&facts.closed_toggles);
             self.aligns = facts.aligns.iter().map(|(key, align, tabular)| (key.clone(), halign(*align), *tabular)).collect();
-            if self.pressed.is_none() {
-                self.pressed.clone_from(&facts.pressed);
-            }
             self.menu_open |= facts.menu_open;
         }
     }

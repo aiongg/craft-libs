@@ -151,7 +151,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                     .map(|(column, toggle)| (at, column, toggle))
             });
             if let Some((at, column, toggle)) = found {
-                self.flip_toggle(cx, at, column, toggle);
+                self.flip_toggle(cx, at, column, toggle, super::press_mods(cx.core.input()));
             }
         }
     }

@@ -250,14 +250,15 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let selected = self.holds(row);
         let others: Vec<usize> =
             if selected && !toggle.exclusive { self.placed().rows().into_iter().filter(|&at| at != row).collect() } else { Vec::new() };
-        let Some(on) = self.flip_toggle(cx, row, column.clone(), toggle) else { return };
+        let mods = super::press_mods(cx.core.input());
+        let Some(on) = self.flip_toggle(cx, row, column.clone(), toggle, mods) else { return };
         for at in others {
             if self.source.enabled(at)
                 && !self.source.is_section(at)
                 && self.source.toggle_enabled(at, &column)
                 && self.source.toggled(at, &column) != on
             {
-                self.flip_toggle(cx, at, column.clone(), toggle);
+                self.flip_toggle(cx, at, column.clone(), toggle, mods);
             }
         }
     }

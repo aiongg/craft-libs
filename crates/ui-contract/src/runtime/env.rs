@@ -56,7 +56,7 @@ pub(crate) use tokens::root_token_resolves;
 use tokens::tokens_for;
 #[doc(hidden)]
 pub use tokens::{resolved_hit, resolved_icon_side};
-pub use values::{AltCodePages, ArenaId, ColumnAlign, InBar, MotionPolicy, PaneEdge, RowPressed, Scale, WheelSpeed};
+pub use values::{AltCodePages, ArenaId, ColumnAlign, InBar, MotionPolicy, PaneEdge, Scale, WheelSpeed};
 pub use view::EnvView;
 
 /// The inherited context of a `Ui`: one `Arc` clone per read.
@@ -404,9 +404,6 @@ pub struct ItemFacts {
     /// text by them.
     #[doc(hidden)]
     pub aligns: Vec<(craft_behavior::ColumnKey, ColumnAlign, bool)>,
-    /// Where the collection holds a press on the row (`RowState::pressed`).
-    #[doc(hidden)]
-    pub pressed: Option<RowPressed>,
     /// The row's menu is open (`RowState::menu_open`).
     #[doc(hidden)]
     pub menu_open: bool,

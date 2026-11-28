@@ -2,10 +2,11 @@
 
 use super::drag::SlowClick;
 use super::lead::PickBy;
+use super::toggle_press::{ToggleCells, TogglePress};
 use super::{ItemsHooks, Placement, RowPress, SECTION};
 use crate::contract::Context;
 use crate::contract::Ui;
-use crate::contract::collection::{ActivateOn, CollectionEvent, CollectionProps, ContextMenuRequest, LeadSource, OpenChange, RowPressed, SelectMode};
+use crate::contract::collection::{ActivateOn, CollectionEvent, CollectionProps, ContextMenuRequest, LeadSource, OpenChange, SelectMode};
 use crate::contract::{Collection, Cx, ItemOpener, ItemOutput};
 use crate::primitives::Id;
 use crate::runtime::focus;
@@ -70,19 +71,6 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         {
             cx.keep_open();
         }
-        self.pressed = match cx.core.press.phase {
-            PressPhase::Down { start, .. } | PressPhase::Held { start, .. }
-                if start.button == craft_behavior::PointerButton::Primary && local(start.origin).y >= 0.0 =>
-            {
-                let origin = local(start.origin);
-                // A press on the row's own area is the row's: its node holds it and shows it.
-                layout.hit(origin, offset).filter(|&at| self.source.enabled(at) && layout.shown(at)).and_then(|at| {
-                    let (column, ..) = self.toggle_cell(props, layout, at, offset, origin)?;
-                    self.toggle_open(at, &column).then_some((at, RowPressed::Cell(column)))
-                })
-            }
-            _ => None,
-        };
         // Under `AutoScroll` a middle press on the rows starts or ends the latch (the items step's `middle_scroll`) and
         // picks no row. In a collection that senses `MIDDLE_CLICK` the middle click is the row's own action
         // (`CollectionEvent::MiddleClick`: a tab strip closes the tab), so the press picks no row there either.
@@ -98,9 +86,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 let on_toggle = self.toggle_cell(props, layout, at, offset, local(start.origin));
                 // A secondary press on a toggle cell asks for the cell's menu and neither toggles nor picks.
                 let secondary_on_toggle = !primary && on_toggle.is_some();
-                let toggle = on_toggle.filter(|_| primary);
-                if let Some(cell) = toggle {
-                    self.begin_toggle(cx, at, cell);
+                if primary && on_toggle.is_some() {
+                    // The collection's instance took the press (`TogglePress`) and its delivery flipped an open
+                    // cell before this step; a cell the source does not flip does nothing, and neither picks.
                 } else if primary && props.command_click && mods_now.cmd {
                     // A command on the row, reported when the press ends as a click; the selection stays.
                     self.drags.command = Some(self.source.key(at));
@@ -467,28 +455,59 @@ pub fn item_part_open(ctx: &Context, item: Id, part: impl Into<craft_behavior::P
 }
 
 /// A collection's retained instance: it takes the presses on the collection's own shape, and the ones its band rows
-/// hold and hand on, in the event phase. A press the collection resolves goes to the delivery, which runs the
-/// collection's step 9 (`ItemsHooks::updated`) against its source; a release that resolves nothing runs nothing.
-/// Presses on the collection's parts, drags and the release that ends a drag go to the run.
+/// hold and hand on, in the event phase. A primary press on an open toggle cell is delivered as a [`TogglePress`],
+/// which the collection's next `show()` flips before its step 9. Any other press the collection resolves goes to the
+/// delivery as the input itself, which runs the collection's step 9 (`ItemsHooks::updated`) against its source; a
+/// release that resolves nothing runs nothing. Presses on the collection's parts, drags and the release that ends a
+/// drag go to the run.
 #[derive(Default)]
 pub(crate) struct ItemsInstance {
     /// The last run or delivery left something the release resolves ([`super::drag::Drags::waits_for_release`], a
-    /// held toggle cell, a menu on click).
+    /// menu on click).
     pub(super) waits_for_release: bool,
     /// The press under way became a drag: its phases, and its release, are the run's.
     dragged: bool,
+    /// The open toggle cells of the rows in view.
+    pub(super) toggles: ToggleCells,
+    /// Where the rows sit, to take a press point to the cells' coordinates.
+    pub(super) rows: RowsPlace,
+}
+
+/// Where the rows sat at the last run or delivery: their rect in the node's coordinates, whether the layout mirrors
+/// them, and the rows view's offset.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RowsPlace {
+    pub(super) rect: Rect,
+    pub(super) mirrored: bool,
+    pub(super) offset: Vec2,
+}
+
+impl RowsPlace {
+    /// `point`, in the node's coordinates, in the layout's logical coordinates at scroll offset zero.
+    fn content_point(&self, point: Pos2) -> Pos2 {
+        let at = point - self.rect.min.to_vec2();
+        let at = if self.mirrored { Pos2::new(self.rect.width() - at.x, at.y) } else { at };
+        at + self.offset
+    }
 }
 
 impl crate::contract::Instance for ItemsInstance {
-    type Out = ();
+    type Out = TogglePress;
 
-    fn handle(&mut self, input: &crate::contract::NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
+    fn handle(&mut self, input: &crate::contract::NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, TogglePress>) -> crate::contract::Took {
         use crate::contract::Took;
         use craft_ui_rt::Gesture;
-        let crate::contract::NodeInput::Pointer { gesture, button, part: 0, .. } = input else { return Took::No };
+        let crate::contract::NodeInput::Pointer { gesture, button, part: 0, pos, mods, .. } = input else { return Took::No };
         let resolves = match gesture {
             Gesture::Down { .. } => {
                 self.dragged = false;
+                let toggle = (*button == PointerButton::Primary && !self.toggles.is_empty())
+                    .then(|| self.toggles.press(self.rows.content_point(*pos), *mods))
+                    .flatten();
+                if let Some(toggle) = toggle {
+                    cx.deliver(toggle);
+                    return Took::Yes;
+                }
                 true
             }
             Gesture::DragStart { .. } | Gesture::Drag { .. } | Gesture::LongPress => {
@@ -498,7 +517,7 @@ impl crate::contract::Instance for ItemsInstance {
             Gesture::Up { .. } | Gesture::Cancel(_) if std::mem::take(&mut self.dragged) => return Took::No,
             // A secondary or middle release asks for a menu or makes a middle click; an output still undelivered goes
             // first, so the release follows it.
-            Gesture::Up { .. } | Gesture::Cancel(_) => *button != craft_ui_rt::PointerButton::Primary || self.waits_for_release || cx.pending(),
+            Gesture::Up { .. } | Gesture::Cancel(_) => *button != PointerButton::Primary || self.waits_for_release || cx.pending(),
         };
         if resolves {
             cx.deliver_input(input.clone());
@@ -508,9 +527,22 @@ impl crate::contract::Instance for ItemsInstance {
 }
 
 impl<C: Collection> ItemsHooks<'_, '_, C> {
-    /// Gives the collection's instance what its next press needs.
-    pub(super) fn refresh_instance(&self, props: &CollectionProps, cx: &mut Cx<'_, C>) {
-        let waits = self.drags.waits_for_release() || self.pressed.is_some() || props.menu_on_click;
-        cx.core.instance(ItemsInstance::default).waits_for_release = waits;
+    /// Gives the collection's instance what its next press needs: whether a release resolves something, and the open
+    /// toggle cells of the rows in view at the offset step 9 placed them at.
+    pub(super) fn refresh_instance(&self, props: &CollectionProps, layout: &C::ItemLayout, at: Placement, cx: &mut Cx<'_, C>) {
+        let Placement { rect, offset, rtl } = at;
+        let mut shown = Vec::new();
+        layout.visible(offset, rect.size(), &mut shown);
+        let toggles = self.toggle_cells(props, layout, shown);
+        let rows = RowsPlace {
+            rect: rect.translate(-cx.core.rect.min.to_vec2()),
+            mirrored: layout.mirrors() && rtl,
+            offset: Vec2::new(offset.x as f32, offset.y as f32),
+        };
+        let waits = self.drags.waits_for_release() || props.menu_on_click;
+        let mut instance = cx.core.instance(ItemsInstance::default);
+        instance.waits_for_release = waits;
+        instance.toggles = toggles;
+        instance.rows = rows;
     }
 }

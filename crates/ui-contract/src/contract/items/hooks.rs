@@ -11,6 +11,7 @@ use super::drag::Drags;
 use super::header::HeaderMemory;
 use super::measure::{KeptRow, RowSizes, collect_cells};
 use super::members::Member;
+use super::press::ItemsInstance;
 use super::{Anchor, Held, ItemsHooks, LastLayout, LayoutStamp, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
@@ -250,6 +251,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let at = Placement { rect, offset, rtl };
         // A press lands on the rows the user saw: the rows view's kept offset, which only layout moves.
         self.edge_step(cx);
+        // A toggle press the instance took came before the inputs delivered after it (its release, a sweep's end).
+        for press in cx.core.delivered::<ItemsInstance>() {
+            self.deliver_toggle(cx, press);
+        }
         self.press_step(comp, cx, &props, &layout, at);
         if props.select_under_drag {
             self.drag_select(comp, cx, &layout, at);
@@ -285,8 +290,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         if let Some(at) = self.page_reveal.take().filter(|&at| layout.shown(at)) {
             cx.core.reveal = Some(self.screen(&layout, rect, at, ScrollPos::default(), rtl));
         }
+        self.refresh_instance(&props, &layout, at, cx);
         self.layout = Some(layout);
-        self.refresh_instance(&props, cx);
     }
 
     /// A delivery visit runs step 9 on the presses the collection's instance delivered (a run takes them in its own
@@ -450,7 +455,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // Hover is the row's own `Hovered` fact, read in its paint: never a row fact, so a hover runs nothing.
                 let state = RowState {
                     dragging: self.drags.grabbed.as_ref() == Some(&key),
-                    pressed: self.pressed.as_ref().filter(|(held, _)| *held == at).map(|(_, pressed)| pressed.clone()),
                     menu_open: self.drags.menu.as_ref().is_some_and(|request| request.key == key) && menu_open,
                     activated_by_key: self.keyed_activation.as_ref() == Some(&key),
                     ..known_state
@@ -507,7 +511,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     toggle_keys: self.header.toggle_keys(),
                     closed_toggles,
                     aligns: aligns.clone(),
-                    pressed: state.pressed.clone(),
                     menu_open: state.menu_open,
                     toggle_nodes,
                 };

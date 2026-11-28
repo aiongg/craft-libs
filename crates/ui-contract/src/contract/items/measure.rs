@@ -191,7 +191,6 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             toggle_keys: Vec::new(),
             closed_toggles: Vec::new(),
             aligns: self.header.aligns(),
-            pressed: None,
             menu_open: false,
             toggle_nodes: Vec::new(),
         };

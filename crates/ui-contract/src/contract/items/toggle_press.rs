@@ -1,0 +1,83 @@
+//! A press on a toggle cell, resolved as it arrives (contract-rt 4): the row hands its primary press on to the
+//! collection's instance, which finds the open toggle cell under it in the cells it keeps and delivers the press. The
+//! collection's `show()` that takes the delivery flips the cell and starts its sweep before its step 9; the sweep's
+//! moves reach the run as before. A press on a cell leaves no row fact: the row node holds the press.
+
+use super::ItemsHooks;
+use crate::contract::collection::{CollectionProps, ToggleColumn};
+use crate::contract::{Collection, Cx};
+use craft_behavior::{ColumnKey, ScrollPos};
+use craft_ui_rt::{Pos2, Rect};
+
+/// One open toggle cell of a band row: its column, how it toggles and its rect in the layout's logical coordinates
+/// at scroll offset zero.
+type OpenCell = (ColumnKey, ToggleColumn, Rect);
+
+/// The open toggle cells of the band rows, kept by the collection's instance. A cell the source locks or a section
+/// row's cell is not kept, so a press on it delivers nothing. Refreshed with the band.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ToggleCells {
+    rows: Vec<(usize, Vec<OpenCell>)>,
+}
+
+/// A primary press on an open toggle cell, delivered to the collection's `show()`.
+#[derive(Clone, Debug)]
+pub(crate) struct TogglePress {
+    /// The row's position in the source.
+    pub(crate) at: usize,
+    pub(crate) cell: OpenCell,
+    /// The keys held at the press.
+    pub(crate) mods: craft_keymap::Mods,
+}
+
+impl ToggleCells {
+    /// The press on the open toggle cell under `point`, in the layout's logical coordinates at scroll offset zero;
+    /// none off every open cell. Cells of different rows do not overlap.
+    pub(crate) fn press(&self, point: Pos2, mods: craft_keymap::Mods) -> Option<TogglePress> {
+        self.rows.iter().find_map(|(at, cells)| {
+            let cell = cells.iter().find(|(_, _, rect)| rect.contains(point))?;
+            Some(TogglePress { at: *at, cell: cell.clone(), mods })
+        })
+    }
+
+    /// Whether the collection has toggle columns at all: the instance skips the lookup when it has none.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
+impl<C: Collection> ItemsHooks<'_, '_, C> {
+    /// The open toggle cells of the rows `band` (the rows in view), for the instance.
+    pub(super) fn toggle_cells(&self, props: &CollectionProps, layout: &C::ItemLayout, band: impl IntoIterator<Item = usize>) -> ToggleCells {
+        if self.header.toggle_columns().next().is_none() {
+            return ToggleCells::default();
+        }
+        let rows = band
+            .into_iter()
+            .filter(|&at| self.source.enabled(at) && !self.source.is_section(at))
+            .map(|at| {
+                let cells = self
+                    .row_cells(layout, at, ScrollPos::default())
+                    .into_iter()
+                    .filter_map(|(key, rect)| {
+                        let toggle = props.columns.iter().find(|spec| spec.key == key).and_then(|spec| match spec.kind {
+                            crate::contract::collection::ColumnKind::Toggle(toggle) => Some(toggle),
+                            _ => None,
+                        })?;
+                        self.toggle_open(at, &key).then_some((key, toggle, rect))
+                    })
+                    .collect();
+                (at, cells)
+            })
+            .collect();
+        ToggleCells { rows }
+    }
+
+    /// Applies a delivered toggle press: flips the cell (and, on an exclusive column, turns the others off) and starts
+    /// the sweep of a sweepable column.
+    pub(super) fn deliver_toggle(&mut self, cx: &mut Cx<'_, C>, press: TogglePress) {
+        // A second press, slow or not, ends the wait of the first.
+        self.drags.slow = None;
+        self.begin_toggle(cx, press.at, press.cell, press.mods);
+    }
+}

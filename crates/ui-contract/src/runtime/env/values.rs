@@ -2,7 +2,7 @@
 
 use super::EnvValue;
 use crate::primitives::Id;
-use craft_behavior::{ColumnKey, MotionMode};
+use craft_behavior::MotionMode;
 use craft_theme::MotionTokens;
 use std::hash::Hash;
 
@@ -108,15 +108,6 @@ pub enum ColumnAlign {
     Start,
     /// At the end edge.
     End,
-}
-
-/// Where the collection holds a press on a row. A press on the row's own area or on a part of the row is the row's
-/// node's own (its interaction shows it), so it is no row fact.
-#[derive(Clone, Debug, PartialEq, Eq, crate::contract::MemoProps)]
-#[non_exhaustive]
-pub enum RowPressed {
-    /// On the cell of this toggle column, which the press flips.
-    Cell(ColumnKey),
 }
 
 /// Set by a bar for its body: its fields put `space.gap.item` between a caption and the control, a vertical divider
