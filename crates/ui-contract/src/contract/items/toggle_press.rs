@@ -64,7 +64,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                             crate::contract::collection::ColumnKind::Toggle(toggle) => Some(toggle),
                             _ => None,
                         })?;
-                        self.toggle_open(at, &key).then_some((key, toggle, rect))
+                        self.toggle_shown_open(at, &key).then_some((key, toggle, rect))
                     })
                     .collect();
                 (at, cells)

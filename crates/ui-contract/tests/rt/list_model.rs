@@ -3,20 +3,24 @@
 //! fact flipped and runs no list content; a key added above the rows builds that row alone; scrolling builds only the
 //! rows that enter the band. Keys, toggle presses and releases resolve at event time and reach `on_event` with the
 //! app: an arrow restarts the two rows that flip, a toggle press calls the handler once, a plain press on a selected
-//! row narrows the selection on its release. Each trial runs at N = 20 and 600 rows; relations only, no times.
+//! row narrows the selection on its release. A toggle write restarts only that row (the rows read their cells through
+//! `ListModel::toggled`); a row's item output reaches `on_event` from the row alone (a disclosure click is one `Open`);
+//! a press a row's part claims picks nothing, and only a plain press on a part that picks its item does. Each trial runs
+//! at N = 20 and 600 rows; relations only, no times.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use craft_behavior::{ColumnKey, ColumnWidth, ItemSource, Selection, SelectionChange, SpanLayout};
+use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, PressPhase, Selection, SelectionChange, SpanLayout};
 use craft_ui::contract::{
     Act, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx, ItemOutput,
-    ListModel, NoValue, Outcome, Response, Role, RowUi, SelectMode, ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui,
+    ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Response, Role, RowUi, SelectMode, ShowCollection as _, Sizing, ToggleColumn,
+    Tracked, Ui,
 };
 use craft_ui::style::StyleCx;
 use craft_ui::testing::Harness;
 use craft_ui_platform_headless::Input;
-use craft_ui_rt::{FrameReport, Key, Mods, Pos2, Rect, Vec2};
+use craft_ui_rt::{FrameReport, Key, Mods, Pos2, Rect, Sense, Vec2};
 use craft_ui_test_kit::contract::PlainStyle;
 
 const SIZES: [usize; 2] = [20, 600];
@@ -24,12 +28,23 @@ const ROW_H: f32 = 20.0;
 const COL: f32 = 100.0;
 const NAME: ColumnKey = ColumnKey::new("name");
 const EYE: ColumnKey = ColumnKey::new("eye");
+/// A row's parts, at its end edge: a disclosure, a badge with its own click, and a thumbnail that picks its row.
+const DISCLOSE: PartKey = PartKey::new("disclose");
+const BADGE: PartKey = PartKey::new("badge");
+const THUMB: PartKey = PartKey::new("thumb");
+const PART_W: f32 = 20.0;
 
+/// What a row's parts report.
 #[derive(Clone, Debug, PartialEq)]
-enum Never {}
+enum RowEv {
+    Badge,
+    Thumb,
+}
 
 struct RowOut {
     response: Response,
+    open: Option<OpenChange<()>>,
+    event: Option<RowEv>,
 }
 
 impl Outcome for RowOut {
@@ -40,9 +55,13 @@ impl Outcome for RowOut {
     }
 }
 
-impl ItemOutput<Never> for RowOut {
-    fn into_event(self) -> Option<Never> {
-        None
+impl ItemOutput<RowEv> for RowOut {
+    fn into_event(self) -> Option<RowEv> {
+        self.event
+    }
+
+    fn open_request(&self) -> Option<OpenChange<()>> {
+        self.open.clone()
     }
 }
 
@@ -50,6 +69,8 @@ impl ItemOutput<Never> for RowOut {
 struct Row {
     #[common]
     common: Common,
+    /// The row declares its parts.
+    parts: bool,
 }
 
 impl Component for Row {
@@ -61,8 +82,20 @@ impl Component for Row {
         PlainStyle::min(Vec2::new(10.0, ROW_H))
     }
 
+    fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
+        if !self.parts {
+            return;
+        }
+        let at = |from_end: f32| Rect::from_min_size(Pos2::new(rect.max.x - PART_W * from_end, rect.min.y), Vec2::new(PART_W, rect.height()));
+        cx.part(DISCLOSE, at(3.0)).sense(Sense::CLICK);
+        cx.part(BADGE, at(2.0)).sense(Sense::CLICK);
+        cx.part(THUMB, at(1.0)).sense(Sense::CLICK | Sense::PICKS_ITEM);
+    }
+
     fn finish(self, cx: Cx<'_, Self>) -> RowOut {
-        RowOut { response: cx.response.clone() }
+        let clicked = |part: PartKey| self.parts && matches!(cx.part(part).press.phase, PressPhase::Release { click: true, .. });
+        let event = if clicked(BADGE) { Some(RowEv::Badge) } else { clicked(THUMB).then_some(RowEv::Thumb) };
+        RowOut { response: cx.response.clone(), open: clicked(DISCLOSE).then(|| OpenChange::new((), true)), event }
     }
 }
 
@@ -81,7 +114,7 @@ struct ModelList {
 impl Component for ModelList {
     const ROLE: Role = Role::LIST;
     type Style = PlainStyle;
-    type Output = CollectionResponse<usize, Never>;
+    type Output = CollectionResponse<usize, RowEv>;
 
     fn style(_: &StyleCx<'_>, _: ModelListStyleKey) -> PlainStyle {
         PlainStyle::default()
@@ -97,7 +130,7 @@ impl Collection for ModelList {
     type ItemLayout = SpanLayout;
     type Selection = Selection<usize>;
     type Item<'r> = Row;
-    type ItemEvent = Never;
+    type ItemEvent = RowEv;
 
     fn items(&self) -> &CollectionProps {
         &self.items
@@ -122,9 +155,13 @@ struct App {
     props: CollectionProps,
     /// The events the `on_event` handler got, by kind.
     calls: RefCell<Vec<&'static str>>,
+    /// Each row's eye cell (by key), which `toggled` reads and the handler writes.
+    eyes: Tracked<Vec<bool>>,
+    /// The rows declare their parts.
+    parts: bool,
 }
 
-fn kind(event: &CollectionEvent<usize, Never>) -> &'static str {
+fn kind(event: &CollectionEvent<usize, RowEv>) -> &'static str {
     match event {
         CollectionEvent::Selection { .. } => "selection",
         CollectionEvent::Picked { .. } => "picked",
@@ -133,6 +170,8 @@ fn kind(event: &CollectionEvent<usize, Never>) -> &'static str {
         CollectionEvent::Toggle(_) => "toggle",
         CollectionEvent::Delete(_) => "delete",
         CollectionEvent::Activate(_) => "activate",
+        CollectionEvent::Open(_) => "open",
+        CollectionEvent::Item(..) => "item",
         _ => "other",
     }
 }
@@ -157,14 +196,17 @@ fn app_ui(ui: &mut Ui<'_, '_>, app: &mut App) {
         ModelList { common: Common::new(), props: ContainerProps::new().sizing(Sizing::Fill), items: app.props.clone(), model: ListModel::default() };
     list.model.keys(|app: &App| Arc::new(app.order.to_vec()));
     list.model.selected(|app: &App, key: &usize| app.selected.contains(key));
+    list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
-        let _ = row.show(Row { common: Common::new() });
+        let _ = row.show(Row { common: Common::new(), parts: app.parts });
     });
-    list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, Never>| {
+    list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, RowEv>| {
         act.app.calls.borrow_mut().push(kind(&event));
-        if let CollectionEvent::Selection { change, .. } = event {
-            apply(&mut act.app.selected, change);
+        match event {
+            CollectionEvent::Selection { change, .. } => apply(&mut act.app.selected, change),
+            CollectionEvent::Toggle(EditEvent::Set { after, .. }) if act.app.parts => act.app.eyes[after.key] = after.on,
+            _ => {}
         }
     });
     let out = list.show_model(ui, app);
@@ -176,6 +218,11 @@ fn harness(n: usize, view: Vec2) -> Harness<App> {
 }
 
 fn harness_with(n: usize, view: Vec2, props: CollectionProps) -> Harness<App> {
+    harness_of(n, view, props, false)
+}
+
+/// A list whose rows declare their parts and whose toggle handler writes the eye cells.
+fn harness_of(n: usize, view: Vec2, props: CollectionProps, parts: bool) -> Harness<App> {
     let app = App {
         order: Tracked::new((0..n).collect()),
         selected: Tracked::new(Vec::new()),
@@ -183,6 +230,8 @@ fn harness_with(n: usize, view: Vec2, props: CollectionProps) -> Harness<App> {
         rect: Cell::new(Rect::NOTHING),
         props,
         calls: RefCell::new(Vec::new()),
+        eyes: Tracked::new(vec![false; n]),
+        parts,
     };
     let mut h = Harness::builder().with_size(view).build_ui_state(app_ui, app);
     h.run();
@@ -356,5 +405,95 @@ fn a_plain_press_on_a_selected_row_narrows_the_selection_on_release() {
         assert_eq!(*h.state().selected, vec![3, 5], "the press on a selected row leaves the selection whole (n = {n})");
         h.send(Input::mouse_up(three));
         assert_eq!(*h.state().selected, vec![3], "its release as a click narrows the selection to the row (n = {n})");
+    }
+}
+
+/// The window position of the centre of `part` (the `from_end`th part from the row's end) in row `at`.
+fn part_center(h: &Harness<App>, at: usize, from_end: f32) -> Pos2 {
+    let rect = h.state().rect.get();
+    Pos2::new(rect.max.x - PART_W * (from_end - 0.5), row_center(h, at).y)
+}
+
+/// A click at `pos` with `mods` held: the reports of its press and its release, and the keys the rows built in both.
+fn click(h: &mut Harness<App>, pos: Pos2, mods: Mods) -> ([FrameReport; 2], Vec<usize>) {
+    h.send(Input::mouse_move(pos));
+    h.state().built.borrow_mut().clear();
+    h.state().calls.borrow_mut().clear();
+    let contact = craft_ui_platform_headless::Contact::MOUSE.with_mods(mods);
+    h.send(Input::pointer(contact, craft_ui_rt::PointerPhase::Down, pos));
+    let down = h.last_report().frame;
+    h.send(Input::pointer(contact, craft_ui_rt::PointerPhase::Up, pos));
+    let up = h.last_report().frame;
+    ([down, up], std::mem::take(&mut *h.state().built.borrow_mut()))
+}
+
+fn count(h: &Harness<App>, kind: &str) -> usize {
+    h.state().calls.borrow().iter().filter(|held| **held == kind).count()
+}
+
+#[test]
+fn a_toggle_write_restarts_only_that_row_and_runs_no_list_content() {
+    let columns = vec![
+        ColumnSpec::new(NAME, "Name", ColumnWidth::Fixed(COL)),
+        ColumnSpec::new(EYE, "Eye", ColumnWidth::Fixed(COL)).kind(ColumnKind::Toggle(ToggleColumn::default())),
+    ];
+    for n in SIZES {
+        let props = CollectionProps::new().select(SelectMode::Multi).columns(columns.clone());
+        let mut h = harness_of(n, Vec2::new(300.0, 160.0), props, true);
+        let rect = h.state().rect.get();
+        // The column header takes the first row's place: row `at` lies at `row_center(at + 1)`.
+        let name = Pos2::new(rect.min.x + COL * 0.5, row_center(&h, 1).y);
+        click(&mut h, name, Mods::NONE);
+        let cell = Pos2::new(rect.min.x + COL * 1.5, row_center(&h, 3).y);
+        let (reports, built) = click(&mut h, cell, Mods::NONE);
+        assert!(h.state().eyes[2], "the press turns row 2's eye on (n = {n})");
+        assert_eq!(count(&h, "toggle"), 1, "the handler gets the toggle once (n = {n})");
+        assert_eq!(built, vec![2], "only the toggled row runs (n = {n}): {reports:?}");
+        assert!(reports.iter().all(|report| report.band_rows == 0), "the list's content does not run (n = {n}): {reports:?}");
+    }
+}
+
+#[test]
+fn a_disclosure_click_reaches_on_event_open_once_and_runs_no_list_content() {
+    for n in SIZES {
+        let mut h = harness_of(n, Vec2::new(300.0, 160.0), CollectionProps::new().select(SelectMode::Multi), true);
+        let (reports, _) = {
+            let at = part_center(&h, 2, 3.0);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert_eq!(count(&h, "open"), 1, "the disclosure click reaches on_event as one Open (n = {n}): {:?}", h.state().calls);
+        assert!(h.state().selected.is_empty(), "the disclosure's press picks nothing (n = {n})");
+        assert!(reports.iter().all(|report| report.band_rows == 0), "the list's content does not run (n = {n}): {reports:?}");
+    }
+}
+
+#[test]
+fn a_press_a_part_claims_picks_nothing_and_runs_its_handler_once() {
+    for n in SIZES {
+        let mut h = harness_of(n, Vec2::new(300.0, 160.0), CollectionProps::new().select(SelectMode::Multi), true);
+        {
+            let at = row_center(&h, 1);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert_eq!(*h.state().selected, vec![1], "a press on row 1's own area picks it (n = {n})");
+        let (reports, _) = {
+            let at = part_center(&h, 3, 2.0);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert_eq!(*h.state().selected, vec![1], "the badge claims its press: no pick (n = {n})");
+        assert_eq!(count(&h, "item"), 1, "the badge's click reaches on_event once (n = {n}): {:?}", h.state().calls);
+        assert!(reports.iter().all(|report| report.band_rows == 0), "the list's content does not run (n = {n}): {reports:?}");
+        {
+            let at = part_center(&h, 4, 1.0);
+            click(&mut h, at, Mods::NONE)
+        };
+        assert_eq!(*h.state().selected, vec![4], "a plain press on a thumbnail is a press on its row (n = {n})");
+        assert_eq!(count(&h, "item"), 1, "and the thumbnail reports its click once (n = {n}): {:?}", h.state().calls);
+        {
+            let at = part_center(&h, 6, 1.0);
+            click(&mut h, at, Mods::ALT)
+        };
+        assert_eq!(*h.state().selected, vec![4], "the thumbnail claims a modified press: no pick (n = {n})");
+        assert_eq!(count(&h, "item"), 1, "and reports its click once (n = {n}): {:?}", h.state().calls);
     }
 }

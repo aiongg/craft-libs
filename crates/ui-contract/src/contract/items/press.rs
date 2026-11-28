@@ -460,7 +460,8 @@ pub fn item_part_open(ctx: &Context, item: Id, part: impl Into<craft_behavior::P
 /// delivery as the input itself, which runs the collection's step 9 (`ItemsHooks::updated`) against its source; a
 /// release that resolves nothing runs nothing. Presses on the collection's parts, drags and the release that ends a
 /// drag go to the run. On the model (`model_input`) the instance delivers nothing: row presses, toggle presses, their
-/// releases and the keys at the lead each queue one call that reaches the collection's `on_event` with the app.
+/// releases, the presses that parts of its rows claim and the keys at the lead each queue one call that reaches the
+/// collection's `on_event` with the app.
 #[derive(Default)]
 pub(crate) struct ItemsInstance {
     /// The last run or delivery left something the release resolves ([`super::drag::Drags::waits_for_release`], a
@@ -522,6 +523,18 @@ impl crate::contract::Instance for ItemsInstance {
             let offset = self.offset_cell.map_or(self.rows.offset, |cell| cell.get(cx.event()));
             let model = std::rc::Rc::clone(model);
             cx.queue_with(|handlers, node| model.key(key, offset, handlers, node));
+            return Took::Yes;
+        }
+        // A press a part of a row claimed, handed on at once (`DescendantWatch::hand_on`): the lead moves to the row at
+        // the press, and nothing is picked or left for the run.
+        if let crate::contract::NodeInput::DescendantPress { gesture, pos, .. } = input
+            && let Some(model) = &self.model
+        {
+            if matches!(gesture, Gesture::Down { .. }) {
+                let offset = self.offset_cell.map_or(self.rows.offset, |cell| cell.get(cx.event()));
+                let (model, point) = (std::rc::Rc::clone(model), *pos);
+                cx.queue_with(|handlers, node| model.claimed(point, offset, handlers, node));
+            }
             return Took::Yes;
         }
         let crate::contract::NodeInput::Pointer { gesture, button, part: 0, pos, mods, .. } = input else { return Took::No };

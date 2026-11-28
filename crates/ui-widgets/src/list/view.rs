@@ -7,8 +7,8 @@ use super::predicate::{DropTest, RowTest, RowText};
 use super::{ListRow, RowEvent, TreeLeaves};
 use crate::contract::{
     Access, Act, ActivateOn, Bind, BindMut, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnLayout, Common, Component,
-    ContainerProps, Cx, DragPayload, DropKind, EdgePress, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Role, RowExtent,
-    RowHeight, RowState, RowUi, SelectMode, Show as _, ShowCollection as _, Sizing,
+    ContainerProps, Cx, DragPayload, DropKind, EdgePress, EditResponse, HoverLead, LeadOnOpen, ListDrag, ListModel, Props as _, Response, Role,
+    RowExtent, RowHeight, RowState, RowUi, SelectMode, Show as _, ShowCollection as _, Sizing,
 };
 use crate::fonts::FontRef;
 use crate::primitives::HAlign;
@@ -272,6 +272,22 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
+    /// Whether a key's cell in a toggle column is on: read by each band row, so a write restarts that row alone, and
+    /// by a toggle press, Space and a sweep.
+    #[must_use]
+    pub fn toggled<A: 'static>(mut self, toggled: impl Fn(&A, &K, &ColumnKey) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().toggled(toggled);
+        self
+    }
+
+    /// Whether a key's cell in a toggle column flips; a closed cell paints inactive and a press on it is a press on
+    /// the row.
+    #[must_use]
+    pub fn toggle_enabled<A: 'static>(mut self, enabled: impl Fn(&A, &K, &ColumnKey) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().toggle_enabled(enabled);
+        self
+    }
+
     /// What the rows show besides the app's data (a panel's look settings), handed to `row` and compared in each band
     /// row's props: a change reruns every band row, an equal value none.
     #[must_use]
@@ -335,22 +351,18 @@ impl ListDress {
 
 /// A band row of a `List` on the model shows its `ListRow` dressed as the list dresses its rows.
 pub trait ListRowUi {
-    /// Shows `row` as the band row, with the list's row settings (`ListDress`).
-    fn show_list_row(&mut self, row: ListRow<'_>) -> super::RowOutput;
+    /// Shows `row` as the band row, with the list's row settings (`ListDress`): the list reports what the row asks for
+    /// (its disclosure, its menu, its parts' events) to its `on_event` handler.
+    fn show_list_row(&mut self, row: ListRow<'_>) -> Response;
 }
 
 impl<K> ListRowUi for RowUi<'_, '_, '_, K> {
-    fn show_list_row(&mut self, row: ListRow<'_>) -> super::RowOutput {
+    fn show_list_row(&mut self, row: ListRow<'_>) -> Response {
         let row = match self.list_input::<ListDress>() {
             Some(dress) => dress.dress(row, self.state()),
             None => row,
         };
-        let out = self.show(row);
-        // A rename of the row puts its editor over the row's label.
-        if let Some(label) = crate::contract::ItemOutput::<RowEvent>::label_rect(&out) {
-            self.label(label);
-        }
-        out
+        self.show::<_, RowEvent>(row)
     }
 }
 

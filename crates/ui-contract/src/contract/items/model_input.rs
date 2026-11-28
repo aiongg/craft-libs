@@ -10,13 +10,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use craft_behavior::{
-    CancelReason, ColumnKey, EditEvent, GestureId, Granularity, Intent, ItemLayout, Mixed, MoveMods, NavMove, NavState, NavStep, ScrollPos,
-    SelectionChange,
+    CancelReason, ColumnKey, DisplayOrder as _, EditEvent, GestureId, Granularity, Intent, ItemLayout, ItemSource as _, Mixed, MoveMods, NavMove,
+    NavState, NavStep, ScrollPos, SelectionChange,
 };
 use craft_keymap::Mods;
 use craft_ui_rt::{Call, NodeId, Pos2, Rangef, Rect, Runtime, Vec2};
 
-use super::model::{ModelShared, RowOrder};
+use super::model::{ModelShared, ModelSource, RowOrder};
 use super::pick::{Picker, range};
 use super::toggle_press::TogglePress;
 use crate::contract::Handlers;
@@ -53,6 +53,9 @@ pub(crate) trait ModelPress {
     fn press(&self, point: Pos2, mods: Mods, clicks: u32, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call>;
     /// The call a primary press on an open toggle cell makes.
     fn toggle(&self, press: TogglePress, handlers: &Handlers, node: NodeId) -> Option<Call>;
+    /// The call a press that a part of a row claimed makes at `point` (node coordinates): the lead moves to the row,
+    /// and the selection stays as it is.
+    fn claimed(&self, point: Pos2, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call>;
     /// The key `intent` is, when the model takes it at event time; `None` leaves it to the run. A horizontal arrow
     /// reads in the collection's direction; `now` is the event's time.
     fn takes(&self, intent: &Intent, horizontal: bool, now: f64) -> Option<ModelKey>;
@@ -124,6 +127,59 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         let at = self.layout.hit(local, ScrollPos { x: f64::from(offset.x), y: f64::from(offset.y) })?;
         (self.order.enabled(at) && !self.order.is_section(at) && self.layout.shown(at)).then_some(at)
     }
+
+    /// What a primary press on the row `key` with `mods` makes, with the app, when its call runs: the pick, or a hold
+    /// of a selected row until the release, the anchor and the lead.
+    fn press_row(
+        shared: &ModelShared<K>,
+        fallback: &Arc<dyn RowOrder<K>>,
+        props: KeyProps,
+        (key, mods, clicks): (K, Mods, u32),
+        (handlers, node): (&Handlers, NodeId),
+        app: &mut dyn Any,
+        rt: &mut Runtime,
+    ) {
+        let now = Self::now(shared, fallback, rt);
+        let Some(at) = now.order.index_of(&key) else { return };
+        let selected = shared.fns.borrow().selected.clone();
+        let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at)));
+        let picker = Picker {
+            order: &*now.order,
+            selected: &test,
+            lead: now.lead,
+            anchor: now.anchor,
+            seed: None,
+            mode: props.mode,
+            beside_current: props.beside_current,
+        };
+        let (extend, toggle) = (mods.shift, mods.cmd);
+        let plain = !(extend || toggle);
+        // A plain press on a selected row of a multiple selection (or of a single one that may be empty) leaves
+        // the selection whole, so a drag carries all of it; a release as a click narrows it to the row.
+        let holds = match props.mode {
+            SelectMode::Multi => true,
+            SelectMode::Single => props.allow_empty,
+            _ => false,
+        };
+        let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
+        if picker.keeps(at, clicks) {
+            events.push(CollectionEvent::Activate(key.clone()));
+        } else if plain && holds && test(at) {
+            *shared.state.held.borrow_mut() = Some((key.clone(), mods));
+        } else if let Some(event) = pick(&picker, at, (extend, toggle), (LeadSource::Pointer, mods)) {
+            events.push(retype(event));
+        }
+        let state = &shared.state;
+        if !extend {
+            *state.anchor.borrow_mut() = Some(key.clone());
+        }
+        // A modified click on a pick kept beside the current item changes the pick only: the lead stays.
+        if !(props.beside_current && !plain) && moves_lead(state, rt, &key) {
+            events.insert(0, CollectionEvent::LeadMoved { key: key.clone(), by: LeadSource::Pointer });
+        }
+        state.shows_lead.set_if_changed(rt.store_mut(), true);
+        emit(events, handlers, node, app, rt);
+    }
 }
 
 /// Calls the collection's `on_event` handler with each of `events`, in order, with the app.
@@ -174,46 +230,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
         let key = self.order.key(self.hit(point, offset)?);
         let (fallback, shared, handlers, props) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone(), self.props);
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
-            let now = Self::now(&shared, &fallback, rt);
-            let Some(at) = now.order.index_of(&key) else { return };
-            let selected = shared.fns.borrow().selected.clone();
-            let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at)));
-            let picker = Picker {
-                order: &*now.order,
-                selected: &test,
-                lead: now.lead,
-                anchor: now.anchor,
-                seed: None,
-                mode: props.mode,
-                beside_current: props.beside_current,
-            };
-            let (extend, toggle) = (mods.shift, mods.cmd);
-            let plain = !(extend || toggle);
-            // A plain press on a selected row of a multiple selection (or of a single one that may be empty) leaves
-            // the selection whole, so a drag carries all of it; a release as a click narrows it to the row.
-            let holds = match props.mode {
-                SelectMode::Multi => true,
-                SelectMode::Single => props.allow_empty,
-                _ => false,
-            };
-            let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
-            if picker.keeps(at, clicks) {
-                events.push(CollectionEvent::Activate(key.clone()));
-            } else if plain && holds && test(at) {
-                *shared.state.held.borrow_mut() = Some((key.clone(), mods));
-            } else if let Some(event) = pick(&picker, at, (extend, toggle), (LeadSource::Pointer, mods)) {
-                events.push(retype(event));
-            }
-            let state = &shared.state;
-            if !extend {
-                *state.anchor.borrow_mut() = Some(key.clone());
-            }
-            // A modified click on a pick kept beside the current item changes the pick only: the lead stays.
-            if !(props.beside_current && !plain) && moves_lead(state, rt, &key) {
-                events.insert(0, CollectionEvent::LeadMoved { key: key.clone(), by: LeadSource::Pointer });
-            }
-            state.shows_lead.set_if_changed(rt.store_mut(), true);
-            emit(events, &handlers, node, app, rt);
+            Self::press_row(&shared, &fallback, props, (key, mods, clicks), (&handlers, node), app, rt);
         }))
     }
 
@@ -222,10 +239,19 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
         let (column, toggle, cell) = press.cell;
         let mods = press.mods;
         let (fallback, shared, handlers, label) = (Arc::clone(&self.order), Rc::clone(&self.shared), handlers.clone(), Arc::clone(&self.label));
+        let props = self.props;
         Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
             let now = Self::now(&shared, &fallback, rt);
             let Some(at) = now.order.index_of(&key) else { return };
-            let Some((on, flips)) = super::drag::toggle_flips(&*now.order, at, &column, toggle) else { return };
+            let fns = shared.fns.borrow().clone();
+            let source = ModelSource::of(Arc::clone(&now.order), &*app, &fns);
+            // A closed cell (`ListModel::toggle_enabled`) takes no flip: the press is a press on its row.
+            let Some((on, flips)) = super::drag::toggle_flips(&source, at, &column, toggle) else {
+                drop(source);
+                Self::press_row(&shared, &fallback, props, (key, mods, 1), (&handlers, node), app, rt);
+                return;
+            };
+            drop(source);
             let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
             let mut open = Vec::new();
             for (row, value) in flips {
@@ -245,6 +271,20 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                 *shared.state.sweep.borrow_mut() =
                     Some(SweepStart { key: key.clone(), column: column.clone(), on, mods, span: cell.x_range(), open });
             }
+            emit(events, &handlers, node, app, rt);
+        }))
+    }
+
+    fn claimed(&self, point: Pos2, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {
+        let key = self.order.key(self.hit(point, offset)?);
+        let (shared, handlers) = (Rc::clone(&self.shared), handlers.clone());
+        Some(Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
+            let state = &shared.state;
+            let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
+            if moves_lead(state, rt, &key) {
+                events.push(CollectionEvent::LeadMoved { key, by: LeadSource::Pointer });
+            }
+            state.shows_lead.set_if_changed(rt.store_mut(), true);
             emit(events, &handlers, node, app, rt);
         }))
     }
@@ -341,6 +381,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                         mode => anchor = picked(row, mode != SelectMode::Single, &mut events),
                     },
                     (Some(row), SpaceAction::ToggleCell) => {
+                        let fns = shared.fns.borrow().clone();
+                        let order = &ModelSource::of(Arc::clone(&now.order), &*app, &fns);
                         let first = toggles.iter().find(|(column, _)| order.toggle_enabled(row, column));
                         if let Some((column, toggle)) = first
                             && let Some((on, mut flips)) = super::drag::toggle_flips(order, row, column, *toggle)

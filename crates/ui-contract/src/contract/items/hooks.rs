@@ -37,8 +37,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
-    fn watches_presses(&self) -> bool {
-        true
+    fn watches_presses(&self, comp: &C) -> crate::contract::rt::node::PressWatch {
+        use crate::contract::rt::node::PressWatch;
+        if comp.model().is_some() { PressWatch::Now } else { PressWatch::Run }
     }
 
     fn access(&self, _comp: &C, access: &mut crate::runtime::access::Access) {
@@ -78,11 +79,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Some(crate::contract::rt::focus::ListKeys { tree, lead: self.lead.key.is_some() })
     }
 
-    /// On the model, the order this run shows: the node's order memo, or the order now in a measuring run.
-    fn begin(&mut self, comp: &mut C, cx: Option<&mut craft_ui_rt::BuildCx<'_>>) {
+    /// On the model, the order this run shows: the node's order memo, or the order now in a measuring run; its toggle
+    /// state reads the model's `toggled` and `toggle_enabled` with the lent app.
+    fn begin(&mut self, comp: &mut C, cx: Option<(&mut craft_ui_rt::BuildCx<'_>, &crate::contract::Handlers)>) {
         let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
-        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx);
-        self.source = Source::Model(Arc::clone(&run.order));
+        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx, super::model::report_item::<C::Key, C::ItemEvent>);
+        self.source = Source::Model(super::model::ModelSource::new(Arc::clone(&run.order), app, model));
         self.model = Some(run);
     }
 
@@ -485,7 +487,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 let column_keys: Vec<craft_behavior::ColumnKey> = cells.iter().map(|(key, _)| key.clone()).collect();
                 let shown_cells = cells.clone();
                 let toggle_keys: Vec<craft_behavior::ColumnKey> = self.header.toggle_columns().map(|(key, _)| key).collect();
-                let closed_toggles: Vec<craft_behavior::ColumnKey> = toggle_keys.iter().filter(|key| !self.toggle_open(at, key)).cloned().collect();
+                // On the model the toggle cells' state is the band row's memo's: the run reads none of it.
+                let closed_toggles: Vec<craft_behavior::ColumnKey> =
+                    toggle_keys.iter().filter(|key| !self.toggle_shown_open(at, key)).cloned().collect();
                 // A band row reports the toggles of the collection's toggle columns under its own cells; a member
                 // has no node to report them under.
                 let toggle_nodes = match facts {
@@ -508,9 +512,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 if let (Some(model), Some(facts), Some(app)) = (&self.model, facts, self.app) {
                     facts.hold(item_id);
                     crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
-                    let depth = self.source.depth(at);
+                    let tree = (self.source.depth(at), self.source.has_children(at), self.source.is_section(at));
                     let renaming = state.renaming;
-                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, depth);
+                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, tree);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the
                     // run's event.
                     if renaming {
