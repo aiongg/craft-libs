@@ -235,6 +235,30 @@ fn a_rename_committed_by_enter_leaves_no_editor_behind() {
 }
 
 #[test]
+#[ignore = "needs TextField on its editor instance (G2 S4b: waits on the lead's answers)"]
+fn a_character_typed_in_the_rename_field_runs_nothing_and_enter_takes_at_most_two_rounds() {
+    // The editor's instance takes a typed character as it arrives and repaints its text node alone. Enter delivers the
+    // commit to the field's `show()` in the list's run; the panel's rename of the layer is the second round.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = row(&h, "Layer 4");
+        h.click(&target);
+        h.key_press(Key::F2);
+        h.settle();
+        h.type_text("S");
+        let typed = h.last_report();
+        assert_eq!(typed.frame.rounds, 0, "N={n}: a typed character runs no round: {typed:?}");
+        assert_eq!(typed.frame.runs, 0, "N={n}: a typed character runs no node: {typed:?}");
+        assert_eq!(typed.frame.painted, 1, "N={n}: a typed character repaints the editor's text node alone: {typed:?}");
+        h.key_press(Key::Enter);
+        let entered = h.last_report();
+        assert!(entered.frame.rounds <= 2, "N={n}: Enter takes the delivery and the panel's edit: {entered:?}");
+        h.settle();
+        let _ = row(&h, "S");
+    }
+}
+
+#[test]
 fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
     // The new layer goes in at the top. The first row in view keeps its place, so the rows that stay keep their
     // rects; their places in the set move on their access nodes alone. So the click runs the new row and no other.
