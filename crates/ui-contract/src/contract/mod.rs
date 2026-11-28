@@ -1,5 +1,6 @@
 //! The component traits, context types, `PaintUi`, `Looks`, the pipeline and its step functions, the label, body and item steps, the mount and overlay hosts and `contract::tooltip`.
 
+mod act;
 pub(crate) mod body;
 mod collection;
 mod container;
@@ -12,6 +13,7 @@ mod faces;
 pub(crate) mod footer_slot;
 pub mod ghost;
 mod group;
+mod handler;
 mod held;
 mod hosted;
 pub(crate) mod instance;
@@ -125,8 +127,10 @@ pub use text::EDIT_MENU;
 pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoValue, Outcome, Response, Shown, Validity, ValueOf, clicked, pressed};
 
 pub use crate::primitives::{Id, IdSalt};
-pub use craft_ui_rt::ImePurpose;
 #[doc(hidden)]
+pub use act::Act;
+pub use craft_ui_rt::ImePurpose;
+pub use handler::{Click, Commit, Handlers, TextChange};
 pub use instance::{HandleCx, Instance, InstancePaint, Took};
 pub use rt::access::AccessAction;
 pub use rt::drag::{DragSource, DropRule};

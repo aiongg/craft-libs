@@ -790,8 +790,8 @@ impl<S: 'static, R: Renderer> Harness<S, R> {
     pub fn fire(&mut self, command: impl Into<craft_keymap::CommandRef>, source: crate::runtime::commands::FireSource) -> bool {
         let Some(board) = self.commands.clone() else { panic!("the harness has no command board: build it with `with_commands`") };
         let time = self.driver.platform.now();
-        let mut fire = crate::contract::rt::commands::OutsideFire { rt: &mut self.driver.runtime, window: self.window };
-        let ran = board.fire(&mut fire, command.into(), source, time);
+        let mut act = crate::contract::Act::new(&mut self.state, &mut self.driver.runtime, (Some(self.window), None)).with_board(board.clone());
+        let ran = board.fire(&mut act, command.into(), source, time);
         self.step();
         ran
     }

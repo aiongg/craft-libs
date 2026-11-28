@@ -187,6 +187,11 @@ impl BuildCx<'_> {
         self.rt
     }
 
+    /// Queues `call` for the lent app ([`Runtime::queue_call`]): it runs before the next build round.
+    pub fn queue_call(&mut self, call: crate::runtime::Call) {
+        self.rt.queue_call(call);
+    }
+
     /// A cell's value without recording a read: state the build looks at but does not depend on.
     pub fn peek_state<T: 'static>(&self, state: State<T>) -> &T {
         self.rt.store.peek(state)

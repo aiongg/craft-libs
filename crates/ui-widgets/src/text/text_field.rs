@@ -150,6 +150,19 @@ impl<'a, C: Codec + Clone + 'static> TextField<'a, C> {
 
     /// Shown while the text is empty.
     #[must_use]
+    /// Runs `handler` with the app and the value when an edit ends with a commit (Enter, Tab, a click elsewhere): after
+    /// the build pass of the field's run that takes it. `A` is the app type the host lends.
+    pub fn on_commit<A: 'static>(mut self, mut handler: impl FnMut(&mut crate::contract::Act<'_, A>, C::Value) + 'static) -> Self {
+        self.common.handlers().set(move |act: &mut crate::contract::Act<'_, A>, commit: crate::contract::Commit<C::Value>| handler(act, commit.0));
+        self
+    }
+
+    /// Runs `handler` with the app and the field's text at each edit of its text (a filter field), at event time.
+    pub fn on_change<A: 'static>(mut self, mut handler: impl FnMut(&mut crate::contract::Act<'_, A>, String) + 'static) -> Self {
+        self.common.handlers().set(move |act: &mut crate::contract::Act<'_, A>, change: crate::contract::TextChange| handler(act, change.0));
+        self
+    }
+
     pub fn placeholder(mut self, placeholder: impl Into<Label>) -> Self {
         self.options.placeholder = Some(placeholder.into());
         self
@@ -519,6 +532,9 @@ where
     /// pass was moved in the field, as one the app wrote differs before it.
     fn finish(mut self, mut cx: Cx<'_, Self>) -> EditResponse<C::Value> {
         let response = cx.edit_response();
+        if let Some(value) = response.events.committed() {
+            cx.call(crate::contract::Commit(value.clone()));
+        }
         if let (Some(bind), Some(at)) = (self.caret.as_mut(), response.caret) {
             let before = bind.reborrow().read(&mut cx);
             if before != Some(Mixed::Same(at)) {

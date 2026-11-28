@@ -49,19 +49,31 @@ pub(crate) struct ActivationChain(pub(crate) Vec<(BodyClose, craft_ui_rt::NodeId
 /// activation keeps the chain open (`Cx::keep_open`, an opener toggling its own popup). The driver calls it at step
 /// 17 for a fired activation; the owners' overlay passes read the closes on the way out of this build.
 pub(crate) fn note_activation(cx: &mut BuildCx<'_>, keep_open: bool) {
+    let chain = cx.provided::<ActivationChain>();
+    // A body that builds without its layer's owner (a region scope of its own) still reaches the owner's overlay
+    // pass, which takes the close.
+    close_chain(chain, keep_open, |owner| {
+        if !cx.is_building(owner) {
+            cx.request_build_of(owner);
+        }
+    });
+}
+
+/// [`note_activation`] for an activation an instance resolved at event time (a button with a click handler or a
+/// bound command): each owner builds in the next frame and takes the close.
+pub(crate) fn note_activation_at(cx: &mut craft_ui_rt::EventCx<'_>, keep_open: bool) {
+    let chain = cx.provided::<ActivationChain>();
+    close_chain(chain, keep_open, |owner| cx.request_build_of(owner));
+}
+
+fn close_chain(chain: Option<ActivationChain>, keep_open: bool, mut reach_owner: impl FnMut(craft_ui_rt::NodeId)) {
     if keep_open {
         return;
     }
-    if let Some(chain) = cx.provided::<ActivationChain>() {
-        for (closed, owner) in &chain.0 {
-            if closed.get().is_none() {
-                closed.set(Some(CloseReason::Activated));
-                // A body that builds without its layer's owner (a region scope of its own) still reaches the owner's
-                // overlay pass, which takes the close.
-                if !cx.is_building(*owner) {
-                    cx.request_build_of(*owner);
-                }
-            }
+    for (closed, owner) in chain.iter().flat_map(|chain| &chain.0) {
+        if closed.get().is_none() {
+            closed.set(Some(CloseReason::Activated));
+            reach_owner(*owner);
         }
     }
 }

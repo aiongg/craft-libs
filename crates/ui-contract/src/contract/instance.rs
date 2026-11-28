@@ -49,6 +49,7 @@ pub enum Took {
 pub struct HandleCx<'h, 'e, O> {
     event: &'h mut EventCx<'e>,
     delivery: &'h mut Delivery,
+    handlers: &'h super::Handlers,
     paint_node: Option<NodeId>,
     out: PhantomData<fn(O)>,
 }
@@ -73,6 +74,20 @@ impl<'e, O: 'static> HandleCx<'_, 'e, O> {
     pub fn activate(&mut self, activation: Activation) {
         self.delivery.activation = Some(activation);
         self.event.request_delivery();
+    }
+
+    /// Calls the node's handler for `E` with `event` and the lent app, once this event's dispatch ends (before the
+    /// next event and before any build). False when the node has no handler for `E`: the component's `show()` then
+    /// takes the input as an output (`deliver`, `activate`).
+    pub fn call<E: 'static>(&mut self, event: E) -> bool {
+        let Some(call) = self.handlers.call(event, self.event.node()) else { return false };
+        self.event.queue_call(call);
+        true
+    }
+
+    /// Whether the node has a handler for `E`.
+    pub fn handles<E: 'static>(&self) -> bool {
+        self.handlers.has::<E>()
     }
 
     /// An output queued before this input is not delivered yet: an input that follows it must go the same way, so the
@@ -160,7 +175,13 @@ impl Delivery {
 
 /// An instance behind its type, as the node keeps it.
 pub(crate) trait AnyInstance: 'static {
-    fn handle_any(&mut self, input: &NodeInput, event: &mut EventCx<'_>, delivery: &mut Delivery, paint_node: Option<NodeId>) -> Took;
+    fn handle_any(
+        &mut self,
+        input: &NodeInput,
+        event: &mut EventCx<'_>,
+        queues: (&mut Delivery, &super::Handlers),
+        paint_node: Option<NodeId>,
+    ) -> Took;
     fn paints_any(&self) -> bool;
     fn paint_any(&self, cx: &mut PaintCx<'_>);
     fn access_any(&self, node: &mut accesskit::Node);
@@ -169,8 +190,14 @@ pub(crate) trait AnyInstance: 'static {
 }
 
 impl<I: Instance> AnyInstance for I {
-    fn handle_any(&mut self, input: &NodeInput, event: &mut EventCx<'_>, delivery: &mut Delivery, paint_node: Option<NodeId>) -> Took {
-        self.handle(input, &mut HandleCx { event, delivery, paint_node, out: PhantomData })
+    fn handle_any(
+        &mut self,
+        input: &NodeInput,
+        event: &mut EventCx<'_>,
+        (delivery, handlers): (&mut Delivery, &super::Handlers),
+        paint_node: Option<NodeId>,
+    ) -> Took {
+        self.handle(input, &mut HandleCx { event, delivery, handlers, paint_node, out: PhantomData })
     }
 
     fn paints_any(&self) -> bool {
@@ -233,14 +260,36 @@ pub(crate) fn offer(
     instance: Option<&InstanceRef>,
     input: &NodeInput,
     event: &mut EventCx<'_>,
-    delivery: &mut Delivery,
+    queues: (&mut Delivery, &super::Handlers),
     paint_node: Option<NodeId>,
 ) -> Option<()> {
-    let took = instance?.borrow_mut().handle_any(input, event, delivery, paint_node);
+    let took = instance?.borrow_mut().handle_any(input, event, queues, paint_node);
     (took == Took::Yes).then_some(())
 }
 
+/// A handler call a run made, waiting for the node's handlers (`CxCore::call`).
+pub(crate) type PendingCall = Box<dyn FnOnce(&super::Handlers, NodeId) -> Option<craft_ui_rt::Call>>;
+
+/// Queues the handler calls of a run or delivery visit of the node `cx` builds, against its handlers.
+pub(crate) fn queue_calls(calls: Vec<PendingCall>, handlers: &super::Handlers, cx: &mut craft_ui_rt::BuildCx<'_>) {
+    let node = cx.node();
+    for pending in calls {
+        if let Some(call) = pending(handlers, node) {
+            cx.queue_call(call);
+        }
+    }
+}
+
 impl CxCore<'_> {
+    /// Calls the node's handler for `E` with `event` and the lent app after this build pass, before the next round:
+    /// for an input the run resolved (a component without an instance, an editor's commit). Nothing happens when the
+    /// node has no handler for `E`, or in a measuring run or a keep that takes no input.
+    pub fn call<E: 'static>(&self, event: E) {
+        if let Some(calls) = self.run.calls {
+            calls.borrow_mut().push(Box::new(move |handlers, node| handlers.call(event, node)));
+        }
+    }
+
     /// The node's retained instance: created by `make` at the first call, the kept one after; an instance of another
     /// type is replaced. The run refreshes the instance's owned facts through it. A measuring run has no node: its
     /// instance goes with the run.

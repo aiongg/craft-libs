@@ -133,8 +133,6 @@ struct Shared {
     /// Per window, the cell its root reads so that [`LogicCx::request_build`] builds it.
     builds: RefCell<BTreeMap<WindowId, State<u64>>>,
     actions: RefCell<Vec<Action>>,
-    /// App commands fired from inside [`App::ui`], run after the turn.
-    deferred: RefCell<Vec<Fired>>,
     env: EnvCells,
     jobs: JobBoard,
     commands: CommandBoard,
@@ -407,7 +405,6 @@ fn start_on<A: App, P: Platform, R: Renderer>(
     let shared = Rc::new(Shared {
         builds: RefCell::new(BTreeMap::new()),
         actions: RefCell::new(Vec::new()),
-        deferred: RefCell::new(Vec::new()),
         env,
         jobs: jobs.clone(),
         commands: commands.clone(),
@@ -424,8 +421,8 @@ fn start_on<A: App, P: Platform, R: Renderer>(
     driver.set_wake_handler(move |store, images| {
         jobs.deliver(store, images);
     });
-    let (input_app, input_host) = (app.clone(), shared.clone());
-    driver.set_input_filter(move |event, runtime| {
+    let input_host = shared.clone();
+    driver.set_input_filter(move |event, app: &mut dyn std::any::Any, runtime| {
         // The OS's light or dark mode reaches the root env through the path `EnvCells::set_root` takes.
         if let PlatformEvent::Window(_, WindowEvent::Theme(theme)) = event {
             let store = runtime.store_mut();
@@ -436,21 +433,17 @@ fn start_on<A: App, P: Platform, R: Renderer>(
             let system = craft_theme::SystemAppearance { mode: Some(mode), ..store.peek(input_host.env.root).system };
             input_host.env.set_system(store, system);
         }
-        let Ok(mut app) = input_app.try_borrow_mut() else { return false };
+        let Some(app) = app.downcast_mut::<A>() else { return false };
         let taken = app.input(event, &mut LogicCx::new(runtime.store_mut(), &input_host));
-        drop(app);
         input_host.apply(runtime);
         taken
     });
     // The board holds the handler and `Shared` holds the board: the handler reaches `Shared` weakly.
-    let (logic_app, logic_host): (Rc<RefCell<A>>, Weak<Shared>) = (app.clone(), Rc::downgrade(&shared));
-    commands.on_app(move |fired, store| {
+    let logic_host: Weak<Shared> = Rc::downgrade(&shared);
+    commands.on_app(move |fired, act: &mut crate::contract::Act<'_, A>| {
         let Some(host) = logic_host.upgrade() else { return };
-        match logic_app.try_borrow_mut() {
-            Ok(mut app) => app.logic(fired, &mut LogicCx::new(store, &host)),
-            // Fired from inside `App::ui`: it runs after the turn.
-            Err(_) => host.deferred.borrow_mut().push(fired.clone()),
-        }
+        let (app, store) = act.parts();
+        app.logic(fired, &mut LogicCx::new(store, &host));
     });
 
     let env = WindowEnv { cells: Some(env), jobs: Some(shared.jobs.clone()), commands: Some(commands) };
@@ -487,29 +480,17 @@ impl<A: App> Host<A> {
             cx.provide(shared.fonts.clone());
             cx.provide(shared.context(window));
         };
-        // The event phase reaches the app through its own handle; the app is lent to the frame alone.
-        let events = driver.input(time);
-        let mut report = match self.app.try_borrow_mut() {
-            Ok(mut app) => driver.frame(time, &mut *app, &mut |app: &mut A, window, cx| {
-                provide(window, cx);
-                window_root_with(cx, env.clone(), |ui| app.ui(window, ui));
-            }),
-            Err(_) => driver.frame(time, &mut (), &mut |_, window, cx| {
-                provide(window, cx);
-                window_root_with(cx, env.clone(), |_| {});
-            }),
-        };
+        // The app is lent to the event phase (input filter, handlers, commands) and then to the frame.
+        let mut app = self.app.borrow_mut();
+        let events = driver.input(time, &mut *app);
+        let mut report = driver.frame(time, &mut *app, &mut |app: &mut A, window, cx| {
+            provide(window, cx);
+            window_root_with(cx, env.clone(), |ui| app.ui(window, ui));
+        });
+        drop(app);
         report.events = events;
 
         self.drain_contexts(driver);
-        let fired = std::mem::take(&mut *self.shared.deferred.borrow_mut());
-        if !fired.is_empty()
-            && let Ok(mut app) = self.app.try_borrow_mut()
-        {
-            for fired in &fired {
-                app.logic(fired, &mut LogicCx::new(driver.runtime.store_mut(), &self.shared));
-            }
-        }
         // Cells written and windows asked to change after the turn's own frame request need the next turn.
         if self.shared.apply(&mut driver.runtime) || driver.runtime.needs_frame() {
             driver.platform.request_frame();

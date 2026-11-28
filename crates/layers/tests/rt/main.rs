@@ -543,6 +543,30 @@ fn a_selecting_press_takes_two_rounds_and_builds_only_the_rows_whose_facts_moved
 }
 
 #[test]
+#[ignore = "needs views and the list on handlers (plan step 4: band rows as keyed views, `ItemsInstance` calling `on_event`)"]
+fn a_selecting_press_takes_one_build_pass_and_runs_only_the_rows_whose_selection_flipped() {
+    // The list's instance resolves the pick at event time and calls the panel's handler, which selects the layer; the
+    // one build pass that follows runs the rows whose `selected` flipped (the old and the new active row), nothing else.
+    let mut rounds = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = row(&h, "Layer 3");
+        h.hover(&target);
+        let _ = take_row_items();
+        h.press(&target);
+        let pressed = h.last_report();
+        let built = take_row_items();
+        assert_eq!(pressed.frame.rounds, 1, "N={n}: a selecting press is one build pass: {pressed:?}");
+        rounds.push(pressed.frame.rounds);
+        assert_eq!(built.len(), 2, "N={n}: the rows whose selection flipped run: {built:?}");
+        assert!(built.iter().all(|(_, times)| *times == 1), "N={n}: each flipped row runs once: {built:?}");
+        h.release(&target);
+        assert_eq!(h.state().tree.selection.active, Some(3), "N={n}: the click selects Layer 3");
+    }
+    assert_eq!(rounds[0], rounds[1], "a selecting press takes as many passes at 20 as at 600 layers");
+}
+
+#[test]
 fn a_release_that_resolves_nothing_runs_nothing() {
     // A Shift press extends the selection on the press itself; its release leaves nothing to resolve.
     for n in [20, 600] {

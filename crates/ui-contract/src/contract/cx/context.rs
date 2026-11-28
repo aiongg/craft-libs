@@ -74,14 +74,39 @@ impl ActivationRule {
 }
 
 /// The retained instance of a component whose input is only its activation (a button): it resolves each press and
-/// key at event time with the rule its last run left, so a press, and a release that is no click, run nothing, and a
-/// click or `Intent::Activate` reaches the next `show()` as its delivery's activation (`clicked()`, the bound
-/// command's fire) without running the component. Inputs that are not its own (secondary and middle presses, context
-/// clicks, drops) go to the run.
-#[derive(Clone, Copy, Debug, Default)]
+/// key at event time with the rule its last run left, so a press, and a release that is no click, run nothing. A
+/// click or `Intent::Activate` calls the click handler (`Props::on_click`) and fires the bound command at event time,
+/// with the lent app, and closes the layers it happened in; a button with neither gets it at its next `show()` as its
+/// delivery's activation (`clicked()`), without running. Inputs that are not its own (secondary and middle presses,
+/// context clicks, drops) go to the run.
+#[derive(Clone, Debug, Default)]
 pub struct ButtonInstance {
     /// The rule of the last run.
     pub(crate) rule: ActivationRule,
+    /// The bound command of the last run.
+    pub(crate) command: Option<CommandRef>,
+    /// The last run's activation leaves the layer chain open (`Cx::keep_open`).
+    pub(crate) keep_open: bool,
+}
+
+impl ButtonInstance {
+    /// Calls the click handler and fires the bound command for `activation`; false when the button has neither.
+    fn act(&self, activation: Activation, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> bool {
+        let clicked = cx.call(crate::contract::Click { activation });
+        let board = cx.event().provided::<crate::runtime::commands::CommandBoard>();
+        let fired = self.command.clone().zip(board).map(|(command, board)| {
+            use crate::runtime::commands::{FirePhase, Fired};
+            let source = crate::contract::rt::run::activation_source(Some(activation));
+            let fired = Fired::new(command, source, FirePhase::Press, cx.event().time()).mods(activation.mods);
+            let node = cx.event().node();
+            cx.event().queue_call(board.activation_call(node, fired));
+        });
+        let acted = clicked || fired.is_some();
+        if acted {
+            crate::contract::overlay::note_activation_at(cx.event(), self.keep_open);
+        }
+        acted
+    }
 }
 
 impl crate::contract::Instance for ButtonInstance {
@@ -90,7 +115,9 @@ impl crate::contract::Instance for ButtonInstance {
     fn handle(&mut self, input: &NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
         use craft_ui_rt::PointerButton;
         if let Some(activation) = self.rule.of(input) {
-            cx.activate(activation);
+            if !self.act(activation, cx) {
+                cx.activate(activation);
+            }
             return crate::contract::Took::Yes;
         }
         match input {
@@ -107,8 +134,10 @@ impl<C: Component> Cx<'_, C> {
     /// AccessKit clicks are resolved as they arrive, and `clicked()` and `activated()` hold on the `show()` that
     /// delivers the activation. Call it from `update`.
     pub fn button_instance(&mut self) {
-        let rule = self.core.activation_rule;
-        self.core.instance(ButtonInstance::default).rule = rule;
+        let (rule, keep_open) = (self.core.activation_rule, self.core.keep_open);
+        let command = self.core.command.as_ref().map(|resolved| (*resolved.command).clone());
+        let mut instance = self.core.instance(ButtonInstance::default);
+        (instance.rule, instance.command, instance.keep_open) = (rule, command, keep_open);
     }
 }
 
@@ -354,6 +383,9 @@ pub(crate) struct RunIo<'a> {
     /// Commands the run fired (`Cx::fire`), with their source and modifiers; the driver runs their handlers on the
     /// window's `CommandBoard` after the run, in order.
     pub(crate) fires: Vec<(CommandRef, FireSource, craft_keymap::Mods)>,
+    /// Handler calls the run or delivery visit made (`CxCore::call`), in order; the driver resolves them against the
+    /// node's handlers and queues them for the lent app after the node's build.
+    pub(crate) calls: Option<&'a RefCell<Vec<crate::contract::instance::PendingCall>>>,
     /// The value a toggle sweep sets on this toggle in this run (`Cx::swept_toggle`), from the sweep cell.
     pub(crate) swept: Option<bool>,
     /// Live announcements the run made (`Accessible::announce`); the driver gives them to the node's access entry.
@@ -523,6 +555,7 @@ impl<'a> RunIo<'a> {
             ime_cursor: Cell::new(None),
             focus_requests: RefCell::new(Vec::new()),
             fires: Vec::new(),
+            calls: None,
             announcements: Vec::new(),
             swept: None,
             inbox: Default::default(),
@@ -836,8 +869,8 @@ impl<C: Component> Cx<'_, C> {
     }
 
     /// Runs `command` as this component's own activation would, for a command that is not the component's bound
-    /// one: its handler on the window's `CommandBoard`, looked up in the node's scope chain, runs at the end of this
-    /// run; a disabled command's binding is passed over there. `source` is where the activation came from
+    /// one: its handler on the window's `CommandBoard`, looked up in the node's scope chain, runs with the lent app
+    /// after this build pass; a disabled command's binding is passed over there. `source` is where the activation came from
     /// (`part_activated` gives it). Returns whether the command was queued: false on a settled or measuring `Cx`.
     pub fn fire(&mut self, command: impl Into<CommandRef>, source: FireSource) -> bool {
         if self.core.run.settled {

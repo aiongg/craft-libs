@@ -493,6 +493,12 @@ impl EventCx<'_> {
         self.rt
     }
 
+    /// Queues `call` for the lent app ([`Runtime::queue_call`]): it runs once this event's dispatch ends, before
+    /// the next event and before any build.
+    pub fn queue_call(&mut self, call: crate::runtime::Call) {
+        self.rt.queue_call(call);
+    }
+
     pub fn has_focus(&self) -> bool {
         self.focused() == Some(self.node)
     }

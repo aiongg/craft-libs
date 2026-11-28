@@ -137,7 +137,8 @@ pub(crate) fn register(
                 Some(node),
                 reach,
                 command,
-                Box::new(move |fired: &Fired, store: &mut Store| {
+                Box::new(move |fired: &Fired, act: &mut crate::contract::Act<'_, dyn std::any::Any>| {
+                    let store = act.store();
                     let seq = store.peek(cell).seq + 1;
                     cell.set(store, Inbox { seq, fired: Some(fired.clone()) });
                 }),

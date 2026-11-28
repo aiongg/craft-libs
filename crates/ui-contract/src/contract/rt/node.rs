@@ -549,6 +549,8 @@ pub(crate) struct Kept {
     pub(crate) instance_node: Option<NodeId>,
     /// What the instance queued for the next `show()`.
     pub(crate) delivery: crate::contract::instance::Delivery,
+    /// The handlers of the last show that reached the node (`Common::handlers`).
+    pub(crate) handlers: crate::contract::Handlers,
     /// A band row: the node of the collection its own presses go to. The row holds the press, so its press look is
     /// its own interaction, and hands every phase on to the collection.
     pub(crate) press_to: Option<NodeId>,
@@ -758,6 +760,7 @@ impl Kept {
             instance: None,
             instance_node: None,
             delivery: Default::default(),
+            handlers: Default::default(),
             press_to: None,
             on_lead: false,
             press_on_lead: false,
@@ -773,7 +776,7 @@ impl Kept {
     /// An input for the node: its instance takes it, or the next run does, from the queue. `marks` says whether the
     /// queued input marks the node to build (a press's `Down` and a focus change are queued without marking).
     pub(crate) fn take_input(&mut self, cx: &mut EventCx<'_>, input: NodeInput, marks: bool) {
-        if crate::contract::instance::offer(self.instance.as_ref(), &input, cx, &mut self.delivery, self.instance_node).is_some() {
+        if crate::contract::instance::offer(self.instance.as_ref(), &input, cx, (&mut self.delivery, &self.handlers), self.instance_node).is_some() {
             return;
         }
         self.queue.push(input);

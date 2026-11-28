@@ -1001,6 +1001,7 @@ impl crate::contract::Instance for EditorInstance {
             }
         };
         if edited {
+            cx.call(crate::contract::TextChange(text.clone()));
             state.draft = Some(text);
             state.dirty = true;
         }
