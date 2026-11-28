@@ -1,6 +1,7 @@
 //! Views (`contract::View`, docs/contract-rt.md section 2.5): a scope node that keeps its owned props and the place it
 //! was entered at, and restarts alone. The view's `ScopeNode` is a ui-rt restart root: a mark under it stops there and
-//! the build pass runs the view through [`restart`], with the app the host lent, instead of its owners' builds.
+//! the build pass runs the view through [`restart`], with the app the host lent, instead of its owners' builds. A legacy
+//! entry scope (`rt/legacy.rs`, section 2.6) is the same node with a body that takes the app mutably.
 
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
@@ -15,11 +16,12 @@ use crate::contract::{Id, IdSource, View};
 use crate::runtime::env::Env;
 
 /// A view's props with its app type erased: what the node keeps to compare the next props and to restart the body.
-trait ErasedView {
-    /// The props are equal to `other`, a value of the same view type.
+pub(super) trait ErasedView {
+    /// The props are equal to `other`, a value of the same props type.
     fn same(&self, other: &dyn Any) -> bool;
-    /// The body over `app`, the app the host lent (any app for a view over `()`).
-    fn body(&self, app: &dyn Any, ui: &mut Ui<'_, '_>);
+    /// The body over `app`, the app the host lent (any app for a view over `()`). A view's body reads it shared; a
+    /// legacy entry scope's body writes it.
+    fn body(&self, app: &mut dyn Any, ui: &mut Ui<'_, '_>);
 }
 
 struct Props<A, V> {
@@ -32,7 +34,8 @@ impl<A: 'static, V: View<A>> ErasedView for Props<A, V> {
         other.downcast_ref::<V>().is_some_and(|other| *other == self.view)
     }
 
-    fn body(&self, app: &dyn Any, ui: &mut Ui<'_, '_>) {
+    fn body(&self, app: &mut dyn Any, ui: &mut Ui<'_, '_>) {
+        let app: &dyn Any = app;
         let unit: &dyn Any = &();
         let app = if TypeId::of::<A>() == TypeId::of::<()>() { unit } else { app };
         let app = app.downcast_ref::<A>().expect("the build pass restarts a view only with its app's type lent");
@@ -70,16 +73,31 @@ impl<'u, 'c> Ui<'u, 'c> {
     /// # Panics
     /// At the view's first build, when `A` is neither the lent app's type nor `()`.
     pub fn view<A: 'static, V: View<A>>(&mut self, app: &A, view: V) {
-        let scope = ScopeShow { id: IdSource::Auto, type_key: super::key::type_key::<V>(), memo: Some(0), estimate: 0.0, reveal: false, lazy: true };
+        let erase = |view: V| -> Box<dyn ErasedView> { Box::new(Props { view, app: PhantomData::<fn(&A)> }) };
+        self.enter((TypeId::of::<A>(), std::any::type_name::<A>()), super::key::type_key::<V>(), view, erase, &mut |view, ui| view.body(app, ui));
+    }
+
+    /// Enters a restart root shown in this flow: a view (`Ui::view`) or a legacy entry scope (`Ui::legacy`). `props` are
+    /// compared with the kept ones (`ErasedView::same`), `body` runs the scope's body on them in its owner's build, and
+    /// `erase` keeps them for the next compare and for a restart. `wants` is the app type the body takes, and its name.
+    pub(super) fn enter<P: 'static>(
+        &mut self,
+        (wants, name): (TypeId, &'static str),
+        type_key: u64,
+        props: P,
+        erase: impl FnOnce(P) -> Box<dyn ErasedView>,
+        body: &mut dyn FnMut(&P, &mut Ui<'_, '_>),
+    ) {
+        let scope = ScopeShow { id: IdSource::Auto, type_key, memo: Some(0), estimate: 0.0, reveal: false, lazy: true };
         let at = ScopeAt::next(self, &scope);
         let env_key = self.env.scope_key();
         if let Some(under) = self.flow.measuring {
             let kept = |p: &craft_ui_rt::Peek<'_, Kept>| {
                 let entry = p.local.view.as_ref()?;
-                let same = !entry.hidden && entry.props.same(&view) && entry.env_key == env_key;
+                let same = !entry.hidden && entry.props.same(&props) && entry.env_key == env_key;
                 (same && !p.state.path && !p.state.marked && p.local.place == at.place).then_some(((), p.local.size))
             };
-            let _ = measure_scope(self, &at, under, kept, &mut |ui| view.body(app, ui));
+            let _ = measure_scope(self, &at, under, kept, &mut |ui| body(&props, ui));
             return;
         }
         let env = Env::inherited();
@@ -87,12 +105,8 @@ impl<'u, 'c> Ui<'u, 'c> {
         cx.keyed(at.child, |cx| {
             cx.inline(ScopeNode { key: 0, clip: false }, |kept, state, cx| {
                 if state.new {
-                    let (wants, lent) = (TypeId::of::<A>(), cx.lent_type());
-                    assert!(
-                        wants == TypeId::of::<()>() || wants == lent,
-                        "a view over `{}` is shown in a frame that lends another app",
-                        std::any::type_name::<A>()
-                    );
+                    let lent = cx.lent_type();
+                    assert!(wants == TypeId::of::<()>() || wants == lent, "a scope over `{name}` is shown in a frame that lends another app");
                     cx.restartable(wants);
                 }
                 if hide_scope(cx, kept, &at, flow) {
@@ -104,7 +118,7 @@ impl<'u, 'c> Ui<'u, 'c> {
                     return;
                 }
                 let shown = kept.id != Id::NULL;
-                let same = kept.view.as_ref().is_some_and(|e| !e.hidden && e.props.same(&view) && e.env_key == env_key);
+                let same = kept.view.as_ref().is_some_and(|e| !e.hidden && e.props.same(&props) && e.env_key == env_key);
                 if shown && same && !state.must_run() && kept.place == at.place {
                     if !state.path {
                         let entry = kept.view.as_mut().expect("a kept view holds its entry");
@@ -121,7 +135,7 @@ impl<'u, 'c> Ui<'u, 'c> {
                     cx.reach_only();
                 }
                 let run = ScopeRun { id: at.id, start: at.start, region: at.region, gap: at.gap, view: flow.view, sweep: flow.sweep, tokens: None };
-                let (_, inner) = run_scope(cx, kept, state, run, &mut |ui| view.body(app, ui));
+                let (_, inner) = run_scope(cx, kept, state, run, &mut |ui| body(&props, ui));
                 flow.absorb(&inner);
                 flow.allocate(Some(cx.node()), inner.content_size(), false);
                 settle_scope(cx, kept, &inner, shown);
@@ -129,7 +143,7 @@ impl<'u, 'c> Ui<'u, 'c> {
                 kept.note_id(cx, at.id);
                 kept.place = at.place;
                 kept.view = Some(Box::new(ViewEntry {
-                    props: Box::new(Props { view, app: PhantomData }),
+                    props: erase(props),
                     start: at.start,
                     room: at.place.room,
                     gap: at.gap,
@@ -265,7 +279,7 @@ impl Ui<'_, '_> {
 /// the node's place from the last layout, in the env and room it was entered with. When its size, its column reports,
 /// what its scroll body builds from (`limited`) or a reveal changed, the node that placed it runs; otherwise nothing
 /// above it does.
-pub(crate) fn restart(kept: &mut Kept, app: &dyn Any, cx: &mut BuildCx<'_>, state: InlineState) {
+pub(crate) fn restart(kept: &mut Kept, app: &mut dyn Any, cx: &mut BuildCx<'_>, state: InlineState) {
     if kept.view.as_ref().is_none_or(|entry| entry.hidden) {
         cx.keep_children();
         return;
@@ -288,7 +302,7 @@ pub(crate) fn restart(kept: &mut Kept, app: &dyn Any, cx: &mut BuildCx<'_>, stat
     };
     let reports = kept.column_reports.clone();
     let props = &entry.props;
-    let mut body = |ui: &mut Ui<'_, '_>| props.body(app, ui);
+    let mut body = |ui: &mut Ui<'_, '_>| props.body(&mut *app, ui);
     let (_, inner) = match entry.env.clone() {
         Some(env) => Env::entered(env, || run_scope(cx, kept, state, run, &mut body)),
         None => run_scope(cx, kept, state, run, &mut body),

@@ -1101,7 +1101,7 @@ impl Runtime {
                 let queued = n.dirty.has(Dirty::BUILD) || n.dirty.has(Dirty::PATH);
                 if let Some(wants) = n.restart.filter(|_| n.owner.is_some() && queued) {
                     if wants == std::any::TypeId::of::<()>() || wants == self.lent {
-                        crate::build::build_restart(self, id, &*app, &mut *text);
+                        crate::build::build_restart(self, id, &mut *app, &mut *text);
                     } else {
                         held.push(id);
                     }
