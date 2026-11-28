@@ -681,9 +681,16 @@ pub(crate) struct Ran<'a, C: Component> {
     pub(crate) flow_reveal: &'a mut Option<Pos2>,
 }
 
+/// A band row's facts from its collection, which `show_shaped` puts in the node's env: the node's run and every
+/// settled `Cx` of it carry them, so a look recorded on either follows the row's flag facts (contract-rt 8).
+fn row_facts_of(env: &Env, id: Id) -> Option<Arc<crate::runtime::env::ItemFacts>> {
+    env.item_facts.clone().filter(|facts| facts.item == id)
+}
+
 /// The `Cx` a kept node's `finish` gets: no input, the kept facts, `is_settled` true. The parts the last run
 /// declared (`parts`, in the coordinates of the response's rect) answer their rects as in that run, idle: a kept
-/// node's `finish` reads back the rects its `parts` declared (a row's label) as its real runs do.
+/// node's `finish` reads back the rects its `parts` declared (a row's label) as its real runs do. A band row's
+/// settled `Cx` carries its row facts as its run's does.
 fn settled_core<'a>(
     begun_env: &'a Env,
     resolved: &'a Resolved<'a>,
@@ -693,9 +700,10 @@ fn settled_core<'a>(
     begun: &steps::EnvStep,
     run: RunIo<'a>,
 ) -> CxCore<'a> {
-    let rect = response.rect;
+    let (rect, row) = (response.rect, row_facts_of(begun_env, response.id));
     let mut core = core_for(begun_env, resolved, memory, popups, response, begun.command.clone(), run);
     core.results = part_results(parts, Sense::empty(), &[], (rect.min, rect), false, (None, None)).1;
+    core.row = row;
     core
 }
 
@@ -936,8 +944,7 @@ pub(crate) fn run_shaped<C: Component>(
     let response = Response::new(id, rect, Some(node), interact, dragging, in_facts);
     let cells = kept.memory.recall::<InboxCells>(sub(id, "inbox"));
     let inbox = InboxIn::read(&cells, cx);
-    // A row's facts from its collection, as `show_shaped` read them.
-    let row = begun.env.item_facts.clone().filter(|facts| facts.item == id);
+    let row = row_facts_of(&begun.env, id);
     let stop = own_stop(&component, &resolved);
     // Only a stop can hold focus: the node's own, or a press-only one its last run kept for its selection parts. The
     // fact is taken without a read: what in the run uses it logs the read (`CxCore::read_focused`), so a focus move

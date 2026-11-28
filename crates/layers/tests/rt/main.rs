@@ -1506,16 +1506,17 @@ fn document_selection(h: &Harness<App>) -> Vec<(u32, Option<bool>)> {
 #[test]
 fn a_select_runs_no_row_and_repaints_only_the_rows_it_flips() {
     // Selection, the lead and the active layer are facts the rows' paint and access read. Once each row has shown the
-    // looks the gestures flip it to (the first pass records them), a plain click, a Shift click and a Cmd click run no
-    // row, restart none and record no look; the rows whose facts flipped repaint, and the access tree reports the new
-    // selection from the kept nodes.
+    // looks the gestures flip it to, a plain click, a Shift click and a Cmd click run no row, restart none and record no
+    // look; the rows whose facts flipped repaint, and the access tree reports the new selection from the kept nodes. The
+    // first two passes record the looks: the first starts from Layer 3 alone, the second from where the first ends (the
+    // plain click takes the lead off Layer 2, selected, which the first pass never showed).
     let mut painted = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let first = row(&h, "Layer 3");
         h.click(&first);
         let mut counts = Vec::new();
-        for pass in 0..2 {
+        for pass in 0..3 {
             for (label, mods) in [("Layer 5", Mods::NONE), ("Layer 7", Mods::SHIFT), ("Layer 2", Mods::CMD)] {
                 let target = row(&h, label);
                 h.hover(&target);
@@ -1531,7 +1532,7 @@ fn a_select_runs_no_row_and_repaints_only_the_rows_it_flips() {
                     assert_eq!(report.frame.band_rows, 0, "N={n}: {label} with {mods:?} runs no list content: {report:?}");
                 }
                 assert_eq!(reported_selection(&h), document_selection(&h), "N={n}: the access tree follows {label} with {mods:?}");
-                if pass == 1 {
+                if pass == 2 {
                     assert!(runs.is_empty(), "N={n}: {label} with {mods:?} runs no row: {runs:?}");
                     assert_eq!((pressed.frame.looks, released.frame.looks), (0, 0), "N={n}: {label} with {mods:?} replays kept looks");
                     counts.push((pressed.frame.painted, released.frame.painted, pressed.frame.runs, released.frame.runs));
@@ -1788,8 +1789,9 @@ fn with_facts_per_layer_a_select_evaluates_the_same_memos_at_any_length() {
 fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after() {
     // A row records the look its paint facts show at its run. The first select of Layer 5 flips it to two looks it has
     // not kept, the lead at the press and the selection at the release: each is recorded alone in that frame's build
-    // (its row view reaches it; the row's component does not run, and the row's own node is the only one that records),
-    // and Layer 3's unselected look replays. Once Layers 3 and 5 have shown every look selecting them in turn flips them
+    // (its row view reaches it; the row's component does not run, and the row's own node is the only one that records).
+    // The press also moves the lead off Layer 3, which shows its selected look without the lead for the first time and
+    // records it; at the release Layer 3's unselected look replays. Once Layers 3 and 5 have shown every look selecting them in turn flips them
     // to, selecting them again records nothing.
     let mut recorded = Vec::new();
     for n in [20, 600] {
@@ -1803,9 +1805,13 @@ fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after()
         let pressed = h.last_report();
         h.release(&target);
         let released = h.last_report();
-        assert_eq!(take_row_runs(), vec![layer(5), layer(5)], "N={n}: the first select reaches Layer 5's row view once per look");
-        for report in [&pressed, &released] {
-            assert_eq!((report.frame.looks, report.frame.band_rows), (1, 0), "N={n}: one look recorded, no list content: {report:?}");
+        assert_eq!(
+            take_row_runs(),
+            vec![layer(3), layer(5), layer(5)],
+            "N={n}: the first select reaches Layer 3's row view once and Layer 5's once per look"
+        );
+        for (report, looks) in [(&pressed, 2), (&released, 1)] {
+            assert_eq!((report.frame.looks, report.frame.band_rows), (looks, 0), "N={n}: {looks} looks recorded, no list content: {report:?}");
         }
         assert_eq!(reported_selection(&h), document_selection(&h), "N={n}: the access tree follows the select");
         for pass in 0..2 {
@@ -1866,4 +1872,71 @@ fn with_facts_per_layer_a_rename_walks_nothing() {
         assert_eq!(take_walks(), 0, "N={n}: the rename walks nothing: {renamed:?}");
         let _ = cell_row(&h, "Zeta");
     }
+}
+
+/// The colour of the fill under the row `label` in the latest frame: the last flat fill painted inside the row that
+/// spans most of its width (its selection or hover fill), `None` where the row paints none.
+fn row_fill<S: 'static>(h: &Harness<S>, label: &str) -> Option<craft_ui_rt::Rgba> {
+    let rect = h.get_by_role_and_label(accesskit::Role::TreeItem, label).rect();
+    h.painted()
+        .iter()
+        .filter_map(|painted| match &painted.item {
+            craft_ui_rt::Item::Rect { fill, .. } if fill.a() > 0 => painted.bounds().map(|bounds| (bounds, *fill)),
+            _ => None,
+        })
+        .filter(|(bounds, _)| bounds.width() >= rect.width() * 0.8 && (rect.min.y..rect.max.y).contains(&bounds.center().y))
+        .last()
+        .map(|(_, fill)| fill)
+}
+
+/// Takes the pointer off the rows (onto the footer's New Layer button), so no row shows its hover fill.
+fn pointer_off_rows<S: 'static>(h: &mut Harness<S>) {
+    let away = h.get_by_label(NEW_LAYER);
+    h.hover(&away);
+    h.settle();
+}
+
+/// The rows among `labels` whose fill is `fill`.
+fn rows_filled<S: 'static>(h: &Harness<S>, labels: &[&str], fill: Option<craft_ui_rt::Rgba>) -> Vec<String> {
+    labels.iter().filter(|label| row_fill(h, label) == fill).map(|label| label.to_string()).collect()
+}
+
+/// Selected rows paint the selection fill the row selected at creation paints, and no other row paints it: at
+/// creation, after a click and a Shift-click, while a selected row is renamed and after the selection moves. A row
+/// records the look of its selection facts at its first run and records the others when they first show, so each of
+/// these is a different path to the look a row paints.
+fn selected_rows_paint_the_selection_fill<S: 'static>(h: &mut Harness<S>, tree: &str) {
+    let labels: Vec<String> = (1..=8).map(|id| format!("Layer {id}")).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    pointer_off_rows(h);
+    let selected = row_fill(h, "Layer 1");
+    assert!(selected.is_some(), "{tree}: the row selected at creation paints a fill");
+    assert_eq!(rows_filled(h, &labels, selected), vec!["Layer 1"], "{tree}: at creation only Layer 1 paints the selection fill");
+    let second = h.get_by_role_and_label(accesskit::Role::TreeItem, "Layer 2");
+    h.click(&second);
+    let fourth = h.get_by_role_and_label(accesskit::Role::TreeItem, "Layer 4");
+    h.hold(Mods::SHIFT);
+    h.click(&fourth);
+    h.hold(Mods::NONE);
+    pointer_off_rows(h);
+    assert_eq!(rows_filled(h, &labels, selected), vec!["Layer 2", "Layer 3", "Layer 4"], "{tree}: a click and a Shift-click fill Layers 2 to 4");
+    let third = h.get_by_role_and_label(accesskit::Role::TreeItem, "Layer 3");
+    h.click(&third);
+    h.key_press(Key::F2);
+    h.settle();
+    assert_eq!(h.query_all_by_role(accesskit::Role::TextInput).len(), 1, "{tree}: F2 opens the rename field");
+    pointer_off_rows(h);
+    assert_eq!(rows_filled(h, &labels, selected), vec!["Layer 3"], "{tree}: the row being renamed paints the selection fill");
+    h.key_press(Key::Escape);
+    h.settle();
+    let sixth = h.get_by_role_and_label(accesskit::Role::TreeItem, "Layer 6");
+    h.click(&sixth);
+    pointer_off_rows(h);
+    assert_eq!(rows_filled(h, &labels, selected), vec!["Layer 6"], "{tree}: the selection fill moves with the selection");
+}
+
+#[test]
+fn selected_rows_paint_the_selection_look_at_creation_after_a_select_while_renaming_and_after_the_selection_moves() {
+    selected_rows_paint_the_selection_fill(&mut panel_first_selected(20), "one selection value");
+    selected_rows_paint_the_selection_fill(&mut cell_panel(20), "facts per layer");
 }
