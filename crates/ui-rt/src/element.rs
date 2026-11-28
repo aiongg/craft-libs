@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::hash::Hash;
 
 use emath::{Rect, Vec2};
 
@@ -7,7 +6,7 @@ use crate::access::AccessCx;
 use crate::build::BuildCx;
 use crate::event::{Event, EventCx, Handled};
 use crate::geom::Constraints;
-use crate::id::{NodeId, hash_key};
+use crate::id::NodeId;
 use crate::layout::LayoutCx;
 use crate::paint::PaintCx;
 use crate::platform::ImePurpose;
@@ -145,6 +144,14 @@ pub trait Element: 'static {
         let _ = (local, since);
         None
     }
+
+    /// Runs this inline node's content alone, without its owner's build: the node is a restart root
+    /// ([`BuildCx::restartable`]) that a mark queued. `app` is the app the host lent for the frame; `state` holds the
+    /// marks the node carried. Only restart roots are called.
+    fn restart(&self, local: &mut Self::Local, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
+        let _ = (local, app, cx, state);
+        unreachable!("only a restart root restarts");
+    }
 }
 
 /// `component.show(cx)`: craft's call shape.
@@ -174,6 +181,7 @@ pub(crate) trait AnyElement {
     fn text_input(&self) -> Option<ImePurpose>;
     fn ime_cursor(&self) -> Option<Rect>;
     fn ime_surrounding(&self, since: Option<u64>) -> Option<crate::platform::ImeSurrounding>;
+    fn restart(&mut self, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState);
 }
 
 pub(crate) struct ElementBox<E: Element> {
@@ -267,32 +275,13 @@ impl<E: Element> AnyElement for ElementBox<E> {
     fn ime_surrounding(&self, since: Option<u64>) -> Option<crate::platform::ImeSurrounding> {
         self.local.as_ref().and_then(|local| self.el.ime_surrounding(local, since))
     }
-}
 
-/// [`BuildCx::memo`]'s node: rebuilds its content only when the props hash moves.
-pub struct Memo<P, F> {
-    props: P,
-    f: F,
-}
-
-impl<P: Hash + 'static, F: Fn(&P, &mut BuildCx<'_>) + 'static> Memo<P, F> {
-    pub fn new(props: P, f: F) -> Self {
-        Memo { props, f }
-    }
-}
-
-impl<P: Hash + 'static, F: Fn(&P, &mut BuildCx<'_>) + 'static> Element for Memo<P, F> {
-    type Output = ();
-    type Local = ();
-
-    fn props_key(&self) -> u64 {
-        hash_key(&self.props)
-    }
-
-    fn init(&self, _: &mut BuildCx<'_>) {}
-
-    fn build(&self, _: &mut (), cx: &mut BuildCx<'_>) {
-        (self.f)(&self.props, cx);
+    fn restart(&mut self, app: &dyn Any, cx: &mut BuildCx<'_>, state: crate::build::InlineState) {
+        let local = match &mut self.local {
+            Some(local) => local,
+            None => self.local.insert(self.el.init(cx)),
+        };
+        self.el.restart(local, app, cx, state);
     }
 }
 

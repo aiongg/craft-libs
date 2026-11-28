@@ -69,6 +69,10 @@ pub(crate) struct Node {
     /// `Element::build`. An inline node with no owner is an inline root: the host passes its content
     /// per frame ([`crate::Runtime::frame_with`]).
     pub(crate) inline: bool,
+    /// An inline node that restarts alone ([`crate::BuildCx::restartable`]): marks under it stop here instead of climbing
+    /// to its owners, and the build pass runs it through [`crate::Element::restart`] with the lent app, whose type this
+    /// is (`()`: any app).
+    pub(crate) restart: Option<std::any::TypeId>,
     /// It gets [`crate::Event::Hover`] when the pointer enters or leaves it
     /// ([`crate::BuildCx::hover_events`]).
     pub(crate) hover_events: bool,
@@ -138,6 +142,7 @@ impl Node {
             children: Vec::new(),
             layered: Vec::new(),
             inline: false,
+            restart: None,
             hover_events: false,
             keeps_focus: false,
             takes_released_focus: false,
@@ -218,15 +223,15 @@ impl Tree {
         }
     }
 
-    /// Queues `id`'s build. An inline node cannot build alone: it takes `BUILD`, each inline owner
-    /// above it takes `PATH`, and the build is queued on the first owner that can run, the inline
+    /// Queues `id`'s build. An inline node cannot build alone unless it restarts alone: it takes `BUILD`, each inline
+    /// owner above it takes `PATH`, and the build is queued on the first owner that can run, a restart root, the inline
     /// root (or a plain element, which rebuilds).
     pub(crate) fn mark_build(&mut self, id: NodeId) {
         let Some(n) = self.nodes.get_mut(&id) else { return };
         if n.is_fixed() {
             return;
         }
-        if !n.inline || n.owner.is_none() {
+        if !n.inline || n.owner.is_none() || n.restart.is_some() {
             if !n.dirty.has(Dirty::BUILD) {
                 let queued = n.dirty.has(Dirty::PATH);
                 n.dirty.insert(Dirty::BUILD);
@@ -258,7 +263,8 @@ impl Tree {
         self.mark_path(owner);
     }
 
-    /// Marks `owner` and the inline owners above it `PATH` and queues the build of the first that can run.
+    /// Marks `owner` and the inline owners above it `PATH` and queues the build of the first that can run: the climb
+    /// stops at a restart root.
     fn mark_path(&mut self, mut owner: Option<NodeId>) {
         while let Some(o) = owner {
             let Some(n) = self.nodes.get_mut(&o) else { return };
@@ -268,7 +274,7 @@ impl Tree {
             }
             let queued = n.dirty.has(Dirty::BUILD) || n.dirty.has(Dirty::PATH);
             n.dirty.insert(Dirty::PATH);
-            if n.owner.is_none() {
+            if n.owner.is_none() || n.restart.is_some() {
                 if !queued {
                     self.build_q.push(o);
                 }

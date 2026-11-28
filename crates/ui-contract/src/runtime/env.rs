@@ -1038,6 +1038,22 @@ impl Env {
     /// Runs `body` in `ui` with `env` given to the children it shows: `Env::of` answers `env` in it, and
     /// cursors of nodes built in it start from `env`. What it replaced comes back afterwards, also when
     /// `body` panics. A body runs its direct children this way.
+    /// Runs `body` with `env` as the env new cursors start from, as a body run in `env` would give them: a view that
+    /// restarts alone builds in the env it was entered in.
+    pub(crate) fn entered<R>(env: Env, body: impl FnOnce() -> R) -> R {
+        SCOPES.with(|scopes| scopes.borrow_mut().push(env));
+        let restore = Restore;
+        let out = body();
+        drop(restore);
+        out
+    }
+
+    /// The env the cursors of nodes built now start from: what the innermost [`Env::run_in`] gives, `None` outside
+    /// every body (the window root's own cursor).
+    pub(crate) fn inherited() -> Option<Env> {
+        SCOPES.with(|scopes| scopes.borrow().last().cloned())
+    }
+
     pub(crate) fn run_in<R>(ui: &mut Ui, env: Env, body: impl FnOnce(&mut Ui) -> R) -> R {
         let saved = std::mem::replace(&mut ui.env, env.clone());
         SCOPES.with(|scopes| scopes.borrow_mut().push(env));

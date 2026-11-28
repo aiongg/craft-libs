@@ -128,12 +128,7 @@ impl Element for Slot {
         match self.index {
             DOCK => {
                 for panel in 0..PANELS {
-                    let counts = self.counts.clone();
-                    cx.memo(panel, panel, move |&panel, cx| {
-                        let count = &counts.panels[panel];
-                        count.set(count.get() + 1);
-                        cx.child(Panel);
-                    });
+                    cx.keyed(panel, |cx| cx.child(DockPanel { index: panel, counts: self.counts.clone() }));
                 }
             }
             CANVAS => {
@@ -159,6 +154,30 @@ impl Element for Slot {
 
     fn relayout_boundary(&self) -> bool {
         true
+    }
+}
+
+/// A dock panel's body: a child keyed by its index, so it builds again only when it is new or something it read
+/// changed.
+struct DockPanel {
+    index: usize,
+    counts: Rc<Counts>,
+}
+
+impl Element for DockPanel {
+    type Output = ();
+    type Local = ();
+
+    fn props_key(&self) -> u64 {
+        self.index as u64
+    }
+
+    fn init(&self, _: &mut BuildCx<'_>) {}
+
+    fn build(&self, _: &mut (), cx: &mut BuildCx<'_>) {
+        let count = &self.counts.panels[self.index];
+        count.set(count.get() + 1);
+        cx.child(Panel);
     }
 }
 

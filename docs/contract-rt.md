@@ -58,6 +58,18 @@ A scope that does not run returns its kept value: `MemoView::show` returns the l
 
 A container's body closure runs whenever the build of its scope reaches it, because it captures `&mut app` and returns the body's value through `Inner`. The container's own hooks (its surface, header, footer, scroll parts, access node) are kept when its key, room and reads are unchanged. A measuring run of the body still happens where the layout needs it (fills and shares counted from the children, content-sized containers); a kept child answers it from its size cache.
 
+### 2.5 Views
+
+A view (`contract::View`, `Ui::view`, `rt/view.rs`) is a scope with owned props (`PartialEq + 'static`) and a body `fn body(&self, app: &A, ui: &mut Ui)`. Its `ScopeNode` keeps the props and the entry it was shown at: its craft `Id`, start, room, gap, the scroll body's view rect, the sweep cell and the env the body around it gave (`Env::run_in`). The node is a ui-rt restart root (`BuildCx::restartable`):
+
+- A mark under the view or on it stops there: the view takes `PATH` or `BUILD` and is queued itself. Nothing above it is marked.
+- The build pass runs the queue owners first. A queued view that an owner's build already reached carries no mark and is passed over; otherwise it restarts alone (`Element::restart`): its body on its kept props, with the lent app (`Driver::frame`), at its place from the last layout, in its entry env and room. A view over `()` restarts under any lent app; a view over another app waits while that app's type is not lent.
+- The owner's build reaches a view through `ui.view`: it runs when new, when its props are unequal to the kept ones, when the env's `scope_key` or its room moved, or when marked; with only `PATH` it runs to reach the marked node (`reach_only`); otherwise it is kept and takes its kept size.
+- After a restart, a new size, new column reports, a changed `limited` or a reveal mark the node that placed the view (`BuildCx::rebuild_owner`), so the parent view runs; a restart that keeps its size restarts nothing above it.
+- Out of its scroll body's view a view keeps its extent, its nodes go and its reads are dropped, so no write restarts it.
+
+`MemoView`, `Lazy` and env scopes run the same scope code (`rt/scope.rs`: `ScopeAt`, `run_scope`, `keep_scope`, `measure_scope`) but have no restart: their props borrow from the caller, so they are reached by path re-execution from the nearest view or the window root (the bridge until steps 4 and 5).
+
 ## 3. The build
 
 ### 3.1 The `Ui` build cursor

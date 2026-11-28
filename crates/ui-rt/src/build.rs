@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use craft_theme::Tokens;
 
-use crate::element::{AnyElement, Element, ElementBox, Memo};
+use crate::element::{AnyElement, Element, ElementBox};
 use crate::id::{ChildKey, IdSet, NodeId, WindowId, hash_key};
 use crate::layer::{Layer, LayerSpec};
 use crate::runtime::{Hosted, HostedWindow, Runtime};
@@ -343,12 +343,6 @@ impl BuildCx<'_> {
         out
     }
 
-    /// A child that reruns `f` only when the hash of `props` moves (or something `f` read
-    /// changed).
-    pub fn memo<P: Hash + 'static>(&mut self, id: impl Hash, props: P, f: impl Fn(&P, &mut BuildCx<'_>) + 'static) {
-        self.keyed(id, |cx| cx.child(Memo::new(props, f)));
-    }
-
     /// The child shown last in this build, for anchoring a layer child to it.
     pub fn last_child(&self) -> Option<NodeId> {
         self.children.last().copied()
@@ -469,6 +463,7 @@ impl BuildCx<'_> {
                 Box::new(ElementBox::new(el))
             }
         };
+        self.rt.counters.reached += 1;
         let Some(node) = self.rt.tree.nodes.get_mut(&id) else { unreachable!("the node was just reconciled") };
         state.marked = node.dirty.has(Dirty::BUILD);
         state.path = node.dirty.has(Dirty::PATH);
@@ -565,6 +560,7 @@ impl BuildCx<'_> {
         let id = self.node.child(ChildKey::Keyed(hash_key(&key), 0));
         let kept = self.rt.tree.nodes.get(&id).is_some_and(|node| node.inline && node.parent == Some(self.node));
         if kept {
+            self.rt.counters.reached += 1;
             self.children.push(id);
         }
         kept
@@ -696,6 +692,34 @@ impl BuildCx<'_> {
     /// it reconciles that are neither new, moved nor marked build with [`BuildCx::reaching`] true.
     pub fn reach_only(&mut self) {
         self.reach = true;
+    }
+
+    /// This inline node restarts alone: a mark under it or on it queues the node itself instead of its owners, and the
+    /// build pass runs its content through [`Element::restart`] with the app the host lends, of type `app` (`()`:
+    /// whatever app is lent). Its owner's build reaches it only when the owner runs for its own reasons.
+    pub fn restartable(&mut self, app: std::any::TypeId) {
+        if let Some(node) = self.rt.tree.nodes.get_mut(&self.node) {
+            node.restart = Some(app);
+        }
+    }
+
+    /// The type of the app the host lent for this frame (`()` when it lent none).
+    pub fn lent_app(&self) -> std::any::TypeId {
+        self.rt.lent
+    }
+
+    /// The node that placed this one runs in the next build round: a restart root's content changed the size it
+    /// takes, which its owner lays out.
+    pub fn rebuild_owner(&mut self) {
+        if let Some(owner) = self.rt.tree.owner(self.node) {
+            self.rt.tree.mark_build(owner);
+        }
+    }
+
+    /// The window position of this node from the last layout, `None` before its first.
+    pub fn laid_out_origin(&self) -> Option<emath::Pos2> {
+        let node = self.rt.tree.nodes.get(&self.node)?;
+        node.constraints.map(|_| crate::hit::window_origin(&self.rt.tree, self.node).to_pos2())
     }
 
     /// Whether this node's window sends an access tree. A node builds its access node only then;
@@ -1049,6 +1073,59 @@ pub(crate) fn build_inline_root(
     text: &mut dyn TextEngine,
 ) {
     let _ = build_root(rt, id, Some(text), |window, cx| content(app, window, cx));
+}
+
+/// Runs the restart root `id` alone ([`BuildCx::restartable`]): its content through [`Element::restart`] with the
+/// lent `app`, as its owner's build would through [`BuildCx::inline`], with the marks it carried. `false` when it is
+/// gone or holds no element.
+pub(crate) fn build_restart(rt: &mut Runtime, id: NodeId, app: &dyn std::any::Any, text: &mut dyn TextEngine) -> bool {
+    let Some(node) = rt.tree.nodes.get_mut(&id) else { return false };
+    let state = InlineState {
+        new: false,
+        key_moved: false,
+        marked: node.dirty.has(Dirty::BUILD),
+        path: node.dirty.has(Dirty::PATH),
+        deliver: node.dirty.has(Dirty::DELIVER),
+    };
+    node.dirty.remove(Dirty::BUILD);
+    node.dirty.remove(Dirty::PATH);
+    node.dirty.remove(Dirty::DELIVER);
+    let window = node.window;
+    let Some(mut el) = node.element.take() else { return false };
+    let old = std::mem::take(&mut node.children);
+    let old_layered = std::mem::take(&mut node.layered);
+    node.building = true;
+    rt.counters.restarts += 1;
+    rt.counters.reached += 1;
+    let text = Some(text).map(|t| -> &mut dyn TextEngine { t });
+    let mut cx = BuildCx {
+        rt,
+        node: id,
+        window,
+        children: Vec::new(),
+        layered: Vec::new(),
+        pos: 0,
+        scope: None,
+        leave: Leave::Go,
+        reach: false,
+        text,
+        runs: false,
+    };
+    let since = cx.rt.store.begin_run();
+    el.restart(app, &mut cx, state);
+    let BuildCx { children, layered, leave, runs, .. } = cx;
+    if runs {
+        rt.store.end_run(Reader::Node(id, Phase::Build), since);
+    }
+    finish_children(rt, id, old, old_layered, children, layered, leave);
+    if !rt.hosted.is_empty() {
+        rt.settle_hosted(id, leave != Leave::Go);
+    }
+    if let Some(node) = rt.tree.nodes.get_mut(&id) {
+        node.building = false;
+        node.element = Some(el);
+    }
+    true
 }
 
 /// The build of the inline root `id`, by the host's `roots` closure or a hosting node's build

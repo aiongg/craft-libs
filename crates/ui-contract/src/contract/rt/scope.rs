@@ -120,6 +120,157 @@ struct KeptValue<R> {
     origin: Pos2,
 }
 
+/// Where a keyed scope sits in the flow of the `Ui` that shows it: its craft `Id` and ui-rt child key, where it starts,
+/// its room, the region its content lays out in and the gap its content puts between children.
+pub(crate) struct ScopeAt {
+    pub(crate) id: Id,
+    pub(crate) child: u64,
+    pub(crate) start: Pos2,
+    pub(crate) place: Place,
+    pub(crate) region: Rect,
+    pub(crate) estimate: Vec2,
+    pub(crate) gap: f32,
+    lazy: bool,
+}
+
+impl ScopeAt {
+    /// The place of the next child of `ui`'s flow for `scope`: counted as that child.
+    pub(crate) fn next(ui: &mut Ui<'_, '_>, scope: &ScopeShow) -> ScopeAt {
+        let (id, child) = ui.flow.child(scope.type_key, scope.id);
+        let start = ui.flow.next_min();
+        let room = ui.flow.room();
+        if scope.reveal {
+            ui.flow.reveal = Some(start);
+        }
+        // A memo scope's content is a layout room of its own (its place's room); a lazy one runs in the column below it.
+        let region = match scope.memo {
+            Some(_) => Rect::from_min_size(start, room),
+            None => Rect::from_min_size(start, Vec2::new(room.x, f32::INFINITY)),
+        };
+        let gap = ui.flow.tokens.space.gap.stack;
+        ScopeAt { id, child, start, place: Place { room }, region, estimate: Vec2::new(room.x, scope.estimate), gap, lazy: scope.lazy }
+    }
+
+    /// Whether content of `extent` from the start meets `view` (always outside a scroll body or for a scope that always
+    /// shows).
+    pub(crate) fn in_view(&self, extent: Vec2, view: Option<Rect>) -> bool {
+        !self.lazy || view.is_none_or(|v| v.intersects(Rect::from_min_size(self.start, extent)))
+    }
+}
+
+/// A scope's content in a measuring run of the flow around it: `kept` answers for a scope that would be kept (its kept
+/// value and size), else the content runs as a measuring run. `None` out of view.
+pub(crate) fn measure_scope<R>(
+    ui: &mut Ui<'_, '_>,
+    at: &ScopeAt,
+    under: Option<craft_ui_rt::NodeId>,
+    kept: impl FnOnce(&craft_ui_rt::Peek<'_, super::node::Kept>) -> Option<(R, Vec2)>,
+    content: &mut dyn FnMut(&mut Ui<'_, '_>) -> R,
+) -> Option<Shown<R>> {
+    let peeked = under.and_then(|u| ui.cx.peek::<ScopeNode>(u, at.child));
+    let node = peeked.as_ref().map(|p| p.node);
+    let shown = peeked.as_ref().filter(|p| p.local.id != Id::NULL).map(|p| p.local.size);
+    let extent = shown.unwrap_or(at.estimate);
+    if !at.in_view(extent, ui.flow.view) {
+        ui.flow.allocate(None, extent, false);
+        return None;
+    }
+    if let Some((value, size)) = peeked.as_ref().and_then(kept) {
+        ui.flow.allocate(None, size, false);
+        return Some(Shown { value, fresh: false });
+    }
+    let flow = Flow::new(at.id, at.start, at.region, at.gap, ui.flow.tokens.clone()).in_view(ui.flow.view).measuring(node);
+    let mut inner = Ui::new(ui.cx, flow);
+    let value = content(&mut inner);
+    let size = inner.flow.content_size();
+    ui.flow.absorb(&inner.flow);
+    ui.flow.allocate(None, size, false);
+    Some(Shown { value, fresh: true })
+}
+
+/// A scope out of the view of its scroll body: it keeps its extent and its nodes go. `true` when it is.
+pub(crate) fn hide_scope(cx: &mut BuildCx<'_>, kept: &mut super::node::Kept, at: &ScopeAt, flow: &mut Flow) -> bool {
+    let extent = if kept.id != Id::NULL { kept.size } else { at.estimate };
+    if at.in_view(extent, flow.view) {
+        return false;
+    }
+    flow.limited = true;
+    flow.allocate(Some(cx.node()), extent, false);
+    if !kept.placed.is_empty() {
+        kept.placed.clear();
+        cx.request_layout();
+    }
+    true
+}
+
+/// A scope kept as its last run left it: its subtree stays, its column reports go to the open groups again and it
+/// takes its kept size in `flow`.
+pub(crate) fn keep_scope(cx: &mut BuildCx<'_>, kept: &super::node::Kept, flow: &mut Flow) {
+    cx.keep_children();
+    crate::layout::replay(&crate::contract::Context::of_build(cx), &kept.column_reports);
+    flow.allocate(Some(cx.node()), kept.size, false);
+}
+
+/// What a scope's content gets to run in its node: the flow's start facts, and whether its reads and tokens are its
+/// own (a memo scope or a view) or its owner's (a `Lazy`).
+pub(crate) struct ScopeRun {
+    pub(crate) id: Id,
+    pub(crate) start: Pos2,
+    pub(crate) region: Rect,
+    pub(crate) gap: f32,
+    pub(crate) view: Option<Rect>,
+    pub(crate) sweep: Option<craft_ui_rt::State<Sweep>>,
+    /// The tokens of the owner's flow, for a scope whose reads are its owner's; `None`: the scope reads them itself.
+    pub(crate) tokens: Option<std::sync::Arc<craft_theme::Tokens>>,
+}
+
+/// Runs a scope's content in its node (`cx`): its column reports and drawing are kept on `kept`. Returns the value and
+/// the content's flow; the caller places the node.
+pub(crate) fn run_scope<R>(
+    cx: &mut BuildCx<'_>,
+    kept: &mut super::node::Kept,
+    state: craft_ui_rt::InlineState,
+    run: ScopeRun,
+    content: &mut dyn FnMut(&mut Ui<'_, '_>) -> R,
+) -> (R, Flow) {
+    cx.count_scope();
+    cx.runs();
+    if state.new {
+        cx.mark_changed();
+    }
+    let own = run.tokens.is_none();
+    let tokens = match run.tokens {
+        Some(tokens) => tokens,
+        None => super::env::tokens(cx),
+    };
+    let reads = own.then(|| begin_reads(cx, false));
+    let mut inner = Ui::new(cx, Flow::new(run.id, run.start, run.region, run.gap, tokens).in_view(run.view).with_sweep(run.sweep));
+    let ctx = inner.ctx().clone();
+    crate::layout::begin_capture(&ctx);
+    let value = content(&mut inner);
+    kept.column_reports = crate::layout::end_capture(&ctx);
+    let Ui { cx, flow: mut inner, .. } = inner;
+    if let Some(reads) = reads {
+        end_reads(reads, cx);
+    }
+    super::node::set_drawn(&mut kept.drawn, cx, inner.take_drawn(run.start));
+    (value, inner)
+}
+
+/// Takes over what a scope's content placed: its children's places and its size, with the node's layout requested
+/// when either moved. Returns whether the size moved.
+pub(crate) fn settle_scope(cx: &mut BuildCx<'_>, kept: &mut super::node::Kept, inner: &Flow, shown: bool) -> bool {
+    let size = inner.content_size();
+    let resized = kept.size != size;
+    if kept.placed != inner.placed || resized || !shown {
+        kept.placed = inner.placed.clone();
+        kept.size = size;
+        cx.mark_changed();
+        cx.request_layout();
+    }
+    resized
+}
+
 /// Shows a keyed scope in the flow of `ui` (module docs). `None` when it is out of the view of the scroll body it is
 /// in: it keeps its extent then, and its nodes go. `Shown::fresh` is true when `content` ran in this build.
 pub(crate) fn show_scope<R: Clone + 'static>(
@@ -128,111 +279,58 @@ pub(crate) fn show_scope<R: Clone + 'static>(
     shift: ShiftFn<R>,
     content: &mut dyn FnMut(&mut Ui<'_, '_>) -> R,
 ) -> Option<Shown<R>> {
-    let (id, child) = ui.flow.child(scope.type_key, scope.id);
-    let start = ui.flow.next_min();
-    let room = ui.flow.room();
-    let place = Place { room };
-    if scope.reveal {
-        ui.flow.reveal = Some(start);
-    }
-    let estimate = Vec2::new(room.x, scope.estimate);
-    let in_view = |extent: Vec2, view: Option<Rect>| !scope.lazy || view.is_none_or(|v| v.intersects(Rect::from_min_size(start, extent)));
-    // A memo scope's content is a layout room of its own (its place's room); a lazy one runs in the column below it.
-    let region = match scope.memo {
-        Some(_) => Rect::from_min_size(start, room),
-        None => Rect::from_min_size(start, Vec2::new(room.x, f32::INFINITY)),
-    };
-    let gap = ui.flow.tokens.space.gap.stack;
+    let at = ScopeAt::next(ui, &scope);
     if let Some(under) = ui.flow.measuring {
-        let peeked = under.and_then(|u| ui.cx.peek::<ScopeNode>(u, child));
-        let node = peeked.as_ref().map(|p| p.node);
-        let shown = peeked.as_ref().filter(|p| p.local.id != Id::NULL).map(|p| p.local.size);
-        let extent = shown.unwrap_or(estimate);
-        if !in_view(extent, ui.flow.view) {
-            ui.flow.allocate(None, extent, false);
-            return None;
-        }
         // A kept memo scope answers with its kept size and value.
-        let kept = peeked
-            .filter(|p| scope.memo.is_some() && p.local.key == scope.memo.map(u128::from))
-            .filter(|p| !p.state.path && !p.state.marked && p.local.place == place)
-            .and_then(|p| kept_value::<R>(p.local, start, shift).map(|v| (v, p.local.size)));
-        if let Some((value, size)) = kept {
-            ui.flow.allocate(None, size, false);
-            return Some(Shown { value, fresh: false });
-        }
-        let flow = Flow::new(id, start, region, gap, ui.flow.tokens.clone()).in_view(ui.flow.view).measuring(node);
-        let mut inner = Ui::new(ui.cx, flow);
-        let value = content(&mut inner);
-        let size = inner.flow.content_size();
-        ui.flow.absorb(&inner.flow);
-        ui.flow.allocate(None, size, false);
-        return Some(Shown { value, fresh: true });
+        let kept = |p: &craft_ui_rt::Peek<'_, super::node::Kept>| {
+            (scope.memo.is_some() && p.local.key == scope.memo.map(u128::from) && !p.state.path && !p.state.marked && p.local.place == at.place)
+                .then(|| kept_value::<R>(p.local, at.start, shift).map(|v| (v, p.local.size)))
+                .flatten()
+        };
+        return measure_scope(ui, &at, under, kept, content);
     }
     let Ui { cx, flow, .. } = ui;
     let key = scope.memo.unwrap_or(0);
-    cx.keyed(child, |cx| {
+    cx.keyed(at.child, |cx| {
         cx.inline(ScopeNode { key, clip: false }, |kept, state, cx| {
-            let shown = kept.id != Id::NULL;
-            let extent = if shown { kept.size } else { estimate };
-            if !in_view(extent, flow.view) {
-                flow.limited = true;
-                flow.allocate(Some(cx.node()), extent, false);
-                if !kept.placed.is_empty() {
-                    kept.placed.clear();
-                    cx.request_layout();
-                }
+            if hide_scope(cx, kept, &at, flow) {
                 return None;
             }
+            let shown = kept.id != Id::NULL;
             if scope.memo.is_some()
                 && shown
                 && !state.must_run()
                 && !state.path
-                && kept.place == place
-                && let Some(value) = kept_value::<R>(kept, start, shift)
+                && kept.place == at.place
+                && let Some(value) = kept_value::<R>(kept, at.start, shift)
             {
-                cx.keep_children();
-                crate::layout::replay(&crate::contract::Context::of_build(cx), &kept.column_reports);
-                flow.allocate(Some(cx.node()), kept.size, false);
+                keep_scope(cx, kept, flow);
                 return Some(Shown { value, fresh: false });
             }
             // Kept but for a marked node under it: its content runs only to reach that node, on the inputs of its
             // last run.
-            if scope.memo.is_some() && shown && !state.must_run() && state.path && kept.place == place {
+            if scope.memo.is_some() && shown && !state.must_run() && state.path && kept.place == at.place {
                 cx.reach_only();
             }
-            cx.count_scope();
-            cx.runs();
-            if state.new {
-                cx.mark_changed();
-            }
-            let tokens = if scope.memo.is_some() { super::env::tokens(cx) } else { flow.tokens.clone() };
-            let reads = scope.memo.map(|_| begin_reads(cx, false));
-            let mut inner = Ui::new(cx, Flow::new(id, start, region, gap, tokens).in_view(flow.view).with_sweep(flow.sweep));
-            let ctx = inner.ctx().clone();
-            crate::layout::begin_capture(&ctx);
-            let value = content(&mut inner);
-            kept.column_reports = crate::layout::end_capture(&ctx);
-            let Ui { cx, flow: mut inner, .. } = inner;
-            if let Some(reads) = reads {
-                end_reads(reads, cx);
-            }
-            super::node::set_drawn(&mut kept.drawn, cx, inner.take_drawn(start));
-            let size: Vec2 = inner.content_size();
+            let run = ScopeRun {
+                id: at.id,
+                start: at.start,
+                region: at.region,
+                gap: at.gap,
+                view: flow.view,
+                sweep: flow.sweep,
+                tokens: scope.memo.is_none().then(|| flow.tokens.clone()),
+            };
+            let (value, inner) = run_scope(cx, kept, state, run, content);
             flow.absorb(&inner);
-            flow.allocate(Some(cx.node()), size, false);
-            if kept.placed != inner.placed || kept.size != size || !shown {
-                kept.placed = inner.placed;
-                kept.size = size;
-                cx.mark_changed();
-                cx.request_layout();
-            }
-            kept.id = id;
-            kept.note_id(cx, id);
-            kept.place = place;
+            flow.allocate(Some(cx.node()), inner.content_size(), false);
+            settle_scope(cx, kept, &inner, shown);
+            kept.id = at.id;
+            kept.note_id(cx, at.id);
+            kept.place = at.place;
             if scope.memo.is_some() {
                 kept.key = Some(u128::from(key));
-                kept.value = Some(Box::new(KeptValue { value: value.clone(), origin: start }));
+                kept.value = Some(Box::new(KeptValue { value: value.clone(), origin: at.start }));
             }
             Some(Shown { value, fresh: true })
         })

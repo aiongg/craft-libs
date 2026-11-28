@@ -38,6 +38,7 @@ mod sampler;
 mod settle;
 mod shell;
 pub(crate) mod steps;
+mod view;
 pub(crate) mod text;
 pub mod toast;
 pub mod tooltip;
@@ -113,6 +114,7 @@ pub use memo_view::{MemoView, Outbox};
 pub use overlay::{Overlay, OverlayUi, Overlays, Popup, PopupHandle, SizeLimits, Trigger};
 pub use pages::Pages;
 pub use paint_ui::PaintUi;
+pub use view::View;
 pub use props::{Common, Props, Resolved, Tooltip, TooltipAt, TooltipSpec, TooltipWhen};
 #[doc(hidden)]
 pub use registry::{CollectionEntry, ContainerEntry, Exemption, LeafEntry, PatternKind, PatternProbe, Probe, Registration, ShowEntry};

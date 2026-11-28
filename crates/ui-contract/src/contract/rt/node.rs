@@ -559,6 +559,9 @@ pub(crate) struct Kept {
     pub(crate) placed: Vec<Placed>,
     /// A scope's returned value; for a shaped component node, what its last pass reported (`ShapeHooks::take_kept`).
     pub(crate) value: Option<Box<dyn Any>>,
+    /// A view's props and the place it was entered at, which it restarts from (`rt/view.rs`); `None` for every other
+    /// node.
+    pub(crate) view: Option<Box<super::view::ViewEntry>>,
     /// The node size cache: the size the node takes for each proposal and room it was measured or
     /// shown in since its last run. It holds while the node keeps its key and carries no mark: a
     /// measuring run asks a kept node for its size here instead of running it. A measure fills it
@@ -695,6 +698,7 @@ impl Kept {
             ids: None,
             press_part: 0,
             key: None,
+            view: None,
             place: Place::default(),
             size: Vec2::ZERO,
             sense: Sense::empty(),
@@ -1302,6 +1306,11 @@ impl Element for ScopeNode {
             cx.clip(bounds);
         }
         paint_drawn(kept, cx);
+    }
+
+    /// A view restarts alone: its body on its kept props (`rt/view.rs`).
+    fn restart(&self, kept: &mut Kept, app: &dyn Any, cx: &mut craft_ui_rt::BuildCx<'_>, state: craft_ui_rt::InlineState) {
+        super::view::restart(kept, app, cx, state);
     }
 
     /// The window root is the last claimant on every key's path: Tab and F6, then the command the

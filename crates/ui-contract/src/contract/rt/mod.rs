@@ -57,6 +57,7 @@ pub(crate) mod textures;
 pub(crate) mod tip;
 pub(crate) mod toast;
 pub(crate) mod ui;
+pub(crate) mod view;
 pub(crate) mod windows;
 
 pub(crate) use crate::primitives::textures::TextureKey;

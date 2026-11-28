@@ -85,6 +85,11 @@ pub struct FrameReport {
     pub access_patches: u32,
     /// Memo evaluations: at their creation and in the settles before each build round.
     pub memo_evals: u32,
+    /// Restart roots (views) the build pass ran alone, without their owners' builds.
+    pub restarts: u32,
+    /// Inline nodes the build visited: reconciled ([`crate::BuildCx::inline`]), kept in place
+    /// ([`crate::BuildCx::keep_keyed`]) or restarted.
+    pub reached: u32,
 }
 
 #[derive(Default)]
@@ -103,6 +108,8 @@ pub(crate) struct Counters {
     pub(crate) access_visits: u32,
     pub(crate) access_rebuilds: u32,
     pub(crate) access_patches: u32,
+    pub(crate) restarts: u32,
+    pub(crate) reached: u32,
 }
 
 /// The cells every window shares.
@@ -156,6 +163,8 @@ pub struct Runtime {
     /// Layouts kept across frames for every text the frame's engine shapes.
     text_cache: TextCache,
     pub(crate) counters: Counters,
+    /// The type of the app the host lends for the frame that runs (`()` when it lends none).
+    pub(crate) lent: std::any::TypeId,
     pub(crate) version_clock: u64,
     /// The step's input time in seconds; every event of a step shares it.
     pub(crate) time: f64,
@@ -232,6 +241,7 @@ impl Runtime {
             images: ImageStore::default(),
             text_cache: TextCache::default(),
             counters: Counters::default(),
+            lent: std::any::TypeId::of::<()>(),
             version_clock: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed) << 32,
             time: 0.0,
             interact: IdMap::default(),
@@ -895,6 +905,7 @@ impl Runtime {
         let mut report = FrameReport::default();
         self.counters = Counters::default();
         self.store.memo_evals = 0;
+        self.lent = <dyn Any>::type_id(&*app);
         self.note_text_stack(text.stack_generation());
         if std::mem::take(&mut self.away_check) && !self.windows.values().any(|w| *self.store.peek(w.env.window_focused)) {
             self.dismiss_away(None);
@@ -972,6 +983,8 @@ impl Runtime {
         report.access_rebuilds = self.counters.access_rebuilds;
         report.access_patches = self.counters.access_patches;
         report.memo_evals = std::mem::take(&mut self.store.memo_evals);
+        report.restarts = self.counters.restarts;
+        report.reached = self.counters.reached;
         self.tree.build_q.extend(held);
         report
     }
@@ -1031,7 +1044,9 @@ impl Runtime {
     }
 
     /// Builds the queued nodes, owners first. An inline root runs `roots` (or waits in `held`
-    /// without it); other inline nodes are reached by their owners' builds.
+    /// without it); a restart root runs alone with the lent app (or waits in `held` while another app's type is lent);
+    /// other inline nodes are reached by their owners' builds. A node an owner's build reached earlier in the pass
+    /// carries no mark any more and is passed over.
     fn build_pass(&mut self, roots: &mut Option<&mut Roots<'_>>, app: &mut dyn Any, held: &mut Vec<NodeId>, text: &mut dyn TextEngine) {
         use crate::tree::Dirty;
         let queue = std::mem::take(&mut self.tree.build_q);
@@ -1039,7 +1054,14 @@ impl Runtime {
         for id in queue {
             let Some(n) = self.tree.nodes.get(&id) else { continue };
             if n.inline {
-                if n.owner.is_none() && (n.dirty.has(Dirty::BUILD) || n.dirty.has(Dirty::PATH)) {
+                let queued = n.dirty.has(Dirty::BUILD) || n.dirty.has(Dirty::PATH);
+                if let Some(wants) = n.restart.filter(|_| n.owner.is_some() && queued) {
+                    if wants == std::any::TypeId::of::<()>() || wants == self.lent {
+                        crate::build::build_restart(self, id, &*app, &mut *text);
+                    } else {
+                        held.push(id);
+                    }
+                } else if n.owner.is_none() && queued {
                     // A hosted window's root is filled by its requester's build, never by `roots`.
                     if let Some(requester) = self.host_of(n.window) {
                         self.tree.mark_build(requester);
