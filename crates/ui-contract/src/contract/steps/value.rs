@@ -100,8 +100,9 @@ fn resolve_value<V: Value>(comp: &mut dyn ValueSource<V>, stage: &mut MemoryStag
     let removed = false;
     if stage.shown::<Gesture<V>>(slot).is_running() {
         // A typing run cut short by the removal is forgotten: its text reached the binding as it was typed, and the value
-        // from before it may be long stale by the time the component is shown again.
-        let typing_cut_short = removed && crate::contract::text::run_open(stage, id);
+        // from before it may be long stale by the time the component is shown again. The node's editor instance, and
+        // its typing run, went with the node.
+        let typing_cut_short = removed;
         // `(given, value)` of a single-valued binding the app owns.
         let host = comp.binding().and_then(|bind| match bind.get() {
             Some(Mixed::Same(value)) if !bind.is_kept() => Some((bind.is_given(), value)),

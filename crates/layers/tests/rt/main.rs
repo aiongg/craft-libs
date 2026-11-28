@@ -235,7 +235,6 @@ fn a_rename_committed_by_enter_leaves_no_editor_behind() {
 }
 
 #[test]
-#[ignore = "needs TextField on its editor instance (G2 S4b: waits on the lead's answers)"]
 fn a_character_typed_in_the_rename_field_runs_nothing_and_enter_takes_at_most_two_rounds() {
     // The editor's instance takes a typed character as it arrives and repaints its text node alone. Enter delivers the
     // commit to the field's `show()` in the list's run; the panel's rename of the layer is the second round.

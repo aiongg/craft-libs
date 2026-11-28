@@ -849,9 +849,10 @@ impl Element for ComponentNode {
         self.text
     }
 
-    /// The caret rect the last run reported (`Cx::ime_cursor`), in the node's coordinates.
+    /// The caret rect in the node's coordinates: where the editor instance last placed it (an edit it took at event
+    /// time moves it), else the one the last run reported (`Cx::ime_cursor`).
     fn ime_cursor(&self, kept: &Kept) -> Option<Rect> {
-        kept.ime.caret()
+        kept.instance_ref::<crate::contract::text::EditorInstance>().and_then(|editor| editor.ime_caret()).or_else(|| kept.ime.caret())
     }
 
     fn ime_surrounding(&self, kept: &Kept, since: Option<u64>) -> Option<craft_ui_rt::ImeSurrounding> {
@@ -883,9 +884,6 @@ impl Element for ComponentNode {
             for list in super::items::member_lists(&kept.members, hovered, pressed) {
                 cx.extend(list);
             }
-        }
-        if let Some(edit) = &kept.ime.edit {
-            edit.paint(cx);
         }
         super::cursor::record_own_shape(kept, cx);
         if let Some(claim) = kept.claim.filter(|_| !kept.sense.is_empty()) {

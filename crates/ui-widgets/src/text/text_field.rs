@@ -252,6 +252,14 @@ impl<'a, C: Codec + Clone + 'static> TextField<'a, C> {
         self
     }
 
+    /// The text stays with the field until editing ends (Enter, Escape, a focus loss), and only then reaches the
+    /// binding: nothing applies as typed, and typing runs nothing. For a value that is applied once, as a rename is.
+    #[must_use]
+    pub fn applies_on_commit(mut self) -> Self {
+        self.options.applies_on_commit = true;
+        self
+    }
+
     /// Tab inserts a tab; off, Tab moves focus.
     #[must_use]
     pub fn tab_inserts(mut self, on: bool) -> Self {

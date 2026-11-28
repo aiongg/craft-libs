@@ -297,7 +297,8 @@ pub struct CxCore<'a> {
     /// scrub (`Scrub::on_field`) leaves such a press to the text.
     pub(crate) text_takes_pointer: bool,
     /// The text part's engine paint of this run, kept on the node (`ImeKept::edit`) and replayed by its paint.
-    pub(crate) edit_paint: Option<craft_ui_rt::text_edit::EditPaint>,
+    /// The run read its text part's result (`Cx::text`); kept on the editor instance at step 17.
+    pub(crate) text_read: Cell<bool>,
     /// The row and column counts of the collection, which the item step records for its node.
     pub(crate) grid: crate::runtime::access::GridPlace,
     /// The text part's completion list is open: Escape belongs to its popup, not to the component's gesture.

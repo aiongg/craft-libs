@@ -820,12 +820,6 @@ pub(crate) fn run_shaped<C: Component>(
         };
         crate::contract::text::run(&mut cxx, &mut parts.text, text_in)
     };
-    // The text step places the editor in window coordinates; the node paints it in its own.
-    kept.ime.edit = cxx.core.edit_paint.take().map(|mut edit| {
-        edit.origin -= rect.min.to_vec2();
-        edit.clip = edit.clip.translate(Pos2::ZERO - rect.min);
-        edit
-    });
     crate::contract::text::yield_pointer(cxx.core, &mut kept.parts);
 
     // 9 update, then the stops it decides (a member that joins its body's roving group).
@@ -1003,6 +997,7 @@ pub(crate) fn run_shaped<C: Component>(
         None => (None, RingShape::Bounds),
     };
 
+    cxx.core.keep_text_reads();
     // 17 finish: the activation fires the bound command once, at event time on the board's handler.
     let activated = component.activated(&cxx) && resolved.enabled;
     let injected = cxx.core.injected.take().filter(|_| resolved.enabled);
