@@ -18,7 +18,7 @@ use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rangef
 use super::edge::{EdgeBand, EdgeRule};
 use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
-use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, OpenChange, RowState};
+use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, DropAt, DropKind, DropPlace, ListDrag, OpenChange, RowState};
 use crate::contract::run::RunAt;
 use crate::contract::{Handlers, ItemOutput, LiveCursor, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
@@ -406,6 +406,29 @@ type RowFn<K> = Rc<dyn for<'u, 'a, 'c> Fn(&dyn Any, &mut RowUi<'u, 'a, 'c, K>)>;
 type LeadFn<K> = Rc<dyn Fn(&dyn Any, &mut Reader<'_>) -> Option<K>>;
 type ToggleFn<K> = Rc<dyn Fn(&dyn Any, &K, &ColumnKey) -> bool>;
 pub(crate) type TextFn<K> = Rc<dyn Fn(&dyn Any, &K) -> Option<String>>;
+type KeyTestFn<K> = Rc<dyn Fn(&dyn Any, &K) -> bool>;
+type AcceptsFn<K> = Rc<dyn Fn(&dyn Any, &dyn RowOrder<K>, &ListDrag<K>, Option<&K>, usize) -> bool>;
+/// A drop kind of a collection on the model: its payload type, its place and its test over the app, the order and the
+/// payload.
+pub(crate) struct ModelDrop<K> {
+    payload: std::any::TypeId,
+    place: DropPlace,
+    accepts: Rc<dyn Fn(&dyn Any, &dyn RowOrder<K>, &dyn Any, &DropAt<K>) -> bool>,
+}
+
+impl<K> Clone for ModelDrop<K> {
+    fn clone(&self) -> Self {
+        ModelDrop { payload: self.payload, place: self.place, accepts: Rc::clone(&self.accepts) }
+    }
+}
+
+impl<K: 'static> ModelDrop<K> {
+    /// The drop kind over `app` and `order`, as the collection's run and its drag steps read every kind.
+    pub(crate) fn bound<'s>(&self, app: &'s dyn Any, order: Arc<dyn RowOrder<K>>) -> DropKind<'s, K> {
+        let accepts = Rc::clone(&self.accepts);
+        DropKind::erased(self.payload, self.place, Rc::new(move |payload: &dyn Any, at: &DropAt<K>| accepts(app, &*order, payload, at)))
+    }
+}
 /// The closures of a collection on the model, over the app behind `dyn Any`; the typed setters check the app's type.
 pub(crate) struct ModelFns<K> {
     pub(crate) keys: Option<KeysFn<K>>,
@@ -417,6 +440,10 @@ pub(crate) struct ModelFns<K> {
     pub(crate) toggle_enabled: Option<ToggleFn<K>>,
     pub(crate) edge: Option<EdgeRule<K>>,
     pub(crate) text: Option<TextFn<K>>,
+    pub(crate) can_rename: Option<KeyTestFn<K>>,
+    pub(crate) can_drag: Option<KeyTestFn<K>>,
+    pub(crate) accepts: Option<AcceptsFn<K>>,
+    pub(crate) drops: Vec<ModelDrop<K>>,
 }
 
 impl<K> Clone for ModelFns<K> {
@@ -431,13 +458,31 @@ impl<K> Clone for ModelFns<K> {
             toggle_enabled: self.toggle_enabled.clone(),
             edge: self.edge.clone(),
             text: self.text.clone(),
+            can_rename: self.can_rename.clone(),
+            can_drag: self.can_drag.clone(),
+            accepts: self.accepts.clone(),
+            drops: self.drops.clone(),
         }
     }
 }
 
 impl<K> Default for ModelFns<K> {
     fn default() -> Self {
-        ModelFns { keys: None, selected: None, row: None, lead: None, row_lead: None, toggled: None, toggle_enabled: None, edge: None, text: None }
+        ModelFns {
+            keys: None,
+            selected: None,
+            row: None,
+            lead: None,
+            row_lead: None,
+            toggled: None,
+            toggle_enabled: None,
+            edge: None,
+            text: None,
+            can_rename: None,
+            can_drag: None,
+            accepts: None,
+            drops: Vec::new(),
+        }
     }
 }
 
@@ -501,6 +546,14 @@ impl<K> std::fmt::Debug for ListModel<K> {
 fn lent<A: 'static>(app: &dyn Any) -> &A {
     app.downcast_ref::<A>()
         .unwrap_or_else(|| panic!("a collection's model reads the app as {}, but the host lends another", std::any::type_name::<A>()))
+}
+
+/// The order `keys` gave, as `O`.
+fn order_as<K, O: 'static>(order: &dyn RowOrder<K>) -> &O {
+    order
+        .as_any()
+        .downcast_ref::<O>()
+        .unwrap_or_else(|| panic!("a collection's test reads its order as {}, but its keys give another", std::any::type_name::<O>()))
 }
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
@@ -601,6 +654,62 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
         };
         let cursor = move |app: &dyn Any, above: &K| cursor(lent::<A>(app), above);
         self.fns.edge = Some(EdgeRule { mods, line: Rc::new(line), cursor: Rc::new(cursor) });
+    }
+
+    /// Which rows may be renamed, asked of the app the host lends; a rename request on another row does nothing.
+    pub fn can_rename<A: 'static>(&mut self, test: impl Fn(&A, &K) -> bool + 'static) {
+        self.lend::<A>();
+        self.fns.can_rename = Some(Rc::new(move |app: &dyn Any, key: &K| test(lent::<A>(app), key)));
+    }
+
+    /// Which rows may be dragged, asked of the app the host lends.
+    pub fn can_drag<A: 'static>(&mut self, test: impl Fn(&A, &K) -> bool + 'static) {
+        self.lend::<A>();
+        self.fns.can_drag = Some(Rc::new(move |app: &dyn Any, key: &K| test(lent::<A>(app), key)));
+    }
+
+    /// Where the collection's own drag may land, asked of the app the host lends and the order `keys` gave (of type
+    /// `O`): the test gets the drag, the row under the pointer and the position before which the dragged rows would go.
+    pub fn accepts<A: 'static, O: 'static>(&mut self, test: impl Fn(&A, &O, &ListDrag<K>, Option<&K>, usize) -> bool + 'static) {
+        self.lend::<A>();
+        self.fns.accepts = Some(Rc::new(move |app: &dyn Any, order: &dyn RowOrder<K>, drag: &ListDrag<K>, over: Option<&K>, insert: usize| {
+            test(lent::<A>(app), order_as::<K, O>(order), drag, over, insert)
+        }));
+    }
+
+    /// Takes drops of payload type `P` that did not start in the collection, at `place`, where `accepts` passes for
+    /// the app the host lends, the order `keys` gave (of type `O`), the payload and the place under the pointer. Kinds
+    /// are tried in the order they are added, after the collection's own (`Collection::drops`).
+    pub fn takes_drop<A: 'static, O: 'static, P: Send + Sync + 'static>(
+        &mut self,
+        place: DropPlace,
+        accepts: impl Fn(&A, &O, &P, &DropAt<K>) -> bool + 'static,
+    ) {
+        self.lend::<A>();
+        let accepts = move |app: &dyn Any, order: &dyn RowOrder<K>, payload: &dyn Any, at: &DropAt<K>| {
+            payload.downcast_ref::<P>().is_some_and(|payload| accepts(lent::<A>(app), order_as::<K, O>(order), payload, at))
+        };
+        self.fns.drops.push(ModelDrop { payload: std::any::TypeId::of::<P>(), place, accepts: Rc::new(accepts) });
+    }
+
+    /// The model's rename test of `key` over the lent `app`; `None` without one.
+    pub(crate) fn may_rename(&self, app: &dyn Any, key: &K) -> Option<bool> {
+        self.fns.can_rename.as_ref().map(|test| test(app, key))
+    }
+
+    /// The model's drag test of `key` over the lent `app`; `None` without one.
+    pub(crate) fn may_drag(&self, app: &dyn Any, key: &K) -> Option<bool> {
+        self.fns.can_drag.as_ref().map(|test| test(app, key))
+    }
+
+    /// The model's test of where its own drag lands, over the lent `app` and the run's `order`; `None` without one.
+    pub(crate) fn may_land(&self, app: &dyn Any, order: &dyn RowOrder<K>, drag: &ListDrag<K>, over: Option<&K>, insert: usize) -> Option<bool> {
+        self.fns.accepts.as_ref().map(|test| test(app, order, drag, over, insert))
+    }
+
+    /// The model's drop kinds, which the run binds to the lent app and its order (`ModelDrop::bound`).
+    pub(crate) fn fns_drops(&self) -> &[ModelDrop<K>] {
+        &self.fns.drops
     }
 
     /// What the rows show besides the app's data (a panel's look settings): handed to `row` (`RowUi::row_input`), and

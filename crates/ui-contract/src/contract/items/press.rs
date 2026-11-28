@@ -34,7 +34,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             && props.rename
             && props.rename_column.is_some()
             && layout.column_at(press.origin, press.offset).and_then(|column| self.header.key_at(column)) == props.rename_column.as_ref()
-            && comp.can_rename(&key);
+            && self.can_rename(comp, &key);
         if names && !self.source.section_stop(at) {
             self.drags.rename = Some(key);
         } else if activates {
@@ -117,7 +117,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                         && props.slow_click_rename
                         && props.rename
                         && !self.source.section_stop(at)
-                        && comp.can_rename(&key)
+                        && self.can_rename(comp, &key)
                         && self.selected_keys(&self.selection) == std::slice::from_ref(&key);
                     if slow {
                         let point = start.origin;

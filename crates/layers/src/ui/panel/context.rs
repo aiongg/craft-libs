@@ -2,7 +2,7 @@
 
 use craft_ui::contract::CxCore;
 use craft_ui::contract::Id;
-use craft_ui::contract::{DropAt, DropKind, DropPlace, Show};
+use craft_ui::contract::{DropAt, DropPlace, Show};
 use craft_ui::list::{List, ListRow, ListWords};
 use craft_ui::list::{TextureThumb, ThumbPicture};
 use craft_ui::primitives::ContentPainterCx;
@@ -10,7 +10,8 @@ use craft_ui::primitives::textures::{Priority, Revision as PixelRevision, Textur
 use craft_ui_rt::Rect;
 use std::rc::Rc;
 
-use super::body::SourceOf;
+use super::body::{RowsModel, SourceOf, TreeOf};
+use super::drag::host_drop_place;
 use super::events::LayerPosition;
 use super::row::PictureSpec;
 use super::{LayerRowLook, LayersPanelWords};
@@ -107,32 +108,33 @@ impl<Id: Clone + 'static, A: 'static, C: Show + 'static, B: Fn(&A, &Id, &LayerIn
     }
 }
 
-/// Where a drop at a row or gap lands among the layers, when it lands on a place the host may take.
-pub(super) type HostPlace<'l, Id> = dyn Fn(&DropAt<LayerRowKey<Id>>) -> Option<(Id, LayerPosition)> + 'l;
-
 /// The host's payload type dragged from outside the rows (`LayersPanel::takes_drop`), with its type erased so the panel
 /// holds one.
-pub(super) trait HostDrops<Id> {
-    /// `list` taking the payload between rows and onto them where `place` names a layer place the host accepts.
-    fn kinds<'l>(&'l self, list: List<'l, LayerRowKey<Id>>, place: &'l HostPlace<'l, Id>) -> List<'l, LayerRowKey<Id>>
-    where
-        Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static;
+pub(super) trait HostDrops<A, T: LayerTree> {
+    /// `list` taking the payload between rows and onto them where the drop's place among the layers (over the tree
+    /// `tree` reads from the app and the rows' order) is one the host accepts.
+    fn kinds(self: Rc<Self>, list: List<'static, LayerRowKey<T::Id>>, tree: TreeOf<A, T>) -> List<'static, LayerRowKey<T::Id>>;
 }
 
 /// A [`HostDrops`] of the payload type `P` and the host's `accepts`.
-pub(super) struct HostDrop<P, A> {
-    pub(super) accepts: A,
+pub(super) struct HostDrop<P, F> {
+    pub(super) accepts: F,
     pub(super) payload: PhantomData<fn() -> P>,
 }
 
-impl<Id, P: Send + Sync + 'static, A: Fn(&P, &Id, LayerPosition) -> bool> HostDrops<Id> for HostDrop<P, A> {
-    fn kinds<'l>(&'l self, list: List<'l, LayerRowKey<Id>>, place: &'l HostPlace<'l, Id>) -> List<'l, LayerRowKey<Id>>
-    where
-        Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static,
-    {
-        let accepting =
-            move |payload: &P, at: &DropAt<LayerRowKey<Id>>| place(at).is_some_and(|(target, position)| (self.accepts)(payload, &target, position));
-        list.takes_drop(DropKind::new(DropPlace::Between, accepting)).takes_drop(DropKind::new(DropPlace::Onto, accepting))
+impl<A: 'static, T: LayerTree + 'static, P: Send + Sync + 'static, F: Fn(&P, &T::Id, LayerPosition) -> bool + 'static> HostDrops<A, T>
+    for HostDrop<P, F>
+{
+    fn kinds(self: Rc<Self>, list: List<'static, LayerRowKey<T::Id>>, tree: TreeOf<A, T>) -> List<'static, LayerRowKey<T::Id>> {
+        let accepting = |drops: Rc<Self>, tree: TreeOf<A, T>| {
+            move |app: &A, order: &RowsModel<T::Id>, payload: &P, at: &DropAt<LayerRowKey<T::Id>>| {
+                let tree = tree(app);
+                let place = host_drop_place(order.keys(), &|id: &T::Id| tree.parent(id), at);
+                place.is_some_and(|(target, position)| (drops.accepts)(payload, &target, position))
+            }
+        };
+        let between = accepting(Rc::clone(&self), Rc::clone(&tree));
+        list.app_takes_drop(DropPlace::Between, between).app_takes_drop(DropPlace::Onto, accepting(self, tree))
     }
 }
 
@@ -167,7 +169,6 @@ pub(super) struct PanelContext<'a, T: LayerTree> {
     pub(super) visibility_key: Option<craft_keymap::Chord>,
     pub(super) look: LayerRowLook,
     pub(super) deletable: bool,
-    pub(super) drops: Option<&'a (dyn HostDrops<T::Id> + 'a)>,
 }
 
 impl<'a, T: LayerTree> PanelContext<'a, T> {

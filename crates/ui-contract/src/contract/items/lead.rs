@@ -225,7 +225,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     pub(super) fn drag_select(&mut self, comp: &C, cx: &mut Cx<'_, C>, layout: &C::ItemLayout, at: Placement) {
         let id = cx.core.id;
         let own = cx.core.dragging_of(TypeId::of::<ListDrag<C::Key>>()).is_some()
-            || comp.drops().iter().any(|kind| cx.core.dragging_of(kind.payload()).is_some());
+            || self.drops(comp).iter().any(|kind| cx.core.dragging_of(kind.payload()).is_some());
         let pos = if own { None } else { foreign_drag_pointer(&cx.core) };
         let slot = sub(id, "drag rest row");
         let before = *cx.core.memory.shown::<DragRest>(slot);

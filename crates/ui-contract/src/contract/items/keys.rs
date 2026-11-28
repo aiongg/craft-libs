@@ -235,7 +235,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             && props.reorder.is_some()
             && let Some(at) = lead_at
             && !self.source.section_stop(at)
-            && comp.can_drag(&self.source.key(at))
+            && self.can_drag(comp, &self.source.key(at))
         {
             self.key_reorder(comp, cx, props, at, mv);
         }
@@ -243,7 +243,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             && cx.core.intents.take(Intent::Rename)
             && let Some(at) = lead_at
             && !self.source.section_stop(at)
-            && comp.can_rename(&self.source.key(at))
+            && self.can_rename(comp, &self.source.key(at))
         {
             self.begin_rename(comp, cx, at);
         }

@@ -15,7 +15,9 @@ use super::press::ItemsInstance;
 use super::{Anchor, Held, ItemsHooks, LastLayout, LayoutStamp, Lead, Placement, Renaming, Rows, Source, key_hash};
 use super::{request, rows};
 use crate::contract::ValueOf;
-use crate::contract::collection::{CollectionEvent, CollectionProps, ColumnLayout, Gestures, HoverLead, ItemsOut, Rename, RowState, ShownRow};
+use crate::contract::collection::{
+    CollectionEvent, CollectionProps, ColumnLayout, DropKind, Gestures, HoverLead, ItemsOut, ListDrag, Rename, RowState, ShownRow,
+};
 use crate::contract::cx::BodyCx;
 use crate::contract::rt::items::{BandPlace, RowFacts, RowPlaces, RowsView, rows_view};
 use crate::contract::run::{Measuring, ShapeHooks};
@@ -1128,7 +1130,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             }
             if let Some(forward) = editor.left_by_tab.filter(|_| self.ended_rename) {
                 // Tab continues the rename on the next renamable row; past the last one focus returns to the collection.
-                let renamable = |row: &usize| !self.source.section_stop(*row) && comp.can_rename(&self.source.key(*row));
+                let renamable = |row: &usize| !self.source.section_stop(*row) && self.can_rename(comp, &self.source.key(*row));
                 let next = if forward { (at + 1..len).find(renamable) } else { (0..at).rev().find(renamable) };
                 self.refocus = next.is_none();
                 if let Some(next) = next {
@@ -1347,4 +1349,38 @@ fn shares_scroll(props: &CollectionProps, env: &Env) -> bool {
 /// that body. Its rows' scope names it as their scroll owner then (`rows_env`).
 pub(super) fn scrolls_rows(props: &CollectionProps, env: &Env) -> bool {
     props.max_rows.is_some() || (!props.natural_height && !shares_scroll(props, env))
+}
+
+impl<'s, C: Collection> ItemsHooks<'s, '_, C> {
+    /// Whether the row of `key` may be renamed: on the model, its test over the lent app, else the collection's.
+    pub(super) fn can_rename(&self, comp: &C, key: &C::Key) -> bool {
+        comp.model().zip(self.app).and_then(|(model, app)| model.may_rename(app, key)).unwrap_or_else(|| comp.can_rename(key))
+    }
+
+    /// Whether the row of `key` may be dragged: on the model, its test over the lent app, else the collection's.
+    pub(super) fn can_drag(&self, comp: &C, key: &C::Key) -> bool {
+        comp.model().zip(self.app).and_then(|(model, app)| model.may_drag(app, key)).unwrap_or_else(|| comp.can_drag(key))
+    }
+
+    /// Where the collection's own drag may land: on the model, its test over the lent app and the run's order, else
+    /// the collection's.
+    pub(super) fn accepts(&self, comp: &C, drag: &ListDrag<C::Key>, over: Option<&C::Key>, insert: usize) -> bool {
+        let order = self.model.as_ref().map(|run| &*run.order);
+        let model = comp.model().zip(self.app).zip(order);
+        model.and_then(|((model, app), order)| model.may_land(app, order, drag, over, insert)).unwrap_or_else(|| comp.accepts(drag, over, insert))
+    }
+
+    /// What the collection takes from drags that did not start in it, in order: the collection's kinds, then on the
+    /// model its kinds over the lent app and the run's order.
+    pub(super) fn drops<'k>(&self, comp: &'k C) -> Vec<DropKind<'k, C::Key>>
+    where
+        's: 'k,
+    {
+        let mut kinds = comp.drops().to_vec();
+        if let (Some(model), Some(app), Some(run)) = (comp.model(), self.app, self.model.as_ref()) {
+            let app: &'k dyn std::any::Any = app;
+            kinds.extend(model.fns_drops().iter().map(|kind| kind.bound(app, Arc::clone(&run.order))));
+        }
+        kinds
+    }
 }

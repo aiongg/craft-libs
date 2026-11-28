@@ -833,8 +833,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     /// nowhere.
     fn kind_drop(&mut self, comp: &C, cx: &mut Cx<'_, C>, layout: &C::ItemLayout, place: (Rect, ScrollPos, bool), own: bool) {
         let (rect, _, rtl) = place;
-        let drops = comp.drops();
-        for kind in drops {
+        let drops = self.drops(comp);
+        for kind in &drops {
             if own && !matches!(kind.place(), DropPlace::Onto) {
                 continue;
             }
@@ -882,7 +882,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 let hit = (origin.y >= rect.min.y)
                     .then(|| layout.hit(Self::logical(layout, rect, rtl, origin), offset))
                     .flatten()
-                    .filter(|&at| self.source.enabled(at) && !self.source.section_stop(at) && comp.can_drag(&self.source.key(at)));
+                    .filter(|&at| self.source.enabled(at) && !self.source.section_stop(at) && self.can_drag(comp, &self.source.key(at)));
                 if self.drags.sweep.is_none()
                     && let Some(at) = hit
                 {
@@ -929,10 +929,10 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 let groups = rule.into_groups && matches!(layout.nav(), NavShape::Tree);
                 let step = groups.then(|| cx.env.control(cx.core.resolved.size).icon);
                 spot = if self.source.is_empty() {
-                    self.empty_spot(rect, layer(at)).filter(|spot| comp.accepts(&payload, None, spot.insert))
+                    self.empty_spot(rect, layer(at)).filter(|spot| self.accepts(comp, &payload, None, spot.insert))
                 } else {
                     self.spot(layout, rect, offset, rtl, step, layer(at))
-                        .filter(|spot| comp.accepts(&payload, Some(&self.source.key(spot.over)), spot.insert))
+                        .filter(|spot| self.accepts(comp, &payload, Some(&self.source.key(spot.over)), spot.insert))
                         .filter(|spot| !groups || !self.inside_dragged(&payload, spot.parent))
                 };
                 let copy = rule.copy;
@@ -990,10 +990,10 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             let groups = rule.into_groups && matches!(layout.nav(), NavShape::Tree);
             let step = groups.then(|| cx.env.control(cx.core.resolved.size).icon);
             let spot = if self.source.is_empty() {
-                self.empty_spot(rect, point).filter(|spot| comp.accepts(payload, None, spot.insert))
+                self.empty_spot(rect, point).filter(|spot| self.accepts(comp, payload, None, spot.insert))
             } else {
                 self.spot(layout, rect, offset, rtl, step, point)
-                    .filter(|spot| comp.accepts(payload, Some(&self.source.key(spot.over)), spot.insert))
+                    .filter(|spot| self.accepts(comp, payload, Some(&self.source.key(spot.over)), spot.insert))
                     .filter(|spot| !groups || !self.inside_dragged(payload, spot.parent))
             };
             if let Some(spot) = spot {
@@ -1002,7 +1002,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 return state.finish() | 1;
             }
         }
-        let drops = comp.drops();
+        let drops = self.drops(comp);
         for (n, kind) in drops.iter().enumerate() {
             if own.is_some() && !matches!(kind.place(), DropPlace::Onto) {
                 continue;
@@ -1156,7 +1156,9 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         let keys = self.keys_at(&places);
         let key = self.source.key(at);
         // The collection's own reorder rules govern a stacking key as they govern a drag.
-        if !keys.iter().all(|moved| comp.can_drag(moved)) || !comp.accepts(&ListDrag::new(cx.core.id, keys.clone(), key.clone()), None, gap.insert) {
+        if !keys.iter().all(|moved| self.can_drag(comp, moved))
+            || !self.accepts(comp, &ListDrag::new(cx.core.id, keys.clone(), key.clone()), None, gap.insert)
+        {
             return;
         }
         let before = ReorderMove::new(key.clone(), keys.clone(), from, false).in_group(held);

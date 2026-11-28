@@ -242,7 +242,7 @@ pub struct LayersPanel<'a, A, T: LayerTree> {
     rename: Option<T::Id>,
     document: Option<u64>,
     look: LayerRowLook,
-    drops: Option<Rc<dyn HostDrops<T::Id>>>,
+    drops: Option<Rc<dyn HostDrops<A, T>>>,
     footer: Option<FooterFn<'a>>,
     deletable: bool,
 }
@@ -372,7 +372,11 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
     }
 
     /// The rows take a `P` dragged from outside the list, before, after or into a layer, wherever `accepts` passes.
-    pub fn takes_drop<P: Send + Sync + 'static>(mut self, accepts: impl Fn(&P, &T::Id, LayerPosition) -> bool + 'static) -> Self {
+    pub fn takes_drop<P: Send + Sync + 'static>(mut self, accepts: impl Fn(&P, &T::Id, LayerPosition) -> bool + 'static) -> Self
+    where
+        A: 'static,
+        T: 'static,
+    {
         self.drops = Some(Rc::new(HostDrop { accepts, payload: PhantomData::<fn() -> P> }));
         self
     }
@@ -485,7 +489,6 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
             visibility_key,
             look,
             deletable,
-            drops: drops.as_deref(),
         };
         // The selection the app builds over its tree, once per write that changes what it reads: each band row's
         // selection and facts memos, the list's lead and its event-time picks read this memo, never the tree's selection.
@@ -684,7 +687,7 @@ struct RowsFns<A, T: LayerTree> {
     handlers: Handlers,
     sweeps: SharedSweeps,
     menu: MenuCell<T::Id>,
-    drops: Option<Rc<dyn HostDrops<T::Id>>>,
+    drops: Option<Rc<dyn HostDrops<A, T>>>,
 }
 
 impl<A: 'static, T: LayerTree + 'static> craft_ui::contract::View<A> for RowsView<A, T> {
@@ -708,7 +711,6 @@ impl<A: 'static, T: LayerTree + 'static> craft_ui::contract::View<A> for RowsVie
             visibility_key: *visibility_key,
             look: row_input.look,
             deletable: *deletable,
-            drops: drops.as_deref(),
         };
         let thumbs = row_input.options.thumbnail_size;
         let rows = LazyRows { tree, filter, opened, thumbs, model: OnceCell::new() };
@@ -722,6 +724,7 @@ impl<A: 'static, T: LayerTree + 'static> craft_ui::contract::View<A> for RowsVie
             filter: filter.clone(),
             opened: opened.clone(),
             row_input: row_input.clone(),
+            drops,
             on_event,
         };
         let body = show_body(ui, app, &cx, parts, &rows, reveal.clone());
@@ -785,7 +788,6 @@ fn list_handler<A: 'static, T: LayerTree + 'static>(
                 visibility_key,
                 look,
                 deletable,
-                drops: None,
             };
             let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
             let mut held = sweeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

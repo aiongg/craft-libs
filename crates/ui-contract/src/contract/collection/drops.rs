@@ -69,6 +69,11 @@ impl<'a, K> DropKind<'a, K> {
         }
     }
 
+    /// A kind whose test already reads its payload behind `dyn Any`.
+    pub(crate) fn erased(payload: TypeId, place: DropPlace, accepts: Test<'a, K>) -> Self {
+        DropKind { payload, place, accepts }
+    }
+
     pub(crate) fn payload(&self) -> TypeId {
         self.payload
     }

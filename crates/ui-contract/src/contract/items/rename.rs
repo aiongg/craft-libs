@@ -31,7 +31,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         if let Some(at) = self.index_of(&key)
             && !self.source.section_stop(at)
             && props.rename
-            && comp.can_rename(&key)
+            && self.can_rename(comp, &key)
         {
             self.move_lead(at, LeadSource::Keys);
             self.reveal_with(layout, at);
@@ -44,7 +44,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     pub(super) fn pressed_rename(&mut self, comp: &C, cx: &mut Cx<'_, C>, props: &CollectionProps) {
         let Some(key) = self.model.as_mut().and_then(|run| run.rename_ask.take()) else { return };
         let Some(at) = self.index_of(&key) else { return };
-        if props.rename && comp.can_rename(&key) {
+        if props.rename && self.can_rename(comp, &key) {
             self.begin_rename(comp, cx, at);
         } else {
             self.events.push(CollectionEvent::Activate(key));

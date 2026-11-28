@@ -9,7 +9,7 @@ pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweep
 
 use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
-use craft_ui::contract::{ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, PendingDrop, Props as _, ReorderRule, RowUi, ToggleColumn};
+use craft_ui::contract::{ColumnSpec, DropAt, DropPlace, ListDrag, PendingDrop, Props as _, ReorderRule, RowUi, ToggleColumn};
 use craft_ui::contract::{Memo, PaintFact, Reader, Ui};
 use craft_ui::list::{List, ListRowUi as _, RowEvent, ThumbSize};
 use craft_ui::runtime::env::Label;
@@ -17,8 +17,8 @@ use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::context::{AppPictures, PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
-use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, clip_line, host_drop_place, layer_drop};
+use super::context::{AppPictures, HostDrops, PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
+use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, clip_line, layer_drop};
 use super::events::{LayerDrop, LayerMove};
 use super::row::{EYE, LOCK, NAME, build_row};
 use super::{LayerRowLook, LayersPanelWords};
@@ -51,6 +51,8 @@ pub(super) struct ModelParts<A, T: LayerTree + 'static> {
     pub(super) filter: LayerFilter,
     pub(super) opened: Vec<T::Id>,
     pub(super) row_input: LayersRowInput<T::Id>,
+    /// The host's drops from outside the rows (`LayersPanel::takes_drop`).
+    pub(super) drops: Option<Rc<dyn HostDrops<A, T>>>,
     pub(super) on_event: Box<dyn FnMut(&mut craft_ui::contract::Act<'_, A>, craft_ui::contract::CollectionEvent<LayerRowKey<T::Id>, RowEvent>)>,
 }
 
@@ -106,9 +108,8 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let parent_of = |id: &T::Id| cx.tree().parent(id);
     let ctx = ui.ctx().clone();
     let list_id = cx.list;
-    let host_place = |at: &DropAt<LayerRowKey<T::Id>>| host_drop_place(rows.get().keys(), &parent_of, at);
 
-    let ModelParts { tree, selection, source, trailing, filter, opened, row_input, mut on_event } = parts;
+    let ModelParts { tree, selection, source, trailing, filter, opened, row_input, drops, mut on_event } = parts;
     let thumbs = rows.thumbs;
     let keys_tree = tree.clone();
     let toggled_tree = tree.clone();
@@ -116,6 +117,7 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let selected_tree = tree.clone();
     let text_tree = tree.clone();
     let lead_tree = tree.clone();
+    let (rename_tree, accepts_tree, part_tree, drops_tree) = (tree.clone(), tree.clone(), tree.clone(), tree.clone());
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
         .tree(true)
@@ -143,16 +145,18 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
             show_row(app, row, (&tree, selection), source.as_ref(), trailing.as_deref());
         })
         .on_event(move |act, event| on_event(act, event))
-        .can_rename(|key| matches!(key, LayerRowKey::Layer(id) if cx.tree().info(id).renamable))
+        .app_can_rename(move |app: &A, key: &LayerRowKey<T::Id>| matches!(key, LayerRowKey::Layer(id) if rename_tree(app).info(id).renamable))
         // The held modifiers are read while a drag is judged, so a drop's copy or move follows them.
-        .accepts(|drag: &ListDrag<LayerRowKey<T::Id>>, _over, insert| accepts_drop(cx.tree(), drag, rows.get().keys(), insert, ctx.modifiers()))
+        .app_accepts(move |app: &A, order: &RowsModel<T::Id>, drag: &ListDrag<LayerRowKey<T::Id>>, _over, insert| {
+            accepts_drop(accepts_tree(app), drag, order.keys(), insert, ctx.modifiers())
+        })
         .drag_payload({
             let document = cx.document;
             move |drag: &ListDrag<LayerRowKey<T::Id>>| Some(LayersDrag::of_rows(drag, document))
         })
-        .takes_drop(DropKind::new(DropPlace::Onto, move |drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
-            accepts_part_drop(cx.tree(), list_id, drag, at)
-        }))
+        .app_takes_drop(DropPlace::Onto, move |app: &A, _: &RowsModel<T::Id>, drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
+            accepts_part_drop(part_tree(app), list_id, drag, at)
+        })
         // The line under a layer stacked on its next sibling clips it; the row below the line reads the clip cursor
         // from the upper layer's clip state, so a clip runs only the rows whose cursor changed.
         .edge_press(
@@ -169,8 +173,8 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
             _ => reader.with(selection, |selection| selection.sub_row.as_ref() == Some(key)),
         });
     }
-    if let Some(drops) = cx.drops {
-        list = drops.kinds(list, &host_place);
+    if let Some(drops) = drops {
+        list = drops.kinds(list, drops_tree);
     }
     if let Some(key) = reveal {
         list = list.reveal(key);

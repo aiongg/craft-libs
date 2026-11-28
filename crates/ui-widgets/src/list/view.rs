@@ -313,6 +313,43 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
+    /// On the model: which rows may be renamed, asked of the app the host lends (`can_rename` for a list shown with
+    /// `show_items`).
+    #[must_use]
+    pub fn app_can_rename<A: 'static>(mut self, test: impl Fn(&A, &K) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().can_rename(test);
+        self
+    }
+
+    /// On the model: which rows may be dragged, asked of the app the host lends.
+    #[must_use]
+    pub fn app_can_drag<A: 'static>(mut self, test: impl Fn(&A, &K) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().can_drag(test);
+        self
+    }
+
+    /// On the model: where the list's own drag may land, asked of the app the host lends and the order `keys` gave
+    /// (of type `O`): the test gets the drag, the row under the pointer and the position before which the dragged rows
+    /// would go. A refused spot shows no drop mark.
+    #[must_use]
+    pub fn app_accepts<A: 'static, O: 'static>(mut self, test: impl Fn(&A, &O, &ListDrag<K>, Option<&K>, usize) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().accepts(test);
+        self
+    }
+
+    /// On the model: takes drops of payload type `P` that did not start in the list, at `place`, where `accepts`
+    /// passes for the app the host lends, the order `keys` gave (of type `O`), the payload and the place under the
+    /// pointer.
+    #[must_use]
+    pub fn app_takes_drop<A: 'static, O: 'static, P: Send + Sync + 'static>(
+        mut self,
+        place: crate::contract::DropPlace,
+        accepts: impl Fn(&A, &O, &P, &crate::contract::DropAt<K>) -> bool + 'static,
+    ) -> Self {
+        self.model.get_or_insert_default().takes_drop(place, accepts);
+        self
+    }
+
     /// What the rows show besides the app's data (a panel's look settings), handed to `row` and compared in each band
     /// row's props: a change reruns every band row, an equal value none.
     #[must_use]
