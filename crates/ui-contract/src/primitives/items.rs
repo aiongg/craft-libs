@@ -188,41 +188,67 @@ pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
 
 /// The items `emit` gives in each look of `of` (each combination of its paint facts in each pointer look: rest,
 /// hover, press), joined item by item into `Item::Looks` of `of` (contract-rt 8), when given (a colour it draws with
-/// differs between looks); once, with `None`, otherwise. When the looks give items of other kinds or numbers, the
-/// items it gives with `None`, which reads the look shown now through `StyleColor::egui`, so the node reruns when what
-/// the colours vary by flips.
-pub(crate) fn by_look(of: Option<crate::style::LooksOf>, mut emit: impl FnMut(Option<crate::style::LookAt>) -> Vec<Item>) -> Vec<Item> {
-    let Some(of) = of else { return emit(None) };
-    let lists: Vec<Vec<Item>> = (0..of.count()).map(|i| emit(Some(of.at(i)))).collect();
-    match join_looks(of, lists) {
-        Ok(joined) => joined,
-        Err(_) => emit(None),
+/// differs between looks); once, with `None`, otherwise. `same(a, b)` says looks `a` and `b` draw in the same colours:
+/// a look the same as an earlier one gives that one's items and `emit` does not run for it. When the looks give items
+/// of other kinds or numbers, the items it gives with `None`, which reads the look shown now through
+/// `StyleColor::egui`, so the node reruns when what the colours vary by flips.
+pub(crate) fn by_look(
+    of: Option<crate::style::LooksOf>,
+    same: impl Fn(crate::style::LookAt, crate::style::LookAt) -> bool,
+    mut emit: impl FnMut(Option<crate::style::LookAt>, &mut Vec<Item>),
+) -> Vec<Item> {
+    let mut out = Vec::new();
+    let Some(of) = of else {
+        emit(None, &mut out);
+        return out;
+    };
+    // Every look's items lie in one buffer, look `l` at `ranges[l]`.
+    let mut flat = Vec::new();
+    let mut ranges: smallvec::SmallVec<[(usize, usize); 48]> = smallvec::SmallVec::new();
+    for i in 0..of.count() {
+        let at = of.at(i);
+        match (0..i).find(|&j| same(of.at(j), at)) {
+            Some(j) => ranges.push(ranges[j]),
+            None => {
+                let start = flat.len();
+                emit(Some(at), &mut flat);
+                ranges.push((start, flat.len()));
+            }
+        }
+    }
+    match join_looks(of, &flat, &ranges) {
+        Some(joined) => joined,
+        None => {
+            emit(None, &mut out);
+            out
+        }
     }
 }
 
-/// `lists` (one per look of `of`) joined item by item into `Item::Looks` of `of` where their colours differ, each keyed
-/// by only the facts its items differ by; the lists, untouched, when they hold items of other kinds or numbers.
-fn join_looks(of: crate::style::LooksOf, lists: Vec<Vec<Item>>) -> Result<Vec<Item>, Vec<Vec<Item>>> {
+/// The looks' items (look `l`'s at `ranges[l]` in `flat`) joined item by item into `Item::Looks` of `of` where their
+/// colours differ, each keyed by only the facts its items differ by; `None` when the looks hold items of other kinds or
+/// numbers.
+fn join_looks(of: crate::style::LooksOf, flat: &[Item], ranges: &[(usize, usize)]) -> Option<Vec<Item>> {
     let kind = std::mem::discriminant::<Item>;
-    let first = &lists[0];
-    let matched = lists.iter().all(|list| list.len() == first.len() && list.iter().zip(first).all(|(a, b)| kind(a) == kind(b)));
+    let (start, end) = ranges[0];
+    let first = &flat[start..end];
+    let matched = ranges.iter().all(|&(s, e)| e - s == first.len() && flat[s..e].iter().zip(first).all(|(a, b)| kind(a) == kind(b)));
     if !matched {
-        return Err(lists);
+        return None;
     }
-    let mut columns: Vec<std::vec::IntoIter<Item>> = lists.into_iter().map(Vec::into_iter).collect();
-    let joined = (0..first_len(&columns))
-        .map(|_| {
-            let items: Vec<Item> = columns.iter_mut().map(|column| column.next().expect("lists of one length")).collect();
-            if items.iter().all(|item| item.same_colors(&items[0])) {
-                return items.into_iter().next().expect("one look at least");
+    let item = |look: usize, j: usize| &flat[ranges[look].0 + j];
+    let joined = (0..first.len())
+        .map(|j| {
+            if (1..ranges.len()).all(|l| ranges[l] == ranges[0] || item(l, j).same_colors(&first[j])) {
+                return first[j].clone();
             }
-            let facts = varied_facts(of, |a, b| items[a].same_colors(&items[b]));
+            let facts = varied_facts(of, |a, b| ranges[a] == ranges[b] || item(a, j).same_colors(item(b, j)));
             let kept = crate::style::LooksOf { of: of.of, facts };
-            let looks: Vec<Item> = (0..kept.count()).map(|i| items[of.index_of(kept.at(i))].clone()).collect();
-            Item::Looks { of: of.of, facts, looks: looks.into() }
+            let looks: Arc<[Item]> = (0..kept.count()).map(|i| item(of.index_of(kept.at(i)), j).clone()).collect();
+            Item::Looks { of: of.of, facts, looks }
         })
         .collect();
-    Ok(joined)
+    Some(joined)
 }
 
 /// The facts of `of` that some look differs by, with `same(a, b)` whether looks `a` and `b` of `of` show the same.
@@ -242,8 +268,4 @@ pub(crate) fn varied_facts(of: crate::style::LooksOf, same: impl Fn(usize, usize
         }
     }
     facts
-}
-
-fn first_len(columns: &[std::vec::IntoIter<Item>]) -> usize {
-    columns.first().map_or(0, ExactSizeIterator::len)
 }

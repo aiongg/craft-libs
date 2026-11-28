@@ -343,26 +343,27 @@ impl<'a> Canvas<'a> {
             let list = if mark.over { &self.overlay } else { &self.content };
             let mut list = list.borrow_mut();
             let at = mark.at.min(list.items.len());
-            list.items.split_off(at)
+            (at < list.items.len()).then(|| list.items.drain(at..).collect::<Arc<[Item]>>())
         };
-        if !items.is_empty() {
-            self.push(Item::Shown { of, facts, shown, items: items.into() });
+        if let Some(items) = items {
+            self.push(Item::Shown { of, facts, shown, items });
         }
     }
 
-    /// Records what `emit` records, once per look of `of` when its colours differ between looks, joined item by item
-    /// into `Item::Looks` ([`super::items::by_look`]).
-    pub(crate) fn by_look(&self, of: Option<crate::style::LooksOf>, mut emit: impl FnMut(Option<crate::style::LookAt>)) {
-        if of.is_none() {
+    /// Records what `emit` records in `color`, once per look of the colour's looks in which its value differs, joined
+    /// item by item into `Item::Looks` ([`super::items::by_look`]); once, with `None`, for a colour kept in no looks.
+    pub(crate) fn by_look(&self, color: Option<crate::style::StyleColor>, mut emit: impl FnMut(Option<crate::style::LookAt>)) {
+        let Some((color, of)) = color.and_then(|color| Some((color, color.looks_of()?))) else {
             return emit(None);
-        }
+        };
         let mark = self.mark();
-        let items = super::items::by_look(of, |look| {
+        let same = |a, b| color.in_look(Some(a)) == color.in_look(Some(b));
+        let items = super::items::by_look(Some(of), same, |look, out| {
             emit(look);
             let list = if mark.over { &self.overlay } else { &self.content };
             let mut list = list.borrow_mut();
             let at = mark.at.min(list.items.len());
-            list.items.split_off(at)
+            out.extend(list.items.drain(at..));
         });
         for item in items {
             self.push(item);

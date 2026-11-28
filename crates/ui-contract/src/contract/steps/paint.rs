@@ -94,7 +94,7 @@ pub(crate) fn paint_part_layers(canvas: &Canvas<'_>, env: &Env, core: &CxCore<'_
         };
         if any {
             let rect = core.part(part).rect;
-            canvas.by_look(fill.looks_of(), |at| {
+            canvas.by_look(Some(fill), |at| {
                 let fill = crate::style::StyleColor::new(fill.in_look(at));
                 canvas.extend(StateLayer::items(StateLayerKind::Fill, fill, rect, radius, 0.0));
             });

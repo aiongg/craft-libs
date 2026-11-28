@@ -166,7 +166,7 @@ impl LooksOf {
 /// they share with every fact any of them is keyed by, and otherwise `None` after noting the reads, so the items record
 /// in the look shown now and the node reruns when what the colours vary by flips.
 pub(crate) fn shared_looks(colors: impl IntoIterator<Item = StyleColor>) -> Option<LooksOf> {
-    let looks: Vec<StyleColor> = colors.into_iter().filter(|color| color.looks.is_some()).collect();
+    let looks: smallvec::SmallVec<[StyleColor; 4]> = colors.into_iter().filter(|color| color.looks.is_some()).collect();
     let of = looks.first()?.looks_of()?.of;
     if looks.iter().all(|color| color.looks_of().is_some_and(|looks| looks.of == of)) {
         let facts = looks.iter().filter_map(|color| color.looks_of()).fold(0, |facts, looks| facts | looks.facts);

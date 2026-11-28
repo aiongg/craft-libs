@@ -499,9 +499,7 @@ impl<'a> Draw<'a> {
         }
         // A one-colour run whose colour differs between pointer looks paints in each look's colour.
         match layout.looks {
-            Some(color) => {
-                self.canvas.by_look(color.looks_of(), |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look))))
-            }
+            Some(color) => self.canvas.by_look(Some(color), |look| self.canvas.text_in(layout.rt(), pos, layout.rotation, Some(color.in_look(look)))),
             None => self.canvas.text_turned(layout.rt(), pos, layout.rotation),
         }
     }
@@ -511,9 +509,7 @@ impl<'a> Draw<'a> {
     pub fn icon(&self, rect: Rect, icon: &super::IconSpec<'_>) {
         match icon.color.filter(|color| color.looks_of().is_some()) {
             // An icon whose colour differs between pointer looks paints once per look in that look's colour.
-            Some(color) => {
-                self.canvas.by_look(color.looks_of(), |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look)))))
-            }
+            Some(color) => self.canvas.by_look(Some(color), |look| self.icon_in(rect, &icon.clone().color(StyleColor::new(color.in_look(look))))),
             None => self.icon_in(rect, icon),
         }
     }
@@ -691,7 +687,7 @@ impl<'a> Draw<'a> {
 
     /// Fills `shape`.
     pub fn fill(&self, shape: &PaintShape, color: StyleColor) {
-        self.canvas.by_look(color.looks_of(), |look| self.paint(shape, Some(color.in_look(look)), None));
+        self.canvas.by_look(Some(color), |look| self.paint(shape, Some(color.in_look(look)), None));
     }
 
     /// Strokes `shape` at a theme width or a width from the document, in a theme colour or a colour from data (a
@@ -705,11 +701,11 @@ impl<'a> Draw<'a> {
     /// around a selected item that must not cover it strokes `Outside`.
     pub fn stroke_placed(&self, shape: &PaintShape, place: StrokePlace, width: impl Into<DataStrokeWidth>, color: impl Into<StrokeColor>) {
         let (width, color) = (width.into(), color.into());
-        let of = match color {
-            StrokeColor::Theme(color) => color.looks_of(),
+        let theme = match color {
+            StrokeColor::Theme(color) => Some(color),
             _ => None,
         };
-        self.canvas.by_look(of, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
+        self.canvas.by_look(theme, |look| self.paint_placed(shape, None, Some(self.line_in(width, color, look)), place));
     }
 
     /// Fills `shape` with a colour from data (a swatch well, a layer label dot, an avatar). A component that paints its
@@ -1003,33 +999,38 @@ pub(crate) fn surface_look_items(
     let keyed = crate::style::shared_looks([Some(fill), border, inner].into_iter().flatten());
     let kind = look.kind_in(state);
     // Each look's items in that look's colours (contract-rt 8).
-    super::items::by_look(keyed, |at| {
-        let pick = |color: StyleColor| StyleColor::new(color.in_look(at));
-        let fill = pick(fill);
-        let radius = look.corners.apply(look.radius, direction);
-        let mut shapes = match kind {
-            Some(kind) => {
-                let mut style = surface_style(tokens, kind);
-                // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
-                if look.radius != egui::CornerRadius::ZERO {
-                    style.radius = look.radius;
+    let colors = |at| (fill.in_look(Some(at)), border.map(|c| c.in_look(Some(at))), inner.map(|c| c.in_look(Some(at))));
+    super::items::by_look(
+        keyed,
+        |a, b| colors(a) == colors(b),
+        |at, out| {
+            let pick = |color: StyleColor| StyleColor::new(color.in_look(at));
+            let fill = pick(fill);
+            let radius = look.corners.apply(look.radius, direction);
+            let mut shapes = match kind {
+                Some(kind) => {
+                    let mut style = surface_style(tokens, kind);
+                    // A look that names its own radius (a capsule button) shapes the kind's fill and edge too, so no plate with the kind's corners shows outside it.
+                    if look.radius != egui::CornerRadius::ZERO {
+                        style.radius = look.radius;
+                    }
+                    if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
+                        style.edge = crate::style::SurfaceEdge::None;
+                    }
+                    Surface::items(&style, Some(fill.egui()), rect, look.corners, direction, ppp)
                 }
-                if look.border_replaces_edge && matches!(style.edge, crate::style::SurfaceEdge::Border(_)) {
-                    style.edge = crate::style::SurfaceEdge::None;
-                }
-                Surface::items(&style, Some(fill.egui()), rect, look.corners, direction, ppp)
+                None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
+            };
+            if let Some(border) = border {
+                shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, pick(border), rect, radius, look.border_width));
             }
-            None => super::StateLayer::items(super::StateLayerKind::Fill, fill, rect, radius, 0.0),
-        };
-        if let Some(border) = border {
-            shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, pick(border), rect, radius, look.border_width));
-        }
-        if let Some(inner) = inner.map(pick).filter(|inner| inner.egui().a() > 0) {
-            let inset = look.border_width;
-            let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
-            let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
-            shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
-        }
-        shapes
-    })
+            if let Some(inner) = inner.map(pick).filter(|inner| inner.egui().a() > 0) {
+                let inset = look.border_width;
+                let shrink = |r: u8| (f32::from(r) - inset).max(0.0).round() as u8;
+                let radius = CornerRadius { nw: shrink(radius.nw), ne: shrink(radius.ne), sw: shrink(radius.sw), se: shrink(radius.se) };
+                shapes.extend(super::StateLayer::items(super::StateLayerKind::Outline, inner, rect.shrink(inset), radius, look.border_width));
+            }
+            out.extend(shapes);
+        },
+    )
 }
