@@ -411,6 +411,10 @@ pub struct ItemFacts {
     /// node of its own, so it reports them under its cells (`Access::adopt`) and their requests go to the collection.
     #[doc(hidden)]
     pub toggle_nodes: Vec<(craft_behavior::ColumnKey, crate::runtime::access::SubNode)>,
+    /// The band of the edge line at the item's top (`ListModel::edge_press`), which a band row declares as its
+    /// `EDGE_BAND` part; `None` where no edge line lies above it.
+    #[doc(hidden)]
+    pub edge: Option<crate::contract::EdgeBand>,
 }
 
 /// The innermost body that owns the scroll of a scope (`Scoped::scroll_owner`).

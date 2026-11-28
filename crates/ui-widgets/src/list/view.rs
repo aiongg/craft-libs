@@ -226,19 +226,20 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
-    /// While exactly `mods` are held, the line between two adjacent rows that `test` gives a cursor for is a target of
-    /// its own: the band around it shows the cursor and a click there reports `CollectionEvent::EdgePressed` with the
-    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). `test`
-    /// reads the app and the order `keys` gives (`O`), and names the rows by their place in it: the line between
-    /// `above` and `below == above + 1`. A toggle cell under the pointer keeps its press. Without it the rows take
-    /// every press. See `ListModel::edge_press`.
+    /// While exactly `mods` are held, the line between two adjacent rows where `line` holds is a target of its own:
+    /// the band around it shows `cursor`'s cursor and a press there reports `CollectionEvent::EdgePressed` with the
+    /// rows above and below, picking neither (Photoshop's Alt-click between two layers clips the upper one). `line`
+    /// reads the order `keys` gives (`O`) and names the row above the line by its place in it; `cursor` reads the app
+    /// for the key of that row. A toggle cell under the pointer keeps its press. Without it the rows take every press.
+    /// See `ListModel::edge_press`.
     #[must_use]
     pub fn edge_press<A: 'static, O: 'static>(
         mut self,
         mods: craft_keymap::Mods,
-        test: impl Fn(&A, &O, usize, usize) -> Option<craft_behavior::Cursor> + 'static,
+        line: impl Fn(&O, usize) -> bool + 'static,
+        cursor: impl Fn(&A, &K) -> Option<craft_behavior::Cursor> + 'static,
     ) -> Self {
-        self.model.get_or_insert_default().edge_press(mods, test);
+        self.model.get_or_insert_default().edge_press(mods, line, cursor);
         self
     }
 

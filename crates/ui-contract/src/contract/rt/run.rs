@@ -1366,6 +1366,7 @@ pub(crate) fn run_member<I: Component>(
         aligns: Vec::new(),
         menu_open: false,
         toggle_nodes: Vec::new(),
+        edge: None,
     }));
     core.parted = true;
     core.faded = begun.facts.faded && !run.enabled;

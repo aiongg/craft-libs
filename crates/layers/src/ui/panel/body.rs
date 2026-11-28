@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::context::{AppPictures, PanelContext, RowCx, RowFacts, ThumbHost, TrailingCell};
-use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, host_drop_place, layer_drop};
+use super::drag::{LayersDrag, accepts_drop, accepts_part_drop, clip_cursor, clip_line, host_drop_place, layer_drop};
 use super::events::{LayerDrop, LayerMove, LayersEvent};
 use super::row::{EYE, LOCK, NAME, build_row};
 use super::{LayerRowLook, LayersPanelWords};
@@ -142,9 +142,11 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .takes_drop(DropKind::new(DropPlace::Onto, move |drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
             accepts_part_drop(cx.tree(), list_id, drag, at)
         }))
-        // The edge bands are their own node, which reads the clip state through the app: a document write runs it only
-        // when a line's cursor changes.
-        .edge_press(Mods::ALT, move |app: &A, rows: &RowsModel<T::Id>, above: usize, _below: usize| clip_cursor(edge_tree(app), rows, above));
+        // The line under a layer stacked on its next sibling clips it; the row below the line reads the clip cursor
+        // from the upper layer's clip state, so a clip runs only the rows whose cursor changed.
+        .edge_press(Mods::ALT, |rows: &RowsModel<T::Id>, above: usize| clip_line(rows, above), move |app: &A, upper: &LayerRowKey<T::Id>| {
+            clip_cursor(edge_tree(app), upper)
+        });
     if let Some(drops) = cx.drops {
         list = drops.kinds(list, &host_place);
     }

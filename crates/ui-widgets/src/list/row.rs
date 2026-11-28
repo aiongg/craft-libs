@@ -481,6 +481,10 @@ pub struct ListRow<'a> {
     /// The placed rect of each cell node, by the node's part: the access step reads them as the cells' bounds.
     #[key(skip)]
     pub(super) cell_bounds: Vec<(PartRef, Rect)>,
+    /// The band of the edge line at the row's top (`ListModel::edge_press`), from the item facts its collection gives
+    /// it: declared as the `EDGE_BAND` part. Left out of the key: other facts run the row.
+    #[key(skip)]
+    pub(super) edge: Option<crate::contract::EdgeBand>,
 }
 
 impl<'a> ListRow<'a> {
@@ -559,6 +563,7 @@ impl<'a> ListRow<'a> {
             toggle_columns: Vec::new(),
             toggle_keys: Vec::new(),
             closed_toggles: Vec::new(),
+            edge: None,
             toggles: Vec::new(),
             texts: Vec::new(),
             statuses: Vec::new(),

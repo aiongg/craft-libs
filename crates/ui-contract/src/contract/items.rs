@@ -29,6 +29,7 @@ fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body
         aligns: Vec::new(),
         menu_open: false,
         toggle_nodes: Vec::new(),
+        edge: None,
     };
     let env = Env::of(ui).derive_local(|scoped| scoped.item_facts = Some(Arc::new(facts)));
     Env::run_in(ui, env, |ui| body(ui, id))
@@ -74,6 +75,7 @@ where
 
 mod drag;
 mod edge;
+pub use edge::{EDGE_BAND, EdgeBand};
 pub(super) mod empty_text;
 pub(crate) mod header;
 mod marquee;
@@ -100,7 +102,7 @@ mod measure;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use measure::counts::{
-    take_collection_measures, take_edge_runs, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
+    take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
     take_widest_runs,
 };
 pub(crate) use measure::report_cell_width;
@@ -491,7 +493,7 @@ fn descendant_press(
     input: &[crate::contract::rt::NodeInput],
 ) -> Option<(HitPart, craft_ui_rt::Gesture, Pos2, craft_behavior::Sense, craft_behavior::ModClaims)> {
     input.iter().rev().find_map(|event| match event {
-        crate::contract::rt::NodeInput::DescendantPress { owner, part, gesture, pos, sense, claims } => {
+        crate::contract::rt::NodeInput::DescendantPress { owner, part, gesture, pos, sense, claims, .. } => {
             Some((HitPart { owner: *owner, part: *part }, *gesture, *pos, *sense, *claims))
         }
         _ => None,

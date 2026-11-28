@@ -229,8 +229,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Some(Rc::new(Rows { rects, offset: view.offset, view: view.rect }))
     }
 
-    /// The header's parts and the member rows' parts. The rows' scroll bar is the rows view's; the edge bands are their
-    /// own node over the band rows (`edge.rs`).
+    /// The header's parts and the member rows' parts. The rows' scroll bar is the rows view's; the edge bands are parts
+    /// of the band rows (`edge.rs`).
     fn parts(&mut self, comp: &mut C, _: Rect, pcx: &mut PartsCx<'_, C>) {
         self.header.parts(pcx, self.offset_x as f32);
         self.row_parts(pcx);
@@ -457,9 +457,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
         let (on_model, mut offset_cell) = (self.model.is_some(), None);
-        // The edge bands of the band rows, shown after them as their own node: the run reads no modifier and runs no
-        // edge test.
-        let edges = self.edge_rows(&*layout, &order, Rect::from_min_size(view.content_origin(), extent));
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -520,6 +517,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     aligns: aligns.clone(),
                     menu_open: state.menu_open,
                     toggle_nodes,
+                    edge: None,
                 };
                 // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
                 // memo of its selected and lead facts restarts it alone when they flip.
@@ -528,7 +526,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
                     let tree = (self.source.paint_depth(at), self.source.has_children(at), self.source.is_section(at));
                     let renaming = state.renaming;
-                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, tree);
+                    // The row declares the band of the edge line at its top: the run reads the order for it, never the
+                    // modifiers or the cursor.
+                    let edge = self.edge_above(&*layout, at);
+                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, tree, edge);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the
                     // run's event.
                     if renaming {
@@ -707,9 +708,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                         ui.flow.reveal = Some(at);
                     }
                     place_rows(ui, Some(facts));
-                    if let Some(edges) = edges {
-                        edges.show(ui);
-                    }
                     if let Some((mark, preview)) = &drop_mark {
                         let draw = ui.draw();
                         let canvas = draw.canvas();
