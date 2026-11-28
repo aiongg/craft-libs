@@ -207,9 +207,7 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
         look: input.look,
         facts: &facts,
     };
-    // The list's depth is the row's shown depth; the indent paints its depth in the tree, which a filter that lists a
-    // group's contents without the group keeps.
-    let built = build_row(&cx, &key).cells(row.cells()).state(row.state().clone()).depth(facts.paint_depth);
+    let built = build_row(&cx, &key).cells(row.cells()).state(row.state().clone()).depth(row.depth());
     let built = if row.has_children() { built.group(row.state().open) } else { built };
     let _ = row.show_list_row(built);
 }
@@ -245,13 +243,6 @@ fn row_facts<T: LayerTree>(
         LayerRowKey::Filters(id, None) => [revision(LayerThumb::filter_mask(id.clone())), None, None, None],
         LayerRowKey::Filters(..) | LayerRowKey::Effects(..) | LayerRowKey::Mask(..) => [None; 4],
     };
-    let mut depth = 0;
-    let mut up = tree.parent(id);
-    while let Some(parent) = up {
-        depth += 1;
-        up = tree.parent(&parent);
-    }
-    let paint_depth = if matches!(key, LayerRowKey::Effects(..) | LayerRowKey::Filters(..)) { depth + 1 } else { depth };
     RowFacts {
         info: tree.info(id),
         sub,
@@ -260,6 +251,5 @@ fn row_facts<T: LayerTree>(
         hovered: tree.hovered().as_ref() == Some(id),
         effects_open: tree.effects_open(id),
         pictures,
-        paint_depth,
     }
 }

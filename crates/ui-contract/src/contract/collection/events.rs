@@ -143,7 +143,8 @@ impl<K> OpenChange<K> {
 pub struct ContextMenuRequest<K> {
     /// The item.
     pub key: K,
-    /// Where the menu opens.
+    /// Where the menu opens: the pointer for a right-click, the item's bottom-start corner for its menu button and
+    /// the keyboard.
     pub at: Pos2,
     /// The column the press landed in (a toggle, a text or the label column); `None` from the keyboard and in a list
     /// without columns.

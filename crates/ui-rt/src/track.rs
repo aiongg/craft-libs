@@ -71,6 +71,15 @@ pub(crate) fn restore(previous: Previous) {
     OBSERVER.with(|o| *o.borrow_mut() = previous.0);
 }
 
+/// Runs `f` with no observer: what it reads of tracked values is no one's read. For a value a reader takes ahead of
+/// the run that owns its read (a measuring run ahead of the node whose memo reads it).
+pub fn untracked<R>(f: impl FnOnce() -> R) -> R {
+    let previous = OBSERVER.with(|o| o.replace(None));
+    let out = f();
+    OBSERVER.with(|o| *o.borrow_mut() = previous);
+    out
+}
+
 fn read(source: u64) {
     OBSERVER.with(|o| {
         if let Ok(o) = o.try_borrow()

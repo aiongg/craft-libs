@@ -43,6 +43,12 @@ pub trait DisplayOrder<K> {
         0
     }
 
+    /// The depth entry `at`'s indent shows: by default its shown depth. A source that lists an entry shallower than
+    /// its place in the app's tree (a filter that lists a group's contents without the group) gives the tree depth.
+    fn paint_depth(&self, at: usize) -> usize {
+        self.depth(at)
+    }
+
     /// Whether entry `at` has children.
     fn has_children(&self, _at: usize) -> bool {
         false

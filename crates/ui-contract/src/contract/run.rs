@@ -26,6 +26,14 @@ pub(crate) use crate::contract::rt::show_leaf;
 /// What a shape adds to a leaf's run at the driver's steps (contract-rt 15.4, 15.5): a collection's
 /// rows. Each hook defaults to the leaf's behaviour; `content` runs whenever the build reaches the
 /// node (its own hooks kept or not), as a container's body does.
+/// Where a shaped component's run takes place.
+pub(crate) enum RunAt<'a, 'b> {
+    /// In its node's build, with the handlers the node keeps.
+    Node(&'a mut craft_ui_rt::BuildCx<'b>, &'a super::Handlers),
+    /// In a measuring run under the node `cx` builds; the component's own node when it has one.
+    Measuring(&'a mut craft_ui_rt::BuildCx<'b>, Option<craft_ui_rt::NodeId>),
+}
+
 pub(crate) trait ShapeHooks<C: Component> {
     /// The shape adds steps: its step 5 and `content` run whenever the build reaches it. Only the
     /// leaf's `NoShape` says no.
@@ -66,9 +74,9 @@ pub(crate) trait ShapeHooks<C: Component> {
         None
     }
 
-    /// Before step 4, in the node's build (`None` in a measuring run, which has no node): what the shape reads from
-    /// the lent app as the node's own tracked reads (a collection's key order on the model).
-    fn begin(&mut self, _comp: &mut C, _cx: Option<(&mut craft_ui_rt::BuildCx<'_>, &super::Handlers)>) {}
+    /// Before step 4: what the shape reads from the lent app, as the node's own tracked reads in the node's build (a
+    /// collection's key order on the model).
+    fn begin(&mut self, _comp: &mut C, _at: RunAt<'_, '_>) {}
 
     /// Step 4: the shape's part of the value step (selection snapshot, scroll offset).
     fn read(&mut self, _comp: &mut C, _stage: &mut MemoryStage, _id: Id, _env: &Env) {}

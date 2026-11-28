@@ -79,11 +79,11 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         Some(crate::contract::rt::focus::ListKeys { tree, lead: self.lead.key.is_some() })
     }
 
-    /// On the model, the order this run shows: the node's order memo, or the order now in a measuring run; its toggle
-    /// state reads the model's `toggled` and `toggle_enabled` with the lent app.
-    fn begin(&mut self, comp: &mut C, cx: Option<(&mut craft_ui_rt::BuildCx<'_>, &crate::contract::Handlers)>) {
+    /// On the model, the order this run shows: the node's order memo (`ModelRun::begin`); its toggle state reads the
+    /// model's `toggled` and `toggle_enabled` with the lent app.
+    fn begin(&mut self, comp: &mut C, at: crate::contract::run::RunAt<'_, '_>) {
         let (Some(model), Some(app)) = (comp.model(), self.app) else { return };
-        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, cx, super::model::TypedFns::of::<C::ItemEvent>());
+        let run = super::model::ModelRun::begin(model, app, comp.items().focus_on_press, at, super::model::TypedFns::of::<C::ItemEvent>());
         self.source = Source::Model(super::model::ModelSource::new(Arc::clone(&run.order), app, model));
         self.model = Some(run);
     }
@@ -517,7 +517,7 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 if let (Some(model), Some(facts), Some(app)) = (&self.model, facts, self.app) {
                     facts.hold(item_id);
                     crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
-                    let tree = (self.source.depth(at), self.source.has_children(at), self.source.is_section(at));
+                    let tree = (self.source.paint_depth(at), self.source.has_children(at), self.source.is_section(at));
                     let renaming = state.renaming;
                     model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &shown_cells, tree);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the

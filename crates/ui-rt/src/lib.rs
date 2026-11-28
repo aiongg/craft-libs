@@ -80,6 +80,7 @@ pub use text::{
     FaceInstall, FaceSource, FaceTweak, FallbackAsk, FontBytes, FontFace, FontSpec, FontStack, GlyphPlace, Overflow, RichText, StackFace, TextEngine,
     TextFormat, TextHandle, TextLayout, TextLine, TextMetrics, TextRow, TextSection, TextSpec, TextWrap, overflow_text,
 };
+pub use track::untracked;
 pub use window::{Env, PointerFacts, WindowGeometry};
 
 pub use craft_behavior::{

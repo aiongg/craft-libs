@@ -323,7 +323,7 @@ pub(crate) fn show_shaped<C: Component>(
             });
         let mut stage = MemoryStage::open_peek(&ui.ctx, id);
         let value = steps::value(&mut component, &mut stage, id, command.as_deref());
-        hooks.begin(&mut component, None);
+        hooks.begin(&mut component, crate::contract::run::RunAt::Measuring(&mut *ui.cx, node));
         hooks.read(&mut component, &mut stage, id, &begun.env);
         let ctx = ui.ctx.clone();
         let size = cached.unwrap_or_else(|| measure(&mut component, &begun, id, room, &value, ui.cx, node, &ctx, (&stage, hooks)));
@@ -391,7 +391,7 @@ pub(crate) fn show_shaped<C: Component>(
                     cx.keep_children();
                     return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
                 }
-                hooks.begin(&mut component, Some((&mut *cx, &kept.handlers)));
+                hooks.begin(&mut component, crate::contract::run::RunAt::Node(&mut *cx, &kept.handlers));
                 hooks.read(&mut component, &mut kept.memory, id, &begun.env);
                 // A shape's step 5 runs whenever the build reaches it and its content does not hold: its content (a
                 // collection's rows) lays out from what step 5 found (15.4).

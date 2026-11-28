@@ -16,6 +16,7 @@ use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, MemoCx, NodeId
 use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ContextMenuRequest, OpenChange, RowState};
+use crate::contract::run::RunAt;
 use crate::contract::{Handlers, ItemOutput, Outcome as _, Props, Response, Show, Ui, View};
 use crate::primitives::Id;
 use crate::runtime::env::ItemFacts;
@@ -92,6 +93,10 @@ impl<K> DisplayOrder<K> for ModelSource<'_, K> {
 
     fn depth(&self, at: usize) -> usize {
         self.order.depth(at)
+    }
+
+    fn paint_depth(&self, at: usize) -> usize {
+        self.order.paint_depth(at)
     }
 
     fn has_children(&self, at: usize) -> bool {
@@ -209,7 +214,7 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         &self.cells
     }
 
-    /// The row's nesting depth in a tree.
+    /// The depth the row's indent shows in a tree (`DisplayOrder::paint_depth`).
     pub fn depth(&self) -> usize {
         self.depth
     }
@@ -609,22 +614,21 @@ pub(crate) struct ModelRun<K> {
     reads_focus: bool,
 }
 
+/// The slot of a collection's node that holds its order memo.
+const ORDER_SLOT: &str = "craft-list-order";
+
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
     /// The model of a run of the collection: on its node (`cx`) the order is a memo the node reads, so an order that
     /// changes runs the collection and an equal one nothing, and the lead follows the app's active item
-    /// (`ListModel::lead`); a measuring run (no node) takes the order now.
-    pub(crate) fn begin(
-        model: &ListModel<K>,
-        app: &dyn Any,
-        reads_focus: bool,
-        cx: Option<(&mut BuildCx<'_>, &Handlers)>,
-        typed: TypedFns<K>,
-    ) -> ModelRun<K> {
+    /// (`ListModel::lead`). A measuring run reads the same memo when the collection's node holds one, so its scope too
+    /// runs again only when the order changes. Before the node's first run it takes the order with no read: that run
+    /// follows in the same build and reads the order through its memo from then on.
+    pub(crate) fn begin(model: &ListModel<K>, app: &dyn Any, reads_focus: bool, at: RunAt<'_, '_>, typed: TypedFns<K>) -> ModelRun<K> {
         let lent = model.lent.clone().expect("a collection on the model has typed setters");
         let keys = model.fns.keys.clone().expect("a collection on the model has its keys");
         let (mut lead_now, mut reveal, mut rename_ended) = (None, None, false);
-        let (shared, order) = match cx {
-            Some((cx, handlers)) => {
+        let (shared, order) = match at {
+            RunAt::Node(cx, handlers) => {
                 let lead = cx.slot("craft-list-lead", || None::<K>);
                 let shows_lead = cx.slot("craft-list-shows-lead", || false);
                 let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
@@ -676,7 +680,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 }
                 let ended = renames_ended.get(&mut *cx);
                 rename_ended = shared.state.rename_seen.replace(ended) != ended;
-                let holder = cx.slot("craft-list-order", || None::<MemoCell<Order<K>>>);
+                let holder = cx.slot(ORDER_SLOT, || None::<MemoCell<Order<K>>>);
                 let held = *cx.peek_state(holder);
                 let cell = (lent.order)(cx, app, held, keys);
                 if held.is_none() {
@@ -685,7 +689,14 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 shared.order.set(Some(cell));
                 (Some(shared), cell.get(&mut *cx).0)
             }
-            None => (None, keys(app)),
+            RunAt::Measuring(cx, node) => {
+                let held =
+                    node.and_then(|node| cx.find_slot_of::<Option<MemoCell<Order<K>>>>(node, ORDER_SLOT)).and_then(|slot| *cx.peek_state(slot));
+                match held {
+                    Some(cell) => (None, cell.get(&mut *cx).0),
+                    None => (None, craft_ui_rt::untracked(|| keys(app))),
+                }
+            }
         };
         ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, reads_focus }
     }

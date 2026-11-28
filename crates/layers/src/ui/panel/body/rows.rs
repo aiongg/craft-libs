@@ -19,7 +19,7 @@ use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, S
 pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) key: LayerRowKey<Id>,
     depth: usize,
-    pub(in crate::ui::panel) paint_depth: usize,
+    paint_depth: usize,
     sub_steps: Option<usize>,
     pub(in crate::ui::panel) has_children: bool,
     pub(in crate::ui::panel) open: bool,
@@ -67,6 +67,10 @@ impl<Id: Clone + PartialEq> DisplayOrder<LayerRowKey<Id>> for RowsModel<Id> {
 
     fn depth(&self, at: usize) -> usize {
         self.rows[at].depth
+    }
+
+    fn paint_depth(&self, at: usize) -> usize {
+        self.rows[at].paint_depth
     }
 
     fn has_children(&self, at: usize) -> bool {

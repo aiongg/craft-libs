@@ -294,6 +294,8 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             }
             self.move_lead(at, LeadSource::Pointer);
             let mut request = self.menu_request(layout, Placement { rect, offset, rtl }, at, local(pos));
+            // A right-click opens the menu at the pointer.
+            request.at = self.on_screen(pos);
             // A member item's own part under the release names the menu's part; the row's area names none.
             request.part = super::declared_part(&cx.core, part).filter(|part| !super::row_area(part.key));
             self.ask_menu(request);

@@ -723,7 +723,13 @@ fn a_right_click_on_an_unselected_row_selects_it_and_opens_the_row_menu_until_es
         right_click(&mut h, &target);
         h.run_to_rest();
         assert_eq!(h.state().doc.selection.active, Some(4), "n={n}: the right-click selects the row it lands on");
-        assert!(h.query_by_label(ROW_MENU_ITEM).is_some(), "n={n}: the row menu opens");
+        let item = h.query_by_label(ROW_MENU_ITEM).unwrap_or_else(|| panic!("n={n}: the row menu opens"));
+        assert!(
+            item.rect().min.y < target.rect().max.y,
+            "n={n}: the menu opens at the pointer, above the row's bottom edge: {:?} under {:?}",
+            item.rect(),
+            target.rect()
+        );
         h.key_press(Key::Escape);
         h.run_to_rest();
         assert!(h.query_by_label(ROW_MENU_ITEM).is_none(), "n={n}: Escape closes the menu");

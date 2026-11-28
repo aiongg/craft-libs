@@ -974,6 +974,20 @@ fn show_on_layer<C: Container, R>(
         let at = Rect::from_min_size(ui.flow.next_min(), Vec2::ZERO);
         return show_plain(slot, ui, (ShowAt::Rect(at), Env::of(ui)), body, None, None);
     }
+    // A layer the caller's binding holds open closes the same way: the binding takes the close.
+    if driving.is_none()
+        && let Some(why) = crate::contract::overlay::closes_before_show(ui.cx, overlay, super::overlay::layer_of(overlay), id.value(), true)
+    {
+        let component = slot.as_mut().expect("a container is shown once");
+        let label: Arc<str> = Arc::from(component.common(Internal::new()).label.as_str());
+        if let Some(mut bind) = component.open() {
+            let before = bind.get().unwrap_or(Mixed::Same(true));
+            let _ = bind.apply(&craft_behavior::EditEvent::set(before, false, label, None));
+        }
+        component.closed(why);
+        let at = Rect::from_min_size(ui.flow.next_min(), Vec2::ZERO);
+        return show_plain(slot, ui, (ShowAt::Rect(at), Env::of(ui)), body, None, None);
+    }
     let (id, _) = ui.flow.child(type_key::<C>(), source);
     // The content shows under the layer's id, which the container takes as its own (`show_plain`, hosted).
     let (tokens, sweep, rtl) = (ui.flow.tokens.clone(), ui.flow.sweep, Env::of(ui).direction.is_rtl());
