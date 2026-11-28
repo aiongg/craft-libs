@@ -71,7 +71,7 @@ impl Component for ListRow<'_> {
         let clear = Rgba::TRANSPARENT;
         let c = |rgba: Rgba| cx.color(rgba);
         let form = RowForm::of(key.option, key.command);
-        let fill = fill_of(cx, FillKey { striped: key.striped, layer: key.layer, form });
+        let fill = fill_of(cx, FillKey { layer: key.layer, form });
         // An option sits inset in its popup with rounded corners; every other row is square.
         let radius = if key.option { UiTokens::corner(tokens.shape.radius.control) } else { CornerRadius::ZERO };
         let mut surface = SurfaceLook::new(fill).radius(radius);
@@ -622,7 +622,9 @@ impl Component for ListRow<'_> {
         let placed = self.place(sizes, &widths, rect, rtl);
         {
             let draw = ui.draw();
-            if self.layer && self.divider_below {
+            // The divider under the row follows a row flag, resolved as a look (a read of the state set would read the
+            // pointer too): a row that becomes the last or gains a sub-row under it repaints and runs nothing.
+            if self.layer && cx.resolve(&Stateful::new(1.0_f32).when(Flags::UNDIVIDED, 0.0)) > 0.5 {
                 draw.edge_rule(RuleKind::Divider, rect, RectSide::Bottom);
             }
             if self.layer {

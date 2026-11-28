@@ -280,7 +280,6 @@ impl<'a> MetadataTable<'a> {
                     Entry::Field(row) => {
                         let line = ListRow::new(row.name.clone())
                             .cells(icx.cells())
-                            .striped(icx.row.striped)
                             .cell_muted(NAME)
                             .cell_lines(VALUE, row.value.clone())
                             .cell_selectable(VALUE);

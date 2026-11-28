@@ -3,7 +3,7 @@
 use super::{ItemsHooks, ROW};
 use crate::contract::{Collection, Cx, PartsCx};
 use craft_behavior::{Flow, HitLevel, HitPriority, ItemLayout, ScrollPos, SelectionModel};
-use craft_ui_rt::{Pos2, Rect};
+use craft_ui_rt::{Pos2, Rangef, Rect};
 
 impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     /// The rect of the rows: the content rect below the header row.
@@ -13,6 +13,16 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
 
     pub(super) fn rows_rect(&self, cx: &Cx<'_, C>) -> Rect {
         self.below_header(cx.core.content_rect)
+    }
+
+    /// Each column's cell across a band row, from the row's left edge: the first band row's in `order`, which every
+    /// band row shares, since the columns lie at the same places in every row and a row's cells span its height.
+    pub(super) fn band_cells(&self, layout: &C::ItemLayout, order: &[usize]) -> Vec<(craft_behavior::ColumnKey, Rangef)> {
+        let Some(&at) = order.iter().find(|&&at| !self.source.section_stop(at)) else { return Vec::new() };
+        let left = layout.rect(at, ScrollPos::default()).left();
+        let mut cells = Vec::new();
+        layout.cells(at, ScrollPos::default(), &mut cells);
+        cells.into_iter().map(|(column, cell)| (column, Rangef::new(cell.left() - left, cell.right() - left))).collect()
     }
 
     /// Declares each member row's `ROW` part over its rect in the rows' view, with the member's sense: the

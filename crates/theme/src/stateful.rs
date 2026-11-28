@@ -41,6 +41,11 @@ bitflags! {
         const LEAD = 1 << 14;
         /// The current item of a set: the page on screen, which is neither the lead nor selected.
         const CURRENT = 1 << 15;
+        /// A tinted row of a striped list: every second row.
+        const STRIPED = 1 << 16;
+        /// A row with no divider under it, where a row of the layer form has one: its collection's last row, since
+        /// dividers fall between rows, or a row the sub-row under it continues.
+        const UNDIVIDED = 1 << 17;
     }
 }
 
@@ -97,12 +102,15 @@ pub struct Stateful<T> {
     pub on: Option<States<T>>,
     /// Flag looks in priority order; the first whose flags are all set wins.
     pub when: SmallVec<[(FlagMask, T); 2]>,
+    /// The looks while off under flags, in priority order: the first whose flags are all set takes the place of `off`
+    /// (a striped row's rest tint, which its hover and press looks lie over).
+    pub off_when: SmallVec<[(FlagMask, States<T>); 1]>,
 }
 
 impl<T: Copy> Stateful<T> {
     /// Every state is `base`.
     pub fn new(base: T) -> Self {
-        Stateful { off: States::new(base, base, base, base), on: None, when: SmallVec::new() }
+        Stateful { off: States::new(base, base, base, base), on: None, when: SmallVec::new(), off_when: SmallVec::new() }
     }
 
     /// The off looks per state.
@@ -121,6 +129,17 @@ impl<T: Copy> Stateful<T> {
     pub fn when(mut self, mask: impl Into<FlagMask>, value: T) -> Self {
         self.when.push((mask.into(), value));
         self
+    }
+
+    /// Appends the off looks per state while every flag of `mask` is set; earlier entries win.
+    pub fn off_when(mut self, mask: impl Into<FlagMask>, states: States<T>) -> Self {
+        self.off_when.push((mask.into(), states));
+        self
+    }
+
+    /// The off looks under `flags`: the first `off_when` entry whose flags are all set, else `off`.
+    fn off_under(&self, flags: Flags) -> &States<T> {
+        self.off_when.iter().find(|(mask, _)| !mask.0.is_empty() && flags.contains(mask.0)).map_or(&self.off, |(_, states)| states)
     }
 }
 
@@ -195,9 +214,11 @@ pub struct PointerDependence {
 }
 
 impl<T: Mix> Stateful<T> {
-    /// Whether the value in `state` depends on one of the flags in `of`: a `when` look names one. Never when disabled.
+    /// Whether the value in `state` depends on one of the flags in `of`: an `off_when` look names one, or, unless
+    /// disabled, a `when` look.
     pub fn flag_dependence(&self, state: State, of: Flags) -> bool {
-        state != State::Disabled && self.when.iter().any(|(mask, _)| mask.0.intersects(of))
+        self.off_when.iter().any(|(mask, _)| mask.0.intersects(of))
+            || (state != State::Disabled && self.when.iter().any(|(mask, _)| mask.0.intersects(of)))
     }
 
     /// The pointer facts the value in `state` with `flags` depends on: none when disabled or when a flag look wins,
@@ -208,7 +229,7 @@ impl<T: Mix> Stateful<T> {
             return PointerDependence::default();
         }
         let of = |s: &States<T>| PointerDependence { hover: !s.hover.same(s.rest), press: !s.pressed.same(s.rest) || !s.pressed.same(s.hover) };
-        let off = of(&self.off);
+        let off = of(self.off_under(flags));
         match &self.on {
             Some(on) => {
                 let on = of(on);
@@ -228,17 +249,18 @@ pub trait Resolve<T> {
 impl<T: Mix> Resolve<T> for Stateful<T> {
     /// Priority: disabled, then the `when` list in order, then the on axis blended with rest, hover and pressed.
     fn resolve(&self, state: State, flags: Flags, t: StateMix) -> T {
+        let off = self.off_under(flags);
         if state == State::Disabled {
             return match &self.on {
-                Some(on) => self.off.disabled.mix(on.disabled, t.on),
-                None => self.off.disabled,
+                Some(on) => off.disabled.mix(on.disabled, t.on),
+                None => off.disabled,
             };
         }
         if let Some((_, value)) = self.when.iter().find(|(mask, _)| !mask.0.is_empty() && flags.contains(mask.0)) {
             return *value;
         }
         let pick = |s: &States<T>| s.rest.mix(s.hover, t.hover).mix(s.pressed, t.press);
-        let off = pick(&self.off);
+        let off = pick(off);
         match &self.on {
             Some(on) => off.mix(pick(on), t.on),
             None => off,

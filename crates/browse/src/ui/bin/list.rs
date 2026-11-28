@@ -139,7 +139,7 @@ where
     let out = table.show_items(ui, &rows, &mut |key, icx| {
         let row = &rows.0[icx.at];
         let item = item_of(model, key);
-        let mut line = ListRow::new(row.name.clone()).cells(icx.cells()).striped(icx.row.striped).depth(row.depth);
+        let mut line = ListRow::new(row.name.clone()).cells(icx.cells()).depth(row.depth);
         if row.group {
             line = line.group(icx.row.open);
         }

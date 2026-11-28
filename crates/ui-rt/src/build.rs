@@ -359,6 +359,25 @@ impl BuildCx<'_> {
         state
     }
 
+    /// A cell this node keeps under `key` as [`BuildCx::keyed_state`] keeps its cell, holding `value`: an ask with
+    /// another value writes it and marks its readers at once, so a reader the same build reaches next runs in it; an
+    /// ask with an equal value writes nothing. A collection hands each band row the facts of its place in the order
+    /// this way, written only where they changed.
+    pub fn keyed_value<T: PartialEq + 'static>(&mut self, key: impl Hash, value: T) -> State<T> {
+        let key = hash_key(&(std::any::TypeId::of::<T>(), key));
+        if let Some(cell) = self.ask_keyed(key) {
+            let state = State::from_slot(cell.at);
+            if *self.rt.store.peek(state) != value {
+                state.set(&mut self.rt.store, value);
+                self.rt.apply_marks();
+            }
+            return state;
+        }
+        let state = self.rt.store.create(value);
+        self.push_keyed(key, state.slot_ref(), None);
+        state
+    }
+
     /// A memo this node keeps under `key` while its builds ask for it, freed as [`BuildCx::keyed_state`]'s cell is
     /// (Compose's `derivedStateOf` per item): `make(&deps)` gives its closure at the first ask, and again at an ask
     /// with other `deps`, which evaluates it now with `app` and, when its value changed, marks its readers at once, so

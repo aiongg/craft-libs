@@ -49,9 +49,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     }
 
     /// What every band row of a run on the model shares (`model::RowCommon`): the toggle columns and their keys, the
-    /// columns' alignments, and each toggle column's cell node as the header names it, served by the collection
-    /// `owner`. A band row builds its toggle cells' nodes from it when it runs, so its placement builds none.
-    pub(super) fn row_common(&self, ctx: &Context, owner: Id, env: &crate::runtime::env::EnvView<'_>) -> super::model::RowCommon {
+    /// columns' alignments and cell spans (`cells`), each toggle column's cell node as the header names it, served by
+    /// the collection `owner`, and whether the collection is `enabled` and `striped`. A band row builds its toggle
+    /// cells' nodes and its cells from it when it runs, so its placement builds none. The model adds the rows' inputs
+    /// (`ModelRun::band`).
+    pub(super) fn row_common(
+        &self,
+        ctx: &Context,
+        owner: Id,
+        env: &crate::runtime::env::EnvView<'_>,
+        cells: Vec<(craft_behavior::ColumnKey, craft_ui_rt::Rangef)>,
+        (enabled, striped): (bool, bool),
+    ) -> super::model::RowCommon {
         let toggle_cells = self
             .header
             .toggle_columns()
@@ -68,6 +77,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             toggle_keys: self.header.toggle_keys(),
             aligns: self.header.aligns(),
             toggle_cells,
+            cells,
+            enabled,
+            striped,
+            inputs: super::model::RowInputs::default(),
+            reads_focus: false,
         }
     }
 

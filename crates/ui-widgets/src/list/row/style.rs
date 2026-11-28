@@ -107,45 +107,50 @@ pub enum ThumbRows {
 /// What the row fill depends on.
 #[derive(Clone, Copy)]
 pub(super) struct FillKey {
-    pub(super) striped: bool,
     pub(super) layer: bool,
     pub(super) form: RowForm,
 }
 
-/// The fill of a row: a stripe at rest, the hover and pressed tints over it, the selection's
-/// fills, and the lead row's hover tint (selected hover on a selected row). An emphasized row that is not selected
-/// keeps its hover tint.
+/// The fill of a row: clear at rest, or the stripe on a `STRIPED` row of a list or a popup list, the hover and pressed
+/// tints over it, the selection's fills, and the lead row's hover tint (selected hover on a selected row). An
+/// emphasized row that is not selected keeps its hover tint.
 pub(super) fn fill_of(cx: &StyleCx<'_>, key: FillKey) -> Stateful<StyleColor> {
     let state = &cx.tokens.color.state;
-    let clear = Rgba::TRANSPARENT;
-    let rest = if key.striped { state.stripe } else { clear };
-    let hover = state.hover;
     let c = |rgba: Rgba| cx.color(rgba);
     // `over` keeps the alpha of what is under it, so over a clear rest the tint is the token itself.
-    let tinted = if rest.a() == 0 { hover } else { over(hover, rest) };
-    let pressed = if rest.a() == 0 { state.pressed } else { over(state.pressed, rest) };
+    let over_rest = |tint: Rgba, rest: Rgba| if rest.a() == 0 { tint } else { over(tint, rest) };
+    // The off looks over a rest of `rest`. A command row and an option are active by their lead alone: the pointer
+    // moves the lead, so the pointer resting on a row adds nothing.
+    let off = |rest: Rgba| {
+        if key.form != RowForm::List {
+            return States::new(c(rest), c(rest), c(rest), c(rest));
+        }
+        States::new(c(rest), c(over_rest(state.hover, rest)), c(over_rest(state.pressed, rest)), c(rest))
+    };
     let selected_hover = if key.layer { state.selected } else { state.selected_hover };
-    let mut fill = Stateful::new(c(rest)).off(States::new(c(rest), c(tinted), c(pressed), c(rest))).on(States::new(
-        c(state.selected),
-        c(selected_hover),
-        c(selected_hover),
-        c(state.selected),
-    ));
-    if key.form != RowForm::List {
-        // A command row and an option are active by their lead alone: the pointer moves the lead, so the pointer
-        // resting on a row adds nothing, and a chosen option keeps the selected fill.
-        fill = fill.off(States::new(c(rest), c(rest), c(rest), c(rest)));
+    let clear = Rgba::TRANSPARENT;
+    let mut fill =
+        Stateful::new(c(clear)).off(off(clear)).on(States::new(c(state.selected), c(selected_hover), c(selected_hover), c(state.selected)));
+    if key.form != RowForm::Command {
+        fill = fill.off_when(Flags::STRIPED, off(state.stripe));
     }
+    // A chosen option keeps the selected fill.
     if key.form == RowForm::Option {
         fill = fill.on(States::new(c(state.selected), c(state.selected), c(state.selected), c(state.selected)));
     }
     for rule in flag_rules(key.form, cx.env::<CommandHighlight>()) {
         let rgba = match rule.fill {
-            RuleFill::Tinted => tinted,
+            RuleFill::Tinted => {
+                // The tint lies over the stripe of a striped row.
+                if key.form != RowForm::Command {
+                    fill = fill.when(rule.flags | Flags::STRIPED, c(over_rest(state.hover, state.stripe)));
+                }
+                state.hover
+            }
             RuleFill::Selected => state.selected,
             RuleFill::SelectedHover => selected_hover,
             RuleFill::Accent => cx.tokens.color.accent.solid,
-            RuleFill::Hover => hover,
+            RuleFill::Hover => state.hover,
         };
         fill = fill.when(rule.flags, c(rgba));
     }
@@ -246,7 +251,7 @@ pub trait RowStyleCx {
 
 impl RowStyleCx for StyleCx<'_> {
     fn command_row_surface(&self) -> Stateful<StyleColor> {
-        fill_of(self, FillKey { striped: false, layer: false, form: RowForm::Command })
+        fill_of(self, FillKey { layer: false, form: RowForm::Command })
     }
 
     fn command_row_look(&self) -> SurfaceLook {

@@ -126,7 +126,6 @@ fn table(
             let (units, format) = (icx.env.units(), icx.env.format());
             let mut row = ListRow::new(file.name.clone())
                 .cells(icx.cells())
-                .striped(icx.row.striped)
                 .cell(PAGES, format.integer(file.pages))
                 .cell(SIZE, units.file_size_as(file.kilobytes * 1024, MEGABYTES))
                 .cell(MODIFIED, icx.env.relative_age(file.age, AgeStyle::Short));

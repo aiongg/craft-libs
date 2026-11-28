@@ -136,7 +136,7 @@ fn reachable(subject: &Subject) -> Flags {
         _ => None,
     };
     if matches!(probe.shape, crate::contract::ShapeKind::Items) || role.is_some_and(super::nodes::is_row_role) {
-        flags |= Flags::LEAD | Flags::DRAGGING | Flags::CURRENT;
+        flags |= Flags::LEAD | Flags::DRAGGING | Flags::CURRENT | Flags::STRIPED | Flags::UNDIVIDED;
     }
     if role.is_some_and(super::nodes::is_menu_item_role) {
         flags |= Flags::LEAD;
@@ -151,6 +151,11 @@ fn unreachable_in(look: &Stateful<StyleColor>, reachable: Flags) -> Option<Strin
     for (mask, _) in &look.when {
         if !reachable.contains(mask.0) {
             return Some(format!("a `when` entry needs {:?}, which no state of the type sets", mask.0 - reachable));
+        }
+    }
+    for (mask, _) in &look.off_when {
+        if !reachable.contains(mask.0) {
+            return Some(format!("an `off_when` entry needs {:?}, which no state of the type sets", mask.0 - reachable));
         }
     }
     if look.on.is_some() && !reachable.intersects(Flags::ON) {
@@ -180,11 +185,13 @@ fn every_flag_look_is_reachable(subject: &Subject) -> Result<(), String> {
     Ok(())
 }
 
-/// The flag sets worth resolving a state in: none, and each `when` mask of `looks` that the type can reach.
+/// The flag sets worth resolving a state in: none, and each `when` and `off_when` mask of `looks` that the type can
+/// reach.
 fn flag_sets<'a>(looks: impl Iterator<Item = &'a Stateful<crate::style::StyleColor>>, reachable: Flags) -> Vec<Flags> {
     let mut sets = vec![Flags::empty()];
     for look in looks {
-        sets.extend(look.when.iter().map(|(mask, _)| mask.0).filter(|mask| reachable.contains(*mask)));
+        let masks = look.when.iter().map(|(mask, _)| mask.0).chain(look.off_when.iter().map(|(mask, _)| mask.0));
+        sets.extend(masks.filter(|mask| reachable.contains(*mask)));
     }
     sets
 }

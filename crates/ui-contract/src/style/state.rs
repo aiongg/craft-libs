@@ -119,9 +119,9 @@ impl StateSet {
             note_focus_read();
         }
         let recording = recording_look();
-        if recording && self.follows && self.state != State::Disabled {
+        if recording && self.follows {
             let facts = FlagFacts::now();
-            let on = look.on.is_some();
+            let on = look.on.is_some() && self.state != State::Disabled;
             note_fact_read(facts.bits_where(|flag| look.flag_dependence(self.state, flag) || (on && flag.intersects(Flags::ON))));
         }
         let reads = look.pointer_dependence(self.state, self.flags);
@@ -144,11 +144,12 @@ impl StateSet {
     }
 }
 
-/// The most paint facts one node reads: it keeps at most one recorded paint per combination of them.
-pub(crate) const MAX_FACTS: usize = 3;
+/// The most paint facts one node reads: it keeps at most one recorded paint per combination of them. A list row reads
+/// its four flag facts and the mark of the active item (`PaintUi::while_fact`).
+pub(crate) const MAX_FACTS: usize = 5;
 
-/// The most of them that stand for value flags (a band row's `SELECTED` and `LEAD`).
-pub(crate) const MAX_FLAG_FACTS: usize = 2;
+/// The most of them that stand for value flags (a band row's `SELECTED`, `LEAD`, `UNDIVIDED` and `STRIPED`).
+pub(crate) const MAX_FLAG_FACTS: usize = 4;
 
 /// One paint fact of the node whose look is recorded: the fact, the value flag it stands for (the first ones only), and
 /// its value now.

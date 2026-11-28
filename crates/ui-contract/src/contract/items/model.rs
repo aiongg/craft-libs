@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, Cursor, DisplayOrder, ItemSource, TypeAhead};
 use craft_keymap::Mods;
-use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rect, Runtime, State};
+use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rangef, Rect, Runtime, State};
 
 use super::edge::{EdgeBand, EdgeRule};
 use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
-use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, OpenChange, RowCells, RowState};
+use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, OpenChange, RowState};
 use crate::contract::run::RunAt;
 use crate::contract::{Handlers, ItemOutput, LiveCursor, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
@@ -454,10 +454,11 @@ pub struct ListModel<K> {
     lent: Option<Lent<K>>,
 }
 
-/// The two inputs of a collection's band rows besides the app's data, each compared by value in the rows' props: the
-/// collection component's (`ListModel::list_input`) and the app's (`ListModel::row_input`).
+/// The two inputs of a collection's band rows besides the app's data, compared by value once per run with the other
+/// facts the band shares (`RowCommon`): the collection component's (`ListModel::list_input`) and the app's
+/// (`ListModel::row_input`).
 #[derive(Clone, Default)]
-struct RowInputs {
+pub(crate) struct RowInputs {
     list: Option<Rc<dyn RowInput>>,
     row: Option<Rc<dyn RowInput>>,
 }
@@ -653,6 +654,12 @@ pub(crate) struct ListState<K> {
     /// take the editor away. `rename_seen` is the count its last run took.
     pub(crate) rename_ended: State<u64>,
     pub(crate) rename_seen: Cell<u64>,
+    /// What every band row shared at the last run (`RowCommon`): a run that builds an equal value hands its rows this
+    /// one, so their props compare it by pointer, and only a change visits the whole band.
+    pub(crate) band: RefCell<Option<Rc<RowCommon>>>,
+    /// The keys the gestures held at the last run (`GestureKeys`): a gesture that moves visits only its old and new
+    /// key's rows.
+    pub(crate) gestures: RefCell<GestureKeys<K>>,
 }
 
 impl<K: Clone + 'static> ListState<K> {
@@ -802,6 +809,11 @@ pub(crate) struct ModelRun<K> {
     pub(crate) rename_ask: Option<K>,
     /// The lead shows only while the collection has focus (`CollectionProps::focus_on_press`).
     reads_focus: bool,
+    /// What the band shares changed since the last run (`ModelRun::band`): every band row's props change.
+    pub(crate) band_changed: bool,
+    /// The keys of the rows whose gesture facts changed since the last run (`ModelRun::gestures`): the old and the new
+    /// key of each gesture that moved. Only these rows' props change with the gestures.
+    pub(crate) gesture_keys: Vec<K>,
 }
 
 /// The slot of a collection's node that holds its order memo.
@@ -846,6 +858,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                         renaming: RefCell::new(None),
                         rename_ended: renames_ended,
                         rename_seen: Cell::new(0),
+                        band: RefCell::new(None),
+                        gestures: RefCell::new(GestureKeys::default()),
                     };
                     Rc::new(ModelShared {
                         fns: RefCell::new(ModelFns::default()),
@@ -926,7 +940,48 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
             rename_ended,
             rename_ask,
             reads_focus,
+            band_changed: false,
+            gesture_keys: Vec::new(),
         }
+    }
+
+    /// What every band row of this run shares, compared with the last run's as one value: an equal one is the last
+    /// run's, which the rows' props compare by pointer, and another one replaces it and changes every row's props
+    /// (`band_changed`). The rows' inputs and whether the lead reads focus join the collection's facts here.
+    pub(crate) fn band(&mut self, mut common: RowCommon) -> Rc<RowCommon> {
+        common.inputs = self.inputs.clone();
+        common.reads_focus = self.reads_focus;
+        let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
+        let mut held = shared.state.band.borrow_mut();
+        match &*held {
+            Some(band) if **band == common => Rc::clone(band),
+            _ => {
+                self.band_changed = true;
+                let band = Rc::new(common);
+                *held = Some(Rc::clone(&band));
+                band
+            }
+        }
+    }
+
+    /// Takes the keys the gestures hold this run (`now`) and keeps the old and the new key of each gesture that moved
+    /// since the last run (`gesture_keys`): the rows whose gesture facts changed.
+    pub(crate) fn gestures(&mut self, now: GestureKeys<K>) {
+        let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
+        let old = std::mem::replace(&mut *shared.state.gestures.borrow_mut(), now.clone());
+        self.gesture_keys.clear();
+        for (old, now) in [(old.grabbed, &now.grabbed), (old.menu, &now.menu), (old.renaming, &now.renaming), (old.keyed, &now.keyed)] {
+            if old.as_ref() != now.as_ref() {
+                self.gesture_keys.extend(old);
+                self.gesture_keys.extend(now.clone());
+            }
+        }
+    }
+
+    /// Whether the band row `key`'s props may differ from its last placement's by what this run knows: the band
+    /// changed, or a gesture moved to or from the row. An entering row has no last placement.
+    pub(crate) fn names(&self, key: &K) -> bool {
+        self.band_changed || self.gesture_keys.contains(key)
     }
 
     /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.
@@ -942,18 +997,21 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
     }
 
     /// Shows the band row `key` at `place.rect` as a view keyed by `key`: kept, it moves without a run. The row's
-    /// props hold what the placement knows of it, inline, and the facts every band row shares (`common`), so placing a
-    /// kept row allocates nothing. Its own-lead cell and, on a collection with an edge press (`above` is `Some`), its
-    /// cursor memo are keyed cells of the rows' content node, which the row's props hold by handle. The memo's deps are
-    /// the key of the row above the edge line at the row's top (`None` at the top or where the line is none): a line
-    /// that appears, moves or goes changes the memo's value, which the row's paint reads, and leaves its props equal.
+    /// props hold its key and item, what every band row shares (`common`, one value per run), its gesture facts and
+    /// the handles of its cells, so an insertion, a deletion or a move changes no kept row's props. Its facts of the
+    /// order and its paint flags are keyed cells of the rows' content node, written here only when they differ: a
+    /// change of its order facts runs the row, which reads them, and a flip of a paint flag repaints it and runs
+    /// nothing. Its own-lead cell and, on a collection with an edge press (`above` is `Some`), its cursor memo are
+    /// keyed cells too. The memo's deps are the key of the row above the edge line at the row's top (`None` at the top
+    /// or where the line is none): a line that appears, moves or goes changes the memo's value, which the row's paint
+    /// reads, and leaves its props equal.
     pub(crate) fn place_row(
         &self,
         ui: &mut Ui<'_, '_>,
         app: &dyn Any,
         (key, hash): (K, u64),
-        place: RowPlace<'_>,
-        common: &Arc<RowCommon>,
+        place: RowPlace,
+        common: &Rc<RowCommon>,
         above: Option<Option<K>>,
     ) {
         let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
@@ -961,49 +1019,74 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let own = cx.peek_state(shared.state.lead).as_ref() == Some(&key);
         let lead = cx.keyed_state(("craft-list-lead", hash), || own);
         shared.state.lead_cells.borrow_mut().insert(hash, lead);
+        let RowPlace { item, rect, gesture, order, paint } = place;
+        let order = cx.keyed_value(("craft-list-order", hash), order);
+        let paint = cx.keyed_value(("craft-list-paint", hash), paint);
         let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
-        let RowPlace { item, rect, mut flags, state, cells, depth, has_children, section, enabled } = place;
-        flags.remove(Flags::SELECTED | Flags::LEAD);
-        let row = BandRow {
-            key,
-            item,
-            common: Arc::clone(common),
-            flags,
-            state: RowState { selected: false, lead: false, ..state },
-            cells: cells.iter().map(|(column, cell)| (column.clone(), cell.translate(-rect.min.to_vec2()))).collect(),
-            depth,
-            has_children,
-            section,
-            enabled,
-            lead,
-            edge,
-            shared: Rc::clone(shared),
-            inputs: self.inputs.clone(),
-            reads_focus: self.reads_focus,
-        };
+        let row = BandRow { key, item, common: Rc::clone(common), gesture, order, paint, lead, edge, shared: Rc::clone(shared) };
         (self.place)(ui, app, rect, hash, row);
     }
 }
 
-/// What the collection's placement knows of one band row besides its key: its item id, rect and flags, its state, its
-/// cells in the rows' content coordinates, its place in a tree, and whether its toggle cells take presses.
-pub(crate) struct RowPlace<'c> {
+/// What the collection's placement knows of one band row besides its key: its item id and rect, its gesture facts,
+/// its facts of the order and its paint flags.
+pub(crate) struct RowPlace {
     pub(crate) item: Id,
     pub(crate) rect: Rect,
-    pub(crate) flags: Flags,
-    pub(crate) state: RowState,
-    pub(crate) cells: &'c [(ColumnKey, Rect)],
+    pub(crate) gesture: RowGesture,
+    pub(crate) order: OrderFacts,
+    /// `STRIPED` and `UNDIVIDED` as the row's place among the rows gives them (`ItemsHooks::paint_flags`).
+    pub(crate) paint: Flags,
+}
+
+/// The keys the collection's gestures hold in a run: the grabbed row, the row whose menu is open, the renamed row and
+/// the row the activation key activated.
+#[derive(Clone, PartialEq)]
+pub(crate) struct GestureKeys<K> {
+    pub(crate) grabbed: Option<K>,
+    pub(crate) menu: Option<K>,
+    pub(crate) renaming: Option<K>,
+    pub(crate) keyed: Option<K>,
+}
+
+impl<K> Default for GestureKeys<K> {
+    fn default() -> Self {
+        GestureKeys { grabbed: None, menu: None, renaming: None, keyed: None }
+    }
+}
+
+/// A band row's gesture facts, in its props: a gesture that moves changes the props of its old and new key's rows
+/// alone (`ModelRun::gesture_keys`).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct RowGesture {
+    pub(crate) dragging: bool,
+    pub(crate) menu_open: bool,
+    pub(crate) renaming: bool,
+    pub(crate) activated_by_key: bool,
+}
+
+/// A band row's facts of its place in the order, in a keyed cell of the rows' content node that the row's run reads:
+/// the collection writes it only when they differ, so an order change runs only the rows whose facts changed.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct OrderFacts {
+    /// The collection's current item (`CollectionProps::current`).
+    pub(crate) current: bool,
+    /// A tree row whose children show.
+    pub(crate) open: bool,
+    pub(crate) sub_row: Option<usize>,
+    /// The depth its indent shows (`DisplayOrder::paint_depth`).
     pub(crate) depth: usize,
     pub(crate) has_children: bool,
     /// A section row: no toggle cells.
     pub(crate) section: bool,
-    /// The collection and the row are enabled.
+    /// The row is enabled (`DisplayOrder::enabled`); the collection's own state is the band's (`RowCommon::enabled`).
     pub(crate) enabled: bool,
 }
 
-/// What every band row of a collection's run shares, built once per run: the collection's toggle columns and their
-/// keys, its columns' alignments, and the access node of each toggle column's cells as the header names them. A band
-/// row builds its item facts from it when it runs.
+/// What every band row of a collection's run shares, built once per run and compared with the last run's as one value
+/// (`ModelRun::band`): the collection's toggle columns and their keys, its columns' alignments and cell spans, the
+/// access node of each toggle column's cells as the header names them, whether it is enabled and striped, the rows'
+/// inputs and whether the lead reads focus. A band row builds its item facts and cells from it when it runs.
 #[derive(PartialEq)]
 pub(crate) struct RowCommon {
     /// The collection, which serves the toggle cells' access requests.
@@ -1012,6 +1095,14 @@ pub(crate) struct RowCommon {
     pub(crate) toggle_keys: Vec<(ColumnKey, craft_keymap::Chord)>,
     pub(crate) aligns: Vec<(ColumnKey, ColumnAlign, bool)>,
     pub(crate) toggle_cells: Vec<ToggleCell>,
+    /// Each column's cell across a row, from the row's left edge: a row's cells are these spans at its height.
+    pub(crate) cells: Vec<(ColumnKey, Rangef)>,
+    /// The collection is enabled: a row's toggle cells take presses when the row is enabled too.
+    pub(crate) enabled: bool,
+    /// The list is striped: its rows read `STRIPED` as a paint fact.
+    pub(crate) striped: bool,
+    pub(crate) inputs: RowInputs,
+    pub(crate) reads_focus: bool,
 }
 
 /// The access node of a toggle column's cells, as the column's header names it.
@@ -1024,12 +1115,12 @@ pub(crate) struct ToggleCell {
 }
 
 impl RowCommon {
-    /// The access nodes of the toggle cells of the row `key` with `cells`, served by the collection: a band row is a
-    /// node of its own, so it reports them under its cells (`Access::adopt`). `open`: the row's cells take presses.
-    fn toggle_nodes<K: std::hash::Hash>(&self, key: &K, cells: &[(ColumnKey, Rect)], open: bool) -> Vec<(ColumnKey, SubNode)> {
+    /// The access nodes of the toggle cells of the row `key`, served by the collection: a band row is a node of its
+    /// own, so it reports them under its cells (`Access::adopt`). `open`: the row's cells take presses.
+    fn toggle_nodes<K: std::hash::Hash>(&self, key: &K, open: bool) -> Vec<(ColumnKey, SubNode)> {
         self.toggle_cells
             .iter()
-            .filter(|cell| cells.iter().any(|(held, _)| *held == cell.column))
+            .filter(|cell| self.cells.iter().any(|(held, _)| *held == cell.column))
             .map(|cell| {
                 let part = super::TOGGLE_CELL.at(super::key_hash(&(key, &cell.column)));
                 let mut node = SubNode::new(part, cell.role);
@@ -1040,6 +1131,16 @@ impl RowCommon {
                 }
                 node.served_by(self.owner, part);
                 (cell.column.clone(), node)
+            })
+            .collect()
+    }
+
+    /// The cells of a row at `rect`.
+    fn cells_at(&self, rect: Rect) -> Vec<(ColumnKey, Rect)> {
+        self.cells
+            .iter()
+            .map(|(column, span)| {
+                (column.clone(), Rect::from_x_y_ranges(Rangef::new(span.min + rect.left(), span.max + rect.left()), rect.y_range()))
             })
             .collect()
     }
@@ -1099,57 +1200,44 @@ fn edge_memo<A: 'static, K: Clone + PartialEq + 'static>(
 
 /// A band row's props: what the collection hands it besides the app's data. Its selected and lead facts and its toggle
 /// cells' state are not among them: the row's memos read them, so a pick repaints only the rows that flip and a toggle
-/// write restarts only the rows whose cells flip.
+/// write restarts only the rows whose cells flip. Nor are its facts of the order or its paint flags: they are cells the
+/// row reads (`OrderFacts`, `STRIPED` and `UNDIVIDED`), so an order change leaves every kept row's props equal.
 pub(crate) struct BandRow<K> {
     key: K,
     item: Id,
-    common: Arc<RowCommon>,
-    /// The row's flags without `SELECTED` and `LEAD`.
-    flags: Flags,
-    /// The row's state without `selected` and `lead`.
-    state: RowState,
-    /// The row's cells relative to its rect, so a row that moves keeps equal props.
-    cells: RowCells,
-    depth: usize,
-    has_children: bool,
-    /// A section row: no toggle cells.
-    section: bool,
-    /// The collection and the row are enabled: its toggle cells take presses.
-    enabled: bool,
+    /// What every band row shares, one value per run (`ModelRun::band`).
+    common: Rc<RowCommon>,
+    gesture: RowGesture,
+    /// The row's facts of the order, which its run reads.
+    order: State<OrderFacts>,
+    /// The row's `STRIPED` and `UNDIVIDED` flags, which its paint reads as paint facts.
+    paint: State<Flags>,
     /// The row's cell of the list's own lead (`ListState::lead_cells`).
     lead: State<bool>,
     /// The row's cursor memo, on a collection with an edge press: the cursor of the edge line at the row's top, `None`
     /// where none lies there. The row declares that line's band with the memo as its live cursor.
     edge: Option<MemoCell<Option<Cursor>>>,
     shared: Rc<ModelShared<K>>,
-    inputs: RowInputs,
-    reads_focus: bool,
 }
 
 impl<K: PartialEq> PartialEq for BandRow<K> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.item == other.item
-            && (Arc::ptr_eq(&self.common, &other.common) || self.common == other.common)
-            && self.flags == other.flags
-            && self.state == other.state
-            && self.cells == other.cells
-            && self.depth == other.depth
-            && self.has_children == other.has_children
-            && self.section == other.section
-            && self.enabled == other.enabled
+            && (Rc::ptr_eq(&self.common, &other.common) || self.common == other.common)
+            && self.gesture == other.gesture
+            && self.order == other.order
+            && self.paint == other.paint
             && self.lead == other.lead
             && self.edge.map(MemoCell::state) == other.edge.map(MemoCell::state)
             && Rc::ptr_eq(&self.shared, &other.shared)
-            && self.inputs == other.inputs
-            && self.reads_focus == other.reads_focus
     }
 }
 
 impl<K> BandRow<K> {
     /// The toggle columns whose cells in this row its toggle memo reads: none for a section row.
-    fn toggles(&self) -> &[ColumnKey] {
-        if self.section { &[] } else { &self.common.toggles }
+    fn toggles(&self, section: bool) -> &[ColumnKey] {
+        if section { &[] } else { &self.common.toggles }
     }
 }
 
@@ -1220,14 +1308,14 @@ impl<K: Clone + PartialEq + 'static> SelDeps<K> {
 /// section row), and its collection's state.
 struct ToggleDeps<K> {
     key: K,
-    common: Arc<RowCommon>,
+    common: Rc<RowCommon>,
     section: bool,
     shared: Rc<ModelShared<K>>,
 }
 
 impl<K: Clone> Clone for ToggleDeps<K> {
     fn clone(&self) -> Self {
-        ToggleDeps { key: self.key.clone(), common: Arc::clone(&self.common), section: self.section, shared: Rc::clone(&self.shared) }
+        ToggleDeps { key: self.key.clone(), common: Rc::clone(&self.common), section: self.section, shared: Rc::clone(&self.shared) }
     }
 }
 
@@ -1235,7 +1323,7 @@ impl<K: PartialEq> PartialEq for ToggleDeps<K> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.section == other.section
-            && (Arc::ptr_eq(&self.common, &other.common) || self.common.toggles == other.common.toggles)
+            && (Rc::ptr_eq(&self.common, &other.common) || self.common.toggles == other.common.toggles)
             && Rc::ptr_eq(&self.shared, &other.shared)
     }
 }
@@ -1305,12 +1393,15 @@ impl<A, K: PartialEq> PartialEq for Typed<A, K> {
 impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for Typed<A, K> {
     fn body(&self, app: &A, ui: &mut Ui) {
         let row = &self.row;
+        // The row's facts of the order, read by the run: an order change runs the rows whose facts it changed.
+        let order = ui.get(row.order);
+        let common = &row.common;
         // Two memos: a pick flips the selection memo of the rows it changes, and a document write evaluates only the
         // toggle memos, whose cells read the document. The run does not read the selection memo: the row's paint reads
         // its selected and lead facts, so a pick repaints the rows that flip and runs none (contract-rt 8).
-        let deps = SelDeps { key: row.key.clone(), item: row.item, lead: row.lead, shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
+        let deps = SelDeps { key: row.key.clone(), item: row.item, lead: row.lead, shared: Rc::clone(&row.shared), reads_focus: common.reads_focus };
         let selection = ui.memo_cell(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
-        let deps = ToggleDeps { key: row.key.clone(), common: Arc::clone(&row.common), section: row.section, shared: Rc::clone(&row.shared) };
+        let deps = ToggleDeps { key: row.key.clone(), common: Rc::clone(common), section: order.section, shared: Rc::clone(&row.shared) };
         let toggles = ui.memo(app, deps, |app: &A, deps: &ToggleDeps<K>, _: &mut Reader<'_>| deps.read(app));
         // The cursor memo is the collection's, given the key above at placement: the row's paint reads it, the run
         // only hands it on, so a line that appears or goes above the row repaints it and runs nothing.
@@ -1318,17 +1409,20 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
             let mods = row.shared.fns.borrow().edge.as_ref()?.mods;
             Some(EdgeBand { cursor: LiveCursor::project(cell.state(), Clone::clone), mods })
         });
-        let common = &row.common;
+        let mut flags = Flags::empty();
+        flags.set(Flags::EXPANDED, order.open);
+        flags.set(Flags::CURRENT, order.current);
+        flags.set(Flags::DRAGGING, row.gesture.dragging);
         let mut facts = ItemFacts {
             item: row.item,
-            flags: row.flags,
-            columns: row.cells.iter().map(|(column, _)| column.clone()).collect(),
+            flags,
+            columns: common.cells.iter().map(|(column, _)| column.clone()).collect(),
             toggles: common.toggles.clone(),
             toggle_keys: common.toggle_keys.clone(),
-            closed_toggles: if row.section { common.toggles.clone() } else { Vec::new() },
+            closed_toggles: if order.section { common.toggles.clone() } else { Vec::new() },
             aligns: common.aligns.clone(),
-            menu_open: row.state.menu_open,
-            toggle_nodes: common.toggle_nodes(&row.key, &row.cells, row.enabled && !row.section),
+            menu_open: row.gesture.menu_open,
+            toggle_nodes: common.toggle_nodes(&row.key, common.enabled && order.enabled && !order.section),
             paint_flags: Vec::new(),
             edge,
         };
@@ -1336,8 +1430,12 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         facts.paint_flags = vec![
             (Flags::SELECTED, PaintFact::project(cell, 0, |sel: &RowSel| sel.selected)),
             (Flags::LEAD, PaintFact::project(cell, 1, |sel: &RowSel| sel.lead)),
+            (Flags::UNDIVIDED, PaintFact::project(row.paint, 0, |flags: &Flags| flags.contains(Flags::UNDIVIDED))),
         ];
-        for (column, &(on, open)) in row.toggles().iter().zip(&toggles) {
+        if common.striped {
+            facts.paint_flags.push((Flags::STRIPED, PaintFact::project(row.paint, 1, |flags: &Flags| flags.contains(Flags::STRIPED))));
+        }
+        for (column, &(on, open)) in row.toggles(order.section).iter().zip(&toggles) {
             if !open {
                 facts.closed_toggles.push(column.clone());
             }
@@ -1350,17 +1448,25 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
             rows.give(row.item, Arc::new(facts));
         }
         let rect = ui.flow.region;
-        let cells = row.cells.iter().map(|(column, cell)| (column.clone(), cell.translate(rect.min.to_vec2()))).collect();
-        let state = row.state.clone();
+        let state = RowState {
+            dragging: row.gesture.dragging,
+            renaming: row.gesture.renaming,
+            menu_open: row.gesture.menu_open,
+            activated_by_key: row.gesture.activated_by_key,
+            current: order.current,
+            open: order.open,
+            sub_row: order.sub_row,
+            ..RowState::default()
+        };
         let show = row.shared.fns.borrow().row.clone().expect("a collection on the model has its row closure");
-        let (list_input, row_input) = (row.inputs.list.as_deref().map(RowInput::as_any), row.inputs.row.as_deref().map(RowInput::as_any));
+        let (list_input, row_input) = (common.inputs.list.as_deref().map(RowInput::as_any), common.inputs.row.as_deref().map(RowInput::as_any));
         let mut row_ui = RowUi {
             key: &row.key,
             state,
             rect,
-            cells,
-            depth: row.depth,
-            has_children: row.has_children,
+            cells: common.cells_at(rect),
+            depth: order.depth,
+            has_children: order.has_children,
             item: row.item,
             list_input,
             row_input,

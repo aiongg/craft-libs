@@ -457,8 +457,25 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
         let (on_model, mut offset_cell) = (self.model.is_some(), None);
-        // On the model what every band row shares is built once: a kept row's placement then allocates nothing.
-        let common = (on_model && !ui.is_measuring()).then(|| Arc::new(self.row_common(&ctx, id, &cx.core.env)));
+        // On the model what every band row shares is built once and compared with the last run's as one value: a kept
+        // row's placement then allocates nothing, and only a change of it changes every row's props. The gestures'
+        // keys are compared the same way: a gesture that moves changes its old and new key's rows alone.
+        let common = if on_model && !ui.is_measuring() {
+            let cells = self.band_cells(&*layout, &order);
+            let common = self.row_common(&ctx, id, &cx.core.env, cells, (cx.core.resolved.enabled, striped));
+            let gestures = super::model::GestureKeys {
+                grabbed: self.drags.grabbed.clone(),
+                menu: self.drags.menu.as_ref().map(|request| request.key.clone()),
+                renaming: known.renaming.clone(),
+                keyed: self.keyed_activation.clone(),
+            };
+            self.model.as_mut().map(|model| {
+                model.gestures(gestures);
+                model.band(common)
+            })
+        } else {
+            None
+        };
         let toggle_count = self.header.toggle_columns().count();
         self.sub_nodes.reserve(order.len() * toggle_count);
         // The cells of the row being placed, one buffer for the run.
@@ -505,6 +522,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
                 // memo of its selected and lead facts is a paint fact of its item, so a flip repaints it and runs nothing.
                 if let (Some(model), Some(facts), Some(app), Some(common)) = (&self.model, facts, self.app, &common) {
+                    #[cfg(feature = "testing")]
+                    if model.names(&key) {
+                        super::measure::counts::count(&super::measure::counts::ROWS_NAMED, item_id);
+                    }
                     facts.hold(item_id);
                     if let Some(ids) = &node_ids {
                         ids.set_place(ui.build_cx(), item_id, position);
@@ -516,17 +537,35 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                             self.sub_nodes.push(crate::runtime::access::SubNode::new(part, Role::None));
                         }
                     }
-                    let (section, renaming) = (self.source.is_section(at), state.renaming);
+                    debug_assert!(
+                        row_cells.len() == common.cells.len()
+                            && row_cells.iter().zip(&common.cells).all(|((column, cell), (held, span))| {
+                                column == held
+                                    && (cell.left() - row.left() - span.min).abs() < 0.01
+                                    && (cell.right() - row.left() - span.max).abs() < 0.01
+                            }),
+                        "a band row on the model has the cell spans every band row shares"
+                    );
+                    let renaming = state.renaming;
                     let place = super::model::RowPlace {
                         item: item_id,
                         rect: row,
-                        flags,
-                        state,
-                        cells: &row_cells,
-                        depth: self.source.paint_depth(at),
-                        has_children: self.source.has_children(at),
-                        section,
-                        enabled: cx.core.resolved.enabled && self.source.enabled(at),
+                        gesture: super::model::RowGesture {
+                            dragging: state.dragging,
+                            menu_open: state.menu_open,
+                            renaming,
+                            activated_by_key: state.activated_by_key,
+                        },
+                        order: super::model::OrderFacts {
+                            current: state.current,
+                            open: state.open,
+                            sub_row: state.sub_row,
+                            depth: self.source.paint_depth(at),
+                            has_children: self.source.has_children(at),
+                            section: self.source.is_section(at),
+                            enabled: self.source.enabled(at),
+                        },
+                        paint: flags & (crate::style::Flags::STRIPED | crate::style::Flags::UNDIVIDED),
                     };
                     // The row declares the band of the edge line at its top: the run reads the order for it, never the
                     // modifiers or the cursor.

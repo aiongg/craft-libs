@@ -15,12 +15,14 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, PressPhase, Selection, SelectionChange, SpanLayout};
+use craft_theme::Stateful;
 use craft_ui::contract::{
     Act, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx,
-    EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Reader, Response, Role, RowUi, SelectMode, Show,
-    ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui, View,
+    EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PaintUi, PartsCx, Pointer as _, Reader, Response, Role, RowUi, SelectMode,
+    Show, ShowCollection as _, Sizing, Styled as _, ToggleColumn, Tracked, Ui, View,
 };
-use craft_ui::style::StyleCx;
+use craft_ui::primitives::{RectSide, RuleKind};
+use craft_ui::style::{Flags, StyleCx};
 use craft_ui::testing::Harness;
 use craft_ui_platform_headless::Input;
 use craft_ui_rt::{FrameReport, Key, Mods, Pos2, Rect, Sense, Vec2};
@@ -76,6 +78,8 @@ struct Row {
     common: Common,
     /// The row declares its parts.
     parts: bool,
+    /// The row paints a mark across its middle while `STRIPED` and a rule under it unless `UNDIVIDED`.
+    marks: bool,
 }
 
 impl Component for Row {
@@ -95,6 +99,20 @@ impl Component for Row {
         cx.part(DISCLOSE, at(3.0)).sense(Sense::CLICK);
         cx.part(BADGE, at(2.0)).sense(Sense::CLICK);
         cx.part(THUMB, at(1.0)).sense(Sense::CLICK | Sense::PICKS_ITEM).claims(craft_behavior::ModClaims::NONE.with(Mods::ALT));
+    }
+
+    fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
+        if !self.marks {
+            return;
+        }
+        // The flags resolved as looks: a read of the state set would read the pointer too.
+        let draw = ui.draw();
+        if cx.resolve(&Stateful::new(0.0_f32).when(Flags::STRIPED, 1.0)) > 0.5 {
+            draw.rule(RuleKind::Divider, cx.rect.left_center(), cx.rect.right_center());
+        }
+        if cx.resolve(&Stateful::new(1.0_f32).when(Flags::UNDIVIDED, 0.0)) > 0.5 {
+            draw.edge_rule(RuleKind::Divider, cx.rect, RectSide::Bottom);
+        }
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> RowOut {
@@ -170,6 +188,8 @@ struct App {
     eyes: Tracked<Vec<bool>>,
     /// The rows declare their parts.
     parts: bool,
+    /// The rows paint their stripe and divider marks.
+    marks: bool,
     /// Each row's name (by key), which the row closure reads and a rename commit writes.
     names: Vec<Tracked<String>>,
 }
@@ -226,7 +246,7 @@ fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());
         let _ = app.names.get(*row.key()).map(|name| name.len());
-        let _ = row.show(Row { common: Common::new(), parts: app.parts });
+        let _ = row.show(Row { common: Common::new(), parts: app.parts, marks: app.marks });
     });
     list.common.handlers().set(|act: &mut Act<'_, App>, event: CollectionEvent<usize, RowEv>| {
         act.app.calls.borrow_mut().push(kind(&event));
@@ -268,6 +288,7 @@ fn app_of(n: usize, props: CollectionProps, parts: bool) -> App {
         calls: RefCell::new(Vec::new()),
         eyes: Tracked::new(vec![false; n]),
         parts,
+        marks: false,
         names: (0..n).map(|_| Tracked::new(String::new())).collect(),
     }
 }
@@ -703,4 +724,70 @@ fn a_rename_takes_no_keys_and_type_ahead_finds_the_new_name() {
         h.type_key(Key::Z, "z");
         assert_eq!(*h.state().selected, vec![7], "typing z picks the row renamed Zeta (n = {n})");
     }
+}
+
+/// The marks the row at display position `at` paints in the latest frame while the list is scrolled to its top: a mark
+/// across its middle (`STRIPED`) and a rule along its bottom (not `UNDIVIDED`). A painted rule's ink reaches past its
+/// width on each side.
+fn marks(h: &Harness<App>, at: usize) -> (bool, bool) {
+    let list = h.state().rect.get();
+    let row = Rect::from_min_size(Pos2::new(list.min.x, list.min.y + ROW_H * at as f32), Vec2::new(list.width(), ROW_H));
+    let rules: Vec<Rect> = h
+        .painted()
+        .iter()
+        .filter_map(|painted| painted.bounds())
+        .filter(|bounds| bounds.height() <= 5.0 && bounds.width() >= row.width() * 0.8)
+        .collect();
+    let striped = rules.iter().any(|bounds| (bounds.center().y - row.center().y).abs() <= 1.0);
+    let divided = rules.iter().any(|bounds| bounds.center().y < row.max.y && row.max.y - bounds.center().y <= 1.5);
+    (striped, divided)
+}
+
+#[test]
+fn stripes_and_dividers_follow_inserts_and_deletes_by_repaint_and_run_no_kept_row() {
+    // The stripe of a striped list's row and the divider under every row but the last are paint flags the collection
+    // writes to the row's cell: an insertion flips the stripe of every kept row below it, and a cut that makes a row the
+    // last takes its divider, both by repaint. Only an entering row runs.
+    let mut counts = Vec::new();
+    for n in SIZES {
+        let mut app = app_of(n, CollectionProps::new().select(SelectMode::Multi).striped(true), false);
+        app.marks = true;
+        // A view of 8 rows: the band holds fewer than 20 rows, so it is the same at both sizes.
+        let mut h = Harness::builder().with_size(Vec2::new(300.0, 160.0)).build_ui_state(app_ui, app);
+        h.run();
+        let pattern = |h: &Harness<App>| (0..6).map(|at| marks(h, at)).collect::<Vec<_>>();
+        let before = pattern(&h);
+        assert!(before.windows(2).all(|pair| pair[0].0 != pair[1].0), "every second row is striped (n = {n}): {before:?}");
+        assert!(before.iter().all(|&(_, divided)| divided), "every row in view has a divider under it (n = {n}): {before:?}");
+        // The first insertion flips each kept row under it to a stripe it has not shown: a row that turns striped
+        // records that look (its build reaches it to record it), and one that turns plain shows the plain look its run
+        // kept. The second insertion flips them back, to looks they keep: no row that was there before both runs.
+        let mut inserted = Vec::new();
+        for (round, key) in [10_000, 10_001].into_iter().enumerate() {
+            h.state().built.borrow_mut().clear();
+            h.state_mut_quiet().order.insert(2, key);
+            let report = h.step_now().frame;
+            h.run();
+            let built = std::mem::take(&mut *h.state().built.borrow_mut());
+            assert!(built.contains(&key), "insertion {round} runs the new row (n = {n}): {built:?}");
+            assert!(built.len() as u32 <= report.looks + 1, "insertion {round} runs kept rows only to record looks (n = {n}): {built:?} {report:?}");
+            // The first new row moves down a place too, to a stripe it has not shown.
+            if round == 1 {
+                assert!(built.iter().all(|&run| run == key || run == 10_000), "insertion {round} runs no row it keeps (n = {n}): {built:?}");
+            }
+            // The rows stripe by their place: each kept row under the new one moved one place down and flipped.
+            assert_eq!(pattern(&h), before, "the stripes follow the rows' new places after insertion {round} (n = {n})");
+            inserted.push((report.runs, report.looks));
+        }
+        h.state_mut_quiet().order.truncate(5);
+        let cut = h.step_now().frame;
+        h.run();
+        let built = std::mem::take(&mut *h.state().built.borrow_mut());
+        assert!(built.len() as u32 <= cut.looks, "the cut runs rows only to record looks (n = {n}): {built:?} {cut:?}");
+        let after = pattern(&h);
+        assert!(after[..4].iter().all(|&(_, divided)| divided), "the rows above the last keep their dividers (n = {n}): {after:?}");
+        assert_eq!(after[4].1, false, "the row the cut leaves last has no divider (n = {n}): {after:?}");
+        counts.push((inserted, cut.runs, cut.looks));
+    }
+    assert_eq!(counts[0], counts[1], "an insertion and a cut run and record the same at 20 and 600 rows");
 }

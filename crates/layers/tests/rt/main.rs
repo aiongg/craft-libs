@@ -19,7 +19,7 @@ use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, L
 use craft_ui::contract::PlainData;
 use craft_ui_panels::contract::{
     Act, Entry, Tracked, Ui, View, take_collection_measures, take_edge_cursors, take_row_builds, take_row_items, take_row_measures,
-    take_row_selections,
+    take_row_selections, take_rows_named,
 };
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
@@ -1939,4 +1939,146 @@ fn selected_rows_paint_the_selection_fill<S: 'static>(h: &mut Harness<S>, tree: 
 fn selected_rows_paint_the_selection_look_at_creation_after_a_select_while_renaming_and_after_the_selection_moves() {
     selected_rows_paint_the_selection_fill(&mut panel_first_selected(20), "one selection value");
     selected_rows_paint_the_selection_fill(&mut cell_panel(20), "facts per layer");
+}
+
+/// Whether the row `label` paints a divider under it in the latest frame: a horizontal rule along its bottom edge
+/// across most of its width (a rule's ink reaches past its width on each side).
+fn divider_under(h: &Harness<App>, label: &str) -> bool {
+    let rect = row(h, label).rect();
+    h.painted()
+        .iter()
+        .filter_map(|painted| painted.bounds())
+        .any(|bounds| bounds.height() <= 5.0 && bounds.width() >= rect.width() * 0.8 && (rect.max.y - bounds.center().y).abs() <= 1.5)
+}
+
+#[test]
+#[ignore = "R6t open: after the bottom layer is deleted while scrolled to the end, the row above it is missing from the access tree"]
+fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_row_alone() {
+    // Dividers fall between rows, so the last row has none: the row's `UNDIVIDED` flag is a paint fact, which the
+    // collection writes to the row's cell. Deleting the bottom layer makes the row above it the last, and adding one
+    // under it gives it its divider back, which the row's look kept: the add runs the new row alone.
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let first = row(&h, "Layer 2").rect();
+        let (last, above) = (format!("Layer {n}"), format!("Layer {}", n - 1));
+        // The bottom rows in view: scrolled to the end, 20 rows a notch.
+        while h.query_by_role_and_label(accesskit::Role::TreeItem, &last).is_none() {
+            h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 20.0));
+            h.settle();
+        }
+        h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 20.0));
+        h.settle();
+        assert!(divider_under(&h, &above) && !divider_under(&h, &last), "N={n}: the last row alone has no divider");
+        h.state_mut().doc.edit(|tree| tree.layers.retain(|layer| layer.id != n));
+        h.settle();
+        let _ = take_row_runs();
+        assert!(!divider_under(&h, &above), "N={n}: {above}, now the last row, paints no divider");
+        h.state_mut().doc.edit(|tree| {
+            let _ = tree.add(None, LayerInfo::new(format!("Layer {n}"), LayerKind::Pixel), false);
+        });
+        let added = h.step().last_report();
+        h.settle();
+        assert_eq!(take_row_runs(), vec![layer(n)], "N={n}: the add at the bottom runs the new row alone: {added:?}");
+        assert!(divider_under(&h, &above) && !divider_under(&h, &last), "N={n}: {above} has its divider back, the new last row none");
+        counts.push(added.frame.runs);
+    }
+    assert_eq!(counts[0], counts[1], "an add at the bottom runs the same nodes at 20 and 600 layers");
+}
+
+/// The panel over `n` flat layers under a group at the top that holds the first two, open.
+fn grouped_panel(n: u32) -> Harness<App> {
+    let mut state = app(n as usize);
+    state.doc.edit(|tree| {
+        let group = tree.add(None, LayerInfo::new("Group", LayerKind::Group), true);
+        let held = tree.layers.pop().expect("the group was added");
+        tree.layers.insert(0, held);
+        for id in [1, 2] {
+            tree.layer_mut(id).parent = Some(group);
+        }
+    });
+    let mut h = Harness::builder().with_size(PANEL).build_ui_state(view, state);
+    h.settle();
+    h
+}
+
+/// Where the text of the row `label` starts in the latest frame: its label, past the toggle cells and the indent.
+fn text_start(h: &Harness<App>, label: &str) -> f32 {
+    let rect = row(h, label).rect();
+    h.painted()
+        .iter()
+        .filter(|painted| matches!(painted.item, craft_ui_rt::Item::Text { .. }))
+        .filter_map(|painted| painted.bounds())
+        .filter(|bounds| (rect.min.y..rect.max.y).contains(&bounds.center().y))
+        .map(|bounds| bounds.min.x)
+        .fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn order_facts_reach_the_rows_they_change_through_their_cells() {
+    // A row's facts of the order (open, depth and the others) are a cell the collection writes only where they
+    // changed, and the row's run reads them: closing a group runs the group's row alone, which shows it closed, and
+    // moving a layer into the group runs that layer's row alone, which shows the new indent.
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = grouped_panel(n);
+        let group = n + 1;
+        let expanded = |h: &Harness<App>| h.tree().data_of(row(h, "Group").id).and_then(|node| node.is_expanded());
+        assert_eq!(expanded(&h), Some(true), "N={n}: the group shows open");
+        // The rows in view that stay: at 600 layers the rows the close pulls up into the band are built besides.
+        let kept: Vec<u64> = (3..12).map(layer).collect();
+        let _ = take_row_runs();
+        h.state_mut().doc.edit(|tree| tree.layer_mut(group).open = false);
+        let closed = h.step().last_report();
+        h.settle();
+        let ran = take_row_runs();
+        assert!(ran.contains(&layer(group)), "N={n}: closing the group runs its row: {closed:?}");
+        assert!(ran.iter().all(|run| !kept.contains(run)), "N={n}: closing the group runs no row that stays: {ran:?}");
+        assert_eq!(expanded(&h), Some(false), "N={n}: the group's row shows it closed");
+        h.state_mut().doc.edit(|tree| tree.layer_mut(group).open = true);
+        h.settle();
+        let before = text_start(&h, "Layer 3");
+        let _ = take_row_runs();
+        h.state_mut().doc.edit(|tree| tree.layer_mut(3).parent = Some(group));
+        let moved = h.step().last_report();
+        h.settle();
+        assert_eq!(take_row_runs(), vec![layer(3)], "N={n}: the move into the group runs the moved row alone: {moved:?}");
+        assert!(text_start(&h, "Layer 3") > before, "N={n}: Layer 3's row shows one more step of indent");
+        counts.push(moved.frame.runs);
+    }
+    assert_eq!(counts[0], counts[1], "a move into the group runs the same nodes at 20 and 600 layers");
+}
+
+#[test]
+fn an_add_names_no_kept_row_and_a_rename_names_the_renamed_row_alone() {
+    // What a run knows changes a kept row's props: the facts every band row shares (one value per run) and the
+    // gestures' keys. An add changes neither, so it names no row; a rename names the renamed row when it opens and
+    // when Enter ends it.
+    let mut counts = Vec::new();
+    for n in [20u32, 600] {
+        let mut h = panel(n as usize);
+        let named = |h: &mut Harness<App>| {
+            h.settle();
+            let mut named: Vec<_> = take_rows_named().into_iter().map(|(id, _)| id).collect();
+            named.dedup();
+            named.len()
+        };
+        let _ = named(&mut h);
+        let target = h.get_by_label(NEW_LAYER);
+        h.click(&target);
+        assert_eq!(named(&mut h), 0, "N={n}: an add names no row");
+        let fourth = row(&h, "Layer 4");
+        h.click(&fourth);
+        let _ = named(&mut h);
+        h.key_press(Key::F2);
+        let opened = named(&mut h);
+        assert_eq!(opened, 1, "N={n}: F2 names the renamed row alone");
+        h.type_text("Sky");
+        h.key_press(Key::Enter);
+        let ended = named(&mut h);
+        assert_eq!(h.query_all_by_role(accesskit::Role::TextInput).len(), 0, "N={n}: Enter ends the rename");
+        assert_eq!(ended, 1, "N={n}: the rename's end names the renamed row alone");
+        counts.push((opened, ended));
+    }
+    assert_eq!(counts[0], counts[1], "the rows named do not grow with the number of layers");
 }

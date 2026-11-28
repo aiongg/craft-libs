@@ -386,29 +386,36 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     }
 
     /// The state of the row `at` its measure reads, from `known` (the row-hook contract on `ItemCx`): selected, lead,
-    /// renaming, current, open, striped (`striped`, which the caller runs along the rows), and its place among
-    /// sub-rows and the last row; with the `SELECTED`, `EXPANDED` and `CURRENT` flags. The content step adds the
-    /// pointer, gesture and focus state.
+    /// renaming, current, open and its place among sub-rows; with the `SELECTED`, `EXPANDED` and `CURRENT` flags and
+    /// the row's paint flags (`paint_flags`). The content step adds the pointer, gesture and focus state.
     pub(super) fn known_row(&self, at: usize, known: &Known<C::Key>, striped: bool) -> (RowState, Flags) {
         let key = self.source.key(at);
-        let len = self.source.len();
         let state = RowState {
             selected: known.placed.holds_row(at),
             lead: known.lead.as_ref() == Some(&key),
             renaming: known.renaming.as_ref() == Some(&key),
-            striped,
             current: known.current.as_ref() == Some(&key),
             open: self.source.has_children(at) && self.source.open(at),
             sub_row: self.source.sub_row(at),
-            continued: at + 1 < len && self.source.sub_row(at + 1).is_some(),
-            last: at + 1 == len,
             ..RowState::default()
         };
-        let mut flags = Flags::empty();
+        let mut flags = self.paint_flags(at, striped);
         flags.set(Flags::SELECTED, state.selected);
         flags.set(Flags::EXPANDED, state.open);
         flags.set(Flags::CURRENT, state.current);
         (state, flags)
+    }
+
+    /// The flags the row `at`'s looks read of its place among the rows: `STRIPED` on an odd row of a striped list
+    /// (`striped`, which the caller runs along the rows), and `UNDIVIDED` where no divider lies under it: it is the
+    /// last row, since dividers fall between rows, or the next row is a sub-row that continues it.
+    pub(super) fn paint_flags(&self, at: usize, striped: bool) -> Flags {
+        let len = self.source.len();
+        let continued = at + 1 < len && self.source.sub_row(at + 1).is_some();
+        let mut flags = Flags::empty();
+        flags.set(Flags::STRIPED, striped);
+        flags.set(Flags::UNDIVIDED, continued || at + 1 == len);
+        flags
     }
 
     /// What the item fn and `dress` take for the row `at` besides the app's data, with the source's version of the
@@ -697,6 +704,7 @@ pub(crate) mod counts {
         pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_SELECTIONS: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static ROWS_NAMED: Log = const { RefCell::new(Vec::new()) };
         static EDGE_CURSORS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
 
@@ -750,6 +758,14 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_row_selections() -> Vec<(Id, u32)> {
         ROW_SELECTIONS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The band rows on the model whose props a run's placement could change by what it knows since the last run (the
+    /// band's shared facts changed, or a gesture moved to or from the row), since the last take, by item id, with how
+    /// many times. An entering row is not among them unless one of those holds.
+    #[doc(hidden)]
+    pub fn take_rows_named() -> Vec<(Id, u32)> {
+        ROWS_NAMED.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The collections whose step 5 ran since the last take, in a run, a measuring run or a kept visit, by collection

@@ -762,8 +762,6 @@ pub struct RowState {
     pub emphasized: bool,
     /// The collection's current item (`CollectionProps::current`). Measured.
     pub current: bool,
-    /// An odd row of a striped list. Measured.
-    pub striped: bool,
     /// A tree row whose children show. Measured.
     pub open: bool,
     /// The pointer is over the row and a press there would reach it.
@@ -777,11 +775,7 @@ pub struct RowState {
     /// `Some(steps)` for a sub-row of a row above (`ItemSource::sub_row`): compact, its toggles `steps` indent steps
     /// into its content. Measured.
     pub sub_row: Option<usize>,
-    /// The next row is a sub-row, which continues this row: no divider between them. Measured.
-    pub continued: bool,
-    /// The row is the collection's last: dividers fall between rows, so none under it. Measured.
-    pub last: bool,
-    /// The row is the collection's first, the mirror of `last`.
+    /// The row is the collection's first.
     pub first: bool,
     /// The activation key (Enter) activated the row this pass: a row with controls of its own may move focus into one.
     pub activated_by_key: bool,

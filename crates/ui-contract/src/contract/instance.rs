@@ -232,13 +232,7 @@ pub(crate) type Queues<'a> = (&'a mut Delivery, &'a super::Handlers, &'a mut boo
 
 /// An instance behind its type, as the node keeps it.
 pub(crate) trait AnyInstance: 'static {
-    fn handle_any(
-        &mut self,
-        input: &NodeInput,
-        event: &mut EventCx<'_>,
-        queues: Queues<'_>,
-        paint_node: Option<NodeId>,
-    ) -> Took;
+    fn handle_any(&mut self, input: &NodeInput, event: &mut EventCx<'_>, queues: Queues<'_>, paint_node: Option<NodeId>) -> Took;
     fn paints_any(&self) -> bool;
     fn paint_any(&self, cx: &mut PaintCx<'_>);
     fn access_any(&self, cx: &mut InstanceAccess<'_>);

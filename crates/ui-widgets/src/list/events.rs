@@ -100,12 +100,12 @@ impl LogEvent {
     }
 
     /// The event as a list row: its level icon, its message with the repeat count and, at the end, `age` in the
-    /// caption role. A screen reader reads the message, the level and the age. `striped` is `ItemCx::row.striped`.
-    pub fn row(&self, age: &str, words: &EventWords, format: &Format, striped: bool) -> ListRow<'static> {
+    /// caption role. A screen reader reads the message, the level and the age.
+    pub fn row(&self, age: &str, words: &EventWords, format: &Format) -> ListRow<'static> {
         let message = self.message_with_count(words, format);
         let name = words.row_name.fill(&[("level", self.level.word(words)), ("message", message.as_str()), ("age", age)]);
         let age = age.to_owned();
-        ListRow::new(message).accessible_name(name).icon(IconSpec::svg(self.level.icon())).tone(self.level.tone()).striped(striped).trailing(age)
+        ListRow::new(message).accessible_name(name).icon(IconSpec::svg(self.level.icon())).tone(self.level.tone()).trailing(age)
     }
 }
 

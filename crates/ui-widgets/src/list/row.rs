@@ -290,10 +290,6 @@ pub struct ListRow<'a> {
     #[style_key]
     #[prop]
     pub(super) layer: bool,
-    /// The row of a striped list that is tinted: every second row.
-    #[style_key]
-    #[prop]
-    pub(super) striped: bool,
     /// The type role of the label and the text cells; the weight of `strong` when unset. A role taller
     /// than a control makes the row as tall as its line.
     #[style_key]
@@ -314,9 +310,6 @@ pub struct ListRow<'a> {
     #[style_key]
     pub(super) sub_row: bool,
     pub(super) sub_steps: usize,
-    /// The divider under the row: off where the next row is a sub-row that continues it (`RowState::continued`) and
-    /// under a collection's last row (`RowState::last`), since dividers fall between rows.
-    pub(super) divider_below: bool,
     /// The label in italics.
     #[prop]
     pub(super) italic: bool,
@@ -505,7 +498,7 @@ impl<'a> ListRow<'a> {
     }
 
     /// A full-height bar at the start of the row's content, after its toggle cells and before the indent. It takes no
-    /// room from the label and mirrors in right-to-left. It is not the `striped` list tint.
+    /// room from the label and mirrors in right-to-left. It is not the tint of a striped list's rows.
     #[must_use]
     pub fn stripe(mut self, color: crate::style::DataColor, width: crate::primitives::StrokeWidth) -> Self {
         self.stripe = Some((color, width));
@@ -533,13 +526,11 @@ impl<'a> ListRow<'a> {
             tone: Tone::Neutral,
             trailing_tone: Tone::Neutral,
             layer: false,
-            striped: false,
             role: None,
             rows: RowHeight::Control,
             row_extent: None,
             sub_row: false,
             sub_steps: 0,
-            divider_below: true,
             italic: false,
             underline: LabelUnderline::None,
             corner_mark: false,
@@ -663,21 +654,20 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// The sub-row form and the divider under the row, from the collection's row state.
+    /// The sub-row form, from the collection's row state.
     #[must_use]
     pub(crate) fn sub_row(mut self, row: &RowState) -> Self {
         self.sub_row = row.sub_row.is_some();
         self.sub_steps = row.sub_row.unwrap_or(0);
-        self.divider_below = !row.continued && !row.last;
         self
     }
 
-    /// The row state the collection gives the item: the rename editor, the stripe, the app's mark and the open menu.
+    /// The row state the collection gives the item: the rename editor, the app's mark and the open menu. The stripe
+    /// and the divider under the row are the collection's `STRIPED` and `UNDIVIDED` row flags, which the row's looks read.
     #[must_use]
     pub fn state(mut self, row: RowState) -> Self {
         self.renaming = row.renaming;
         self.menu_open |= row.menu_open;
-        self.striped = row.striped;
         self.highlight |= row.emphasized;
         self
     }
