@@ -383,9 +383,14 @@ impl DescendantWatch {
     /// made while it built, which marking would not have built again): the node builds again in this frame and takes
     /// it as input. Nothing is queued in a frame without requests.
     pub(crate) fn after_build(kept: &Kept, cx: &mut craft_ui_rt::BuildCx<'_>) {
-        if kept.watch.as_ref().is_some_and(|watch| !watch.shared.queue.borrow().is_empty()) {
+        if Self::queued(kept) {
             cx.rebuild();
         }
+    }
+
+    /// Whether a node under the watching node queued a request since its last run.
+    pub(crate) fn queued(kept: &Kept) -> bool {
+        kept.watch.as_ref().is_some_and(|watch| !watch.shared.queue.borrow().is_empty())
     }
 
     /// Queues a press phase the node `cx` handles on every collection above it, nearest first, so a press inside a
@@ -637,6 +642,24 @@ pub(crate) struct Kept {
     pub(crate) captures: super::keys::KeyCaptures,
     /// The node's control folds into its owner's access node: its entries leave the window's folds with the node.
     pub(crate) fold: Option<crate::runtime::access::fold::FoldEntry>,
+    /// What steps 1, 2 and 4 of a leaf gave at its last kept visit, for the thin keep (`run::keep_thin`); `None` after a
+    /// run or any other visit.
+    pub(crate) steps: Option<KeptSteps>,
+}
+
+/// What a kept leaf's last kept visit resolved and what that resolution read: while the leaf holds its key with no mark
+/// and its steps read the same inputs, a visit takes these instead of running steps 1, 2 and 4 (the thin keep,
+/// contract-rt 3.3). A kept visit writes nothing, so its shown value is the one the binding still gives under the held
+/// key.
+pub(crate) struct KeptSteps {
+    pub(crate) inputs: crate::contract::steps::StepInputs,
+    pub(crate) step1: crate::contract::steps::EnvStep,
+    /// The `Arc<C::Style>` step 2 gave.
+    pub(crate) style: std::sync::Arc<dyn Any + Send + Sync>,
+    /// The `Arc` of the value step 4 showed, and whether the binding was mixed.
+    pub(crate) shown: (Option<std::sync::Arc<dyn Any + Send + Sync>>, bool),
+    /// The sweep tag and text input purpose of the node's element, which a thin keep leaves as they are.
+    pub(crate) element: (u64, Option<ImePurpose>),
 }
 
 impl Kept {
@@ -705,6 +728,7 @@ impl Kept {
             context_watch: false,
             captures: Default::default(),
             fold: None,
+            steps: None,
             scroll_owner: false,
             drop_types: smallvec::SmallVec::new(),
             drop_under_modal: false,

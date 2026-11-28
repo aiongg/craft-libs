@@ -7,7 +7,8 @@
 //! update, 10 overlay, 11 apply, 12 state and 13 paint (once per recorded pointer look), 15 settle,
 //! 16 report (access once per run, never per look), 17 finish with the bound command's fire. A node
 //! whose type, component key and room are unchanged and that carries no mark runs none of them:
-//! `finish` gets a settled `Cx` built from what the node kept.
+//! `finish` gets a settled `Cx` built from what the node kept. A kept leaf whose steps 1 and 2 read
+//! what they read at its last kept visit takes that visit's steps 1, 2 and 4 too (`keep_thin`).
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use smallvec::SmallVec;
 use super::access::Access;
 use super::focus::RingShape;
 use super::key::{component_key, fold, type_key};
-use super::node::{ComponentNode, Kept, KeptPart, NodeInput, Place, Pointer, Variant, part_id};
+use super::node::{ComponentNode, Kept, KeptPart, KeptSteps, NodeInput, Place, Pointer, Variant, part_id};
 use super::overlay::PopupStates;
 use super::response::{self, InputFacts};
 use super::sweep;
@@ -36,7 +37,7 @@ use crate::contract::steps::{self, MeasureIn, ValueStep};
 use crate::contract::{Activation, Common, Component, Cx, CxCore, Id, Internal, Meta, Resolved, TipFn, Validity, ValueOf};
 use crate::primitives::{Canvas, FrameServices, PartResult, Services};
 use crate::runtime::access::{Role, fold};
-use crate::runtime::commands::{CommandBoard, FireSource, InboxCells, InboxIn, register_inboxes};
+use crate::runtime::commands::{CommandBoard, CommandChain, FireSource, InboxCells, InboxIn, register_inboxes};
 use crate::runtime::env::{AppValues, Env};
 use crate::runtime::memory::{MemoryStage, sub};
 
@@ -60,12 +61,18 @@ impl<C: Component> Begun<C> {
     /// instance on the env's command chain, so the scope's commands reach it while it holds key focus. Style
     /// resolved before this, under the env its parent placed it in.
     pub(crate) fn enter_instance(&mut self, id: Id) {
-        if let Some(scope) = self.common.command_scope
-            && self.env.view().command_chain().innermost(scope.name()) != Some(id)
-        {
-            self.env = self.env.derive_local(|scoped| scoped.inherited_mut().commands = scoped.commands.pushed(scope, id));
+        if let Some(env) = instance_env(&self.env, &self.common, id) {
+            self.env = env;
         }
     }
+}
+
+/// `env` with the node `id` on its command chain, when `common` makes it an instance of a command scope that `env`'s
+/// chain does not end in (`Begun::enter_instance`).
+fn instance_env(env: &Env, common: &Common, id: Id) -> Option<Env> {
+    let scope = common.command_scope?;
+    (env.view().command_chain().innermost(scope.name()) != Some(id))
+        .then(|| env.derive_local(|scoped| scoped.inherited_mut().commands = scoped.commands.pushed(scope, id)))
 }
 
 /// Steps 1 and 2 under the env the node's parent places it in. `Env::of` registers its reads for the
@@ -79,9 +86,28 @@ pub(crate) fn begin<C: Component>(component: &mut C, ui: &mut Ui<'_, '_>) -> Beg
 /// enabled state and size through it).
 pub(crate) fn begin_in<C: Component>(component: &mut C, ui: &mut Ui<'_, '_>, env: Env) -> Begun<C> {
     let common = std::mem::take(component.common_mut(Internal::new()));
+    begin_common(component, common, ui, env)
+}
+
+/// Steps 1 and 2 under `env` with `common` already taken out of the component.
+fn begin_common<C: Component>(component: &C, common: Common, ui: &mut Ui<'_, '_>, env: Env) -> Begun<C> {
     let step1 = steps::env(&env, &common, steps::variants::<C>(common.variant, &env), &mut |command| ui.resolve_command(command.clone()));
     let ctx = ui.ctx.clone();
-    let style = steps::style::<C>(ui.build_cx(), &ctx, &steps::style_cx(&env, &step1), component.style_key());
+    begun(component, common, env, step1, ui.build_cx(), &ctx)
+}
+
+/// Steps 1 and 2 of a node, run in the node `cx` builds: its bound command resolves there, so the node itself reads the
+/// command's state and runs again when it changes, and a visit that keeps the node thin (`keep_thin`) leaves that read
+/// in place. `chain` is the command chain of the cursor that shows the node.
+fn begin_node<C: Component>(component: &C, common: Common, cx: &mut BuildCx<'_>, ctx: &Context, (env, chain): (Env, &CommandChain)) -> Begun<C> {
+    let step1 = steps::env(&env, &common, steps::variants::<C>(common.variant, &env), &mut |command| {
+        super::commands::resolve_in(cx, ctx, chain, command.clone())
+    });
+    begun(component, common, env, step1, cx, ctx)
+}
+
+fn begun<C: Component>(component: &C, common: Common, env: Env, step1: steps::EnvStep, cx: &mut BuildCx<'_>, ctx: &Context) -> Begun<C> {
+    let style = steps::style::<C>(cx, ctx, &steps::style_cx(&env, &step1), component.style_key());
     Begun { env, common, step1, style, facts: TypeFacts::of::<C>() }
 }
 
@@ -275,20 +301,39 @@ pub(crate) fn show_shaped<C: Component>(
     tip: Option<TipFn<'_>>,
     hooks: &mut dyn ShapeHooks<C>,
 ) -> C::Output {
-    let mut begun = begin_in(&mut component, ui, place);
-    let (id, child) = ui.flow.child(type_key::<C>(), begun.common.id.clone());
-    begun.enter_instance(id);
-    let key = component_key(&component, &begun.common);
+    let common = std::mem::take(component.common_mut(Internal::new()));
+    let (id, child) = ui.flow.child(type_key::<C>(), common.id.clone());
+    let key = component_key(&component, &common);
     let room = ui.flow.room();
     let tag = sweep_tag(&component, &ui.flow);
-    let command = begun.step1.command.clone();
     let shaped = hooks.shaped();
+    let styles = ui.ctx.styles().generation();
     if let Some(under) = ui.flow.measuring {
         let peeked = under.and_then(|u| ui.cx.peek::<ComponentNode>(u, child));
+        // A kept leaf whose steps read what its last kept visit's read answers from its size cache with that visit's
+        // steps (the thin keep).
+        let thin = peeked.as_ref().filter(|_| !shaped && !place.least).and_then(|p| {
+            let held = thin_steps::<C>(p.local, p.state, key, (&place, &common, ui.env.view().command_chain(), styles))?;
+            Some((held, p.local.cached(Proposal::Ideal, room)?, &p.local.column_reports))
+        });
+        if let Some((held, size, reports)) = thin {
+            #[cfg(feature = "testing")]
+            steps::counts::count(&steps::counts::THIN_KEEPS);
+            crate::layout::replay(&ui.ctx, reports);
+            let rect = place_in(&mut ui.flow, None, at, size);
+            let style = held.style.downcast_ref::<C::Style>().expect("a node keeps its own type's style");
+            let resolved = steps::resolved(id, &held.step1, &common);
+            let env = instance_env(&place, &common, id).unwrap_or(place);
+            return finish_measured_with(component, (id, rect), (&env, &resolved, &held.step1, style), held_value::<C>(held), ui.ctx.clone());
+        }
         let node = peeked.as_ref().map(|p| p.node);
+        let mut begun = begin_common(&component, common, ui, place);
+        begun.enter_instance(id);
+        let command = begun.step1.command.clone();
         // A kept node answers from its size cache and hands the open column groups its captured reports. A shaped
         // node does so only while its content holds (`content_holds`).
         let reaching = ui.cx.reaching();
+        let peeked = under.and_then(|u| ui.cx.peek::<ComponentNode>(u, child));
         let cached =
             peeked.filter(|p| !begun.env.least && holds(p.local, key, p.state) && (!shaped || content_holds(p.state, reaching))).and_then(|p| {
                 let size = p.local.cached(Proposal::Ideal, room)?;
@@ -303,20 +348,41 @@ pub(crate) fn show_shaped<C: Component>(
         let rect = place_in(&mut ui.flow, None, at, size);
         return finish_measured(component, id, rect, &begun, value, ctx);
     }
+    let element = (tag, component.text_input());
+    if !shaped {
+        let proposal = shown_proposal(&place);
+        let parent = ui.cx.node();
+        let thin = ui.cx.peek::<ComponentNode>(parent, child).and_then(|p| {
+            let held = thin_steps::<C>(p.local, p.state, key, (&place, &common, ui.env.view().command_chain(), styles))?;
+            let size = p.local.cached(proposal, room).filter(|size| *size == p.local.size && held.element == element)?;
+            Some((p.node, size))
+        });
+        if let Some((node, size)) = thin {
+            return keep_thin(component, &common, ui, (id, child, node), (at, place), size);
+        }
+    }
     let context = ui.ctx.clone();
-    let Ui { cx, flow, .. } = ui;
-    let node = ComponentNode { key: key.map_or(0, fold), tag, text: component.text_input() };
+    let Ui { cx, flow, env: shown_in, .. } = ui;
+    let node = ComponentNode { key: key.map_or(0, fold), tag, text: element.1 };
     cx.keyed(child, |cx| {
         cx.inline(node, |kept, state, cx| {
+            let inputs = (!shaped).then(|| steps::StepInputs::of::<C>(&place, &common, shown_in.view().command_chain(), styles));
+            let mut begun = begin_node(&component, common, cx, &context, (place, shown_in.view().command_chain()));
+            begun.enter_instance(id);
+            let command = begun.step1.command.clone();
             // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
             // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
-            if let Some(row) = super::items::row_facts(cx, id) {
+            let row = super::items::row_facts(cx, id);
+            let in_band = row.is_some();
+            if let Some(row) = row {
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
             let kept_outputs = holds(kept, key, state);
             // The kept stage runs in this window for this node, and answers `appeared` for the run that created the
             // node; its session and saved slots go back to the runtime's store when the run ends.
             kept.memory = std::mem::take(&mut kept.memory).within(&context, id).appearing(state.new);
+            // What a kept visit of a leaf outside a collection's band showed, for the thin keep of its next visits.
+            let mut settled_leaf = None;
             let out = (|| {
                 let value = steps::value(&mut component, &mut kept.memory, id, command.as_deref());
                 // A kept shape whose content holds keeps its children and reports what its last pass reported: no
@@ -361,6 +427,9 @@ pub(crate) fn show_shaped<C: Component>(
                     } else {
                         cx.keep_children();
                     }
+                    if !in_band {
+                        settled_leaf = Some((value.value.clone(), value.mixed));
+                    }
                     return settle(component, kept, cx, rect, &begun, value, context);
                 }
                 let tokens = super::env::tokens(cx);
@@ -390,9 +459,73 @@ pub(crate) fn show_shaped<C: Component>(
                 out
             })();
             kept.memory.flush();
+            kept.steps = settled_leaf.zip(inputs).map(|((shown, mixed), inputs)| KeptSteps {
+                inputs,
+                step1: begun.step1,
+                style: begun.style,
+                shown: (shown.map(|shown| -> Arc<dyn std::any::Any + Send + Sync> { shown }), mixed),
+                element,
+            });
             out
         })
     })
+}
+
+/// The steps a kept leaf's last kept visit recorded, when this show may take them instead of running steps 1, 2 and 4
+/// (the thin keep): the node holds its key, carries no mark and owns no marked node, nothing under it queued a request,
+/// and its steps under `env` (`common` taken out of the component, its command resolving in `chain`, the window's
+/// styles at generation `styles`) read what they read then.
+fn thin_steps<'k, C: Component>(
+    kept: &'k Kept,
+    state: InlineState,
+    key: Option<u128>,
+    (env, common, chain, styles): (&Env, &Common, &CommandChain, u64),
+) -> Option<&'k KeptSteps> {
+    let held = kept.steps.as_ref()?;
+    (holds(kept, key, state) && !state.path && !super::node::DescendantWatch::queued(kept) && held.inputs.hold::<C>(env, common, chain, styles))
+        .then_some(held)
+}
+
+/// The value step 4 showed at the visit that recorded `held`: under the held key the binding gives it still.
+fn held_value<C: Component>(held: &KeptSteps) -> ValueStep<ValueOf<C>> {
+    let value = held.shown.0.clone().map(|shown| shown.downcast::<ValueOf<C>>().unwrap_or_else(|_| unreachable!("a node keeps its own value type")));
+    ValueStep { value, mixed: held.shown.1, cancelled: None }
+}
+
+/// The thin keep (contract-rt 3.3): a kept leaf whose steps read what its last kept visit's read (`thin_steps`) stays
+/// as it is without its inline reconcile: kept at its place in its parent's children, placed at `size` from its size
+/// cache, its column reports handed to the open groups, and `finish` run on its settled `Cx` with the steps that visit
+/// recorded. No env step, style lookup, memory move or value step runs.
+fn keep_thin<C: Component>(
+    component: C,
+    common: &Common,
+    ui: &mut Ui<'_, '_>,
+    (id, child, node): (Id, u64, NodeId),
+    (at, place): (ShowAt, Env),
+    size: Vec2,
+) -> C::Output {
+    #[cfg(feature = "testing")]
+    steps::counts::count(&steps::counts::THIN_KEEPS);
+    let rect = place_in(&mut ui.flow, Some(node), at, size);
+    let context = ui.ctx.clone();
+    let env = instance_env(&place, common, id).unwrap_or(place);
+    let interaction = ui.cx.interaction(node);
+    let parent = ui.cx.node();
+    let kept = ui.cx.peek_mut::<ComponentNode>(parent, child).expect("a thin keep peeked the node");
+    crate::layout::replay(&context, &kept.column_reports);
+    let response = Response::new(kept.id, rect, Some(node), interaction, kept.dragging, InputFacts::default());
+    let Kept { steps: Some(held), memory, popups, parts, .. } = kept else { unreachable!("a thin keep found the node's steps") };
+    let style = held.style.downcast_ref::<C::Style>().expect("a node keeps its own type's style");
+    let value = held_value::<C>(held);
+    let resolved = steps::resolved(id, &held.step1, common);
+    let out = {
+        let mut core = settled_core(&env, &resolved, memory, (&*popups, &parts[..]), response, &held.step1, RunIo::settled(context));
+        place_core(&mut core, &component, style, rect, &resolved, env.direction.is_rtl());
+        finish_with(component, &mut core, style, value)
+    };
+    memory.flush();
+    ui.cx.keep_keyed(child);
+    out
 }
 
 /// Whether a kept shaped node's content holds: the build reaches it only for marked nodes elsewhere (`reaching`: the
@@ -573,15 +706,26 @@ pub(crate) fn finish_measured<C: Component>(
     value: ValueStep<ValueOf<C>>,
     context: Context,
 ) -> C::Output {
-    let response = Response::new(id, rect, None, Default::default(), false, InputFacts::default());
     let resolved = begun.resolved(id);
+    finish_measured_with(component, (id, rect), (&begun.env, &resolved, &begun.step1, &begun.style), value, context)
+}
+
+/// [`finish_measured`] with the env the node shows in and its steps 1 and 2.
+fn finish_measured_with<C: Component>(
+    component: C,
+    (id, rect): (Id, Rect),
+    (env, resolved, step1, style): (&Env, &Resolved<'_>, &steps::EnvStep, &C::Style),
+    value: ValueStep<ValueOf<C>>,
+    context: Context,
+) -> C::Output {
+    let response = Response::new(id, rect, None, Default::default(), false, InputFacts::default());
     let mut stage = MemoryStage::open_peek(&context, id);
     let popups = PopupStates::default();
-    let mut core = settled_core(&begun.env, &resolved, &mut stage, (&popups, &[]), response, &begun.step1, RunIo::measuring(context));
+    let mut core = settled_core(env, resolved, &mut stage, (&popups, &[]), response, step1, RunIo::measuring(context));
     core.rect = rect;
     core.content_rect = rect;
     core.visible = rect;
-    finish_with(component, &mut core, &begun.style, value)
+    finish_with(component, &mut core, style, value)
 }
 
 fn finish_with<'a, C: Component>(component: C, core: &'a mut CxCore<'a>, style: &'a C::Style, value: ValueStep<ValueOf<C>>) -> C::Output {
