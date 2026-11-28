@@ -92,12 +92,14 @@ pub struct Target {
     pub bounds: Rect,
     /// Whether it has key focus.
     pub focused: bool,
+    /// Its selected state, on a node that carries one.
+    pub selected: Option<bool>,
 }
 
 impl Target {
     /// A stand-in for a component with no access node: the area it shows, with no id of its own.
     pub fn area(bounds: Rect) -> Target {
-        Target { id: accesskit::NodeId(0), role: Role::Unknown, label: String::new(), value: None, bounds, focused: false }
+        Target { id: accesskit::NodeId(0), role: Role::Unknown, label: String::new(), value: None, bounds, focused: false, selected: None }
     }
 
     /// The middle of the node's bounds, where a click lands.
@@ -480,6 +482,7 @@ impl<S: 'static, R: Renderer> Harness<S, R> {
                 value: entry.node.value().map(str::to_owned),
                 bounds: entry.bounds,
                 focused: Some(entry.id) == focus,
+                selected: entry.node.is_selected(),
             })
             .collect()
     }
@@ -934,6 +937,7 @@ impl<S: 'static, R: Renderer> Harness<S, R> {
                 value: entry.node.value().map(str::to_owned),
                 bounds: entry.bounds,
                 focused: Some(entry.id) == focus,
+                selected: entry.node.is_selected(),
             })
             .collect()
     }

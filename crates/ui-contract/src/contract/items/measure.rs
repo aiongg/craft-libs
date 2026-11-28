@@ -194,6 +194,7 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
             aligns: self.header.aligns(),
             menu_open: false,
             toggle_nodes: Vec::new(),
+            paint_flags: Vec::new(),
         };
         let env = installed.derive_local(|scoped| {
             scoped.item = Some(item_id);

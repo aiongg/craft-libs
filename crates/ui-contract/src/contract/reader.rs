@@ -68,3 +68,82 @@ impl<'r> Reader<'r> {
         }
     }
 }
+
+/// A bool a component's paint reads while ui-rt paints its node (contract-rt 8): a [`Memo`] of the view that shows
+/// the component, or a cell of the framework, through a projection. The run records the node's state-keyed values
+/// under both of its values; the node's paint reads it, so a write that flips it repaints the node and runs nothing
+/// (Compose's draw-phase read). A selected row's fill, the mark on the active layer's row.
+#[derive(Clone)]
+pub struct PaintFact(std::rc::Rc<dyn FactCell>);
+
+/// The cell a [`PaintFact`] reads and its projection, type-erased.
+trait FactCell {
+    fn read(&self, cx: &mut dyn Reads) -> bool;
+    fn peek(&self, store: &Store) -> bool;
+    /// The cell's identity and the projection's tag.
+    fn key(&self) -> (u64, u8);
+}
+
+struct Projected<T> {
+    state: State<T>,
+    tag: u8,
+    project: fn(&T) -> bool,
+}
+
+impl<T: 'static> FactCell for Projected<T> {
+    fn read(&self, mut cx: &mut dyn Reads) -> bool {
+        self.state.with(&mut cx, self.project)
+    }
+
+    fn peek(&self, store: &Store) -> bool {
+        (self.project)(store.peek(self.state))
+    }
+
+    fn key(&self) -> (u64, u8) {
+        (self.state.id(), self.tag)
+    }
+}
+
+impl PaintFact {
+    /// The fact a memo of the showing view holds ([`Ui::memo_cell`](super::Ui::memo_cell)).
+    pub fn of(memo: Memo<bool>) -> Self {
+        Self::project(memo.0.state(), 0, |on| *on)
+    }
+
+    /// The fact `project` takes from `state`; `tag` tells projections of one cell apart.
+    pub(crate) fn project<T: 'static>(state: State<T>, tag: u8, project: fn(&T) -> bool) -> Self {
+        PaintFact(std::rc::Rc::new(Projected { state, tag, project }))
+    }
+
+    /// The fact's value, read by `cx`'s reader: a paint read repaints the node when it flips, a build read runs it.
+    pub(crate) fn read(&self, cx: &mut dyn Reads) -> bool {
+        self.0.read(cx)
+    }
+
+    /// The fact's value, read by no one.
+    pub(crate) fn peek(&self, store: &Store) -> bool {
+        self.0.peek(store)
+    }
+}
+
+impl PartialEq for PaintFact {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.key() == other.0.key()
+    }
+}
+
+/// A component that holds a fact is the same while it holds the same fact: the fact's value is its paint's to read.
+impl super::MemoProps for PaintFact {
+    fn key(&self, key: &mut super::MemoKey) {
+        let (cell, tag) = self.0.key();
+        cell.key(key);
+        tag.key(key);
+    }
+}
+
+impl std::fmt::Debug for PaintFact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (cell, tag) = self.0.key();
+        write!(f, "PaintFact({cell}.{tag})")
+    }
+}

@@ -202,7 +202,11 @@ pub(crate) fn paint_looks(kept: &Kept, cx: &mut PaintCx<'_>, look: Pointed) {
     let (motion, playback) = fade_motion(cx);
     let now = cx.time_until(|_| None);
     let mut fade = kept.fade.borrow_mut();
-    if fade.to.is_some_and(|prev| prev != look) {
+    // A fade runs between pointer looks; a paint fact's flip (a row selected) shows its look at once.
+    if fade.to.is_some_and(|prev| prev.facts != look.facts) {
+        fade.from = None;
+        fade.started = None;
+    } else if fade.to.is_some_and(|prev| prev != look) {
         let shown = shown_lists(&fade, kept, now, motion, playback);
         fade.from = Some(shown);
         fade.started = None;

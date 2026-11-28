@@ -125,8 +125,6 @@ pub(super) struct RowFacts {
     pub(super) info: LayerInfo,
     /// A sub-row's own item (an effect, a Smart Filter or their header).
     pub(super) sub: Option<SubRow>,
-    /// The row's layer is the active layer.
-    pub(super) active: bool,
     /// The selection's target part (`LayerPart::Pixels` when the layer is not active).
     pub(super) target: LayerPart,
     pub(super) hovered: bool,
@@ -146,4 +144,7 @@ pub(super) struct RowCx<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'st
     pub(super) trailing: Option<(&'a dyn std::any::Any, &'a dyn TrailingCell<Id>)>,
     pub(super) look: LayerRowLook,
     pub(super) facts: &'a RowFacts,
+    /// The row's layer is the active layer: a fact the row's paint reads, so a change of the active layer repaints the
+    /// rows it leaves and enters and runs none.
+    pub(super) active: craft_ui::contract::PaintFact,
 }

@@ -30,7 +30,11 @@ impl ListRow<'_> {
 
     pub(super) fn paint_trailing(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed) {
         let side = Vec2::splat(cx.style.sizes.icon);
-        let selected = cx.resolved.selected == Some(true) || cx.env.facts_of(cx.id).is_some_and(|facts| facts.flags.contains(Flags::SELECTED));
+        // A row whose selection is a paint fact shows a revealed part while it holds, recorded once (contract-rt 8).
+        let row = cx.env.facts_of(cx.id);
+        let selected_fact = row.and_then(|facts| facts.paint_fact(Flags::SELECTED)).cloned();
+        let selected =
+            cx.resolved.selected == Some(true) || (selected_fact.is_none() && row.is_some_and(|facts| facts.flags.contains(Flags::SELECTED)));
         let drags = &self.drags;
         let handle = |part: &super::TrailingPart| drags.iter().any(|(spot, _)| *spot == super::RowDragSpot::Trailing(*part));
         for (at, (trailing, slot)) in self.trailing.iter_mut().zip(&placed.items).enumerate() {
@@ -72,8 +76,9 @@ impl ListRow<'_> {
                     if Self::part_shown(cx, key, *revealed, selected, self.menu_open) {
                         paint(ui);
                     } else {
-                        // Revealed on a hovered row alone: recorded once, shown by the row's hover.
-                        ui.while_hovered(None, paint);
+                        // Revealed on a hovered (or selected) row alone: recorded once, shown by the row's hover and
+                        // selection.
+                        ui.while_hovered_or(None, selected_fact.as_ref(), paint);
                     }
                 }
             }
@@ -118,8 +123,6 @@ impl ListRow<'_> {
     pub(super) fn paint_thumbs(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed, ink: StyleColor) {
         let style = cx.style;
         let frame = style.thumb_frame_width;
-        let outset = style.sizes.tight;
-        let arm = style.sizes.gap;
         let rects: Vec<Rect> = placed.first.into_iter().chain(placed.extras.iter().map(|(thumb, _)| *thumb)).collect();
         let mut paints = self.first.as_ref().into_iter().map(Some).chain(self.extras.iter().map(|extra| extra.paint.as_ref()));
         for (at, thumb) in rects.iter().enumerate() {
@@ -130,6 +133,23 @@ impl ListRow<'_> {
             ui.draw().stroke(&PaintShape::Rect(*thumb, CornerRadius::ZERO), StrokeWidth::Thin, style.thumb_frame);
         }
         // Adjacent targets are one target together (a frame and its content): one set of brackets frames them all.
+        let brackets = |ui: &mut PaintUi<'_>| self.paint_brackets(ui, &rects, (style.sizes.tight, style.sizes.gap), ink);
+        match self.active.clone() {
+            Some(active) => ui.while_fact(&active, brackets),
+            None => brackets(ui),
+        }
+        for (at, (_, link)) in placed.extras.iter().enumerate() {
+            let (Some(slot), Some((linked, _))) = (link, &self.extras[at].link) else { continue };
+            let id = IconId::new(if *linked { "link" } else { "unlink" });
+            let side = Rect::from_center_size(slot.center(), Vec2::splat(style.sizes.icon));
+            let color = glyph_ink(cx, LINK.at(at as u64), *linked);
+            ui.draw().icon(side, &IconSpec::svg(id).color(color));
+        }
+    }
+
+    /// The corner brackets around the target thumbnails among `rects`, `outset` out from them with arms `arm` long, in
+    /// `ink`.
+    fn paint_brackets(&self, ui: &mut PaintUi<'_>, rects: &[Rect], (outset, arm): (f32, f32), ink: StyleColor) {
         let mut at = 0;
         while at < rects.len() {
             if !self.targets.contains(target_at(at)) {
@@ -151,21 +171,15 @@ impl ListRow<'_> {
                 draw.stroke(&PaintShape::Path(path), StrokeWidth::Medium, ink);
             }
         }
-        for (at, (_, link)) in placed.extras.iter().enumerate() {
-            let (Some(slot), Some((linked, _))) = (link, &self.extras[at].link) else { continue };
-            let id = IconId::new(if *linked { "link" } else { "unlink" });
-            let side = Rect::from_center_size(slot.center(), Vec2::splat(style.sizes.icon));
-            let color = glyph_ink(cx, LINK.at(at as u64), *linked);
-            ui.draw().icon(side, &IconSpec::svg(id).color(color));
-        }
     }
 
-    /// Paints the stripe at the start of the content, the corner mark in the trailing top corner (in `ink`) and the
-    /// outline of the row's run.
-    pub(super) fn paint_marks(&self, draw: &Draw<'_>, cx: &Cx<'_, Self>, placed: &Placed, ink: StyleColor) {
+    /// Paints the stripe at the start of the content, the corner mark in the trailing top corner (in `ink`, while the
+    /// row is the active item when it follows one) and the outline of the row's run.
+    pub(super) fn paint_marks(&self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>, placed: &Placed, ink: StyleColor) {
         let rtl = cx.env.direction().is_rtl();
         let rect = cx.rect;
         if let Some((color, width)) = self.stripe {
+            let draw = ui.draw();
             let bar = Flow::new(placed.band, rtl).span(0.0, draw.width(width));
             draw.data_fill(&PaintShape::Rect(bar, CornerRadius::ZERO), color);
         }
@@ -173,8 +187,13 @@ impl ListRow<'_> {
             let side = cx.style.sizes.handle;
             let (edge, inward) = if rtl { (rect.left(), 1.0) } else { (rect.right(), -1.0) };
             let corner = vec![Pos2::new(edge, rect.top()), Pos2::new(edge + inward * side, rect.top()), Pos2::new(edge, rect.top() + side)];
-            draw.fill(&PaintShape::Polygon(corner), ink);
+            let mark = |ui: &mut PaintUi<'_>| ui.draw().fill(&PaintShape::Polygon(corner.clone()), ink);
+            match &self.active {
+                Some(active) => ui.while_fact(active, mark),
+                None => mark(ui),
+            }
         }
+        let draw = ui.draw();
         if let Some(run) = self.run {
             // PLAN: `ListRowStyle` (style.rs) holds no outline radius, so the run's ends are square, not `radius.control`.
             let sides: &[RectSide] = match run {
@@ -412,7 +431,7 @@ fn split_field_text(room: Rect, rtl: bool, text_width: f32, gap: f32) -> (Rect, 
 /// lead. It is kept per pointer look of the part, so the row's paint resolves it from the part's hover and press.
 fn glyph_ink(cx: &Cx<'_, ListRow<'_>>, part: PartRef, on: bool) -> StyleColor {
     let look = if on { &cx.style.toggle } else { &cx.style.toggle_off };
-    cx.part_state(part).with_flags(cx.state_flags()).resolve(&look.color)
+    cx.part_state_with_flags(part).resolve(&look.color)
 }
 
 /// The down-right clipping mark: a stem down from the top, then a leg toward the reading end with an arrowhead.

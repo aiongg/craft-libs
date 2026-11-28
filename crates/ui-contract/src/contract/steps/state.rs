@@ -64,7 +64,8 @@ pub(crate) fn state<C: Component>(comp: &C, cx: &mut Cx<'_, C>, open: bool, now:
         flags |= Flags::CHECKED;
     }
     if let Some(row) = &core.row {
-        flags |= row.flags;
+        // The flags the row's paint reads as facts, as they are now: its looks keep a value under each of them.
+        flags |= crate::style::with_fact_flags(row.flags);
     }
     if core.text_invalid {
         flags |= Flags::INVALID;
@@ -104,7 +105,7 @@ pub(crate) fn state<C: Component>(comp: &C, cx: &mut Cx<'_, C>, open: bool, now:
         let report = Hover { over: hovered, entered: false, left: false, clicked: hovered && core.response.clicked() };
         *core.memory.shown::<Hover>(super::ShownState::hover_slot(core.id)) = report;
     }
-    core.state = StateSet::new(state, flags, t).with_looks(looks, now);
+    core.state = StateSet::new(state, flags, t).with_looks(looks, now).following();
     core.ink = surface_ink(cx.style.surface(), &core.state, inherited);
     core.stated = true;
 }

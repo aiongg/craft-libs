@@ -440,6 +440,14 @@ pub struct ListRow<'a> {
     /// corner brackets whether or not the row is selected.
     #[prop(into, name = "thumb_target")]
     pub(super) targets: ThumbTargets,
+    /// The row is its list's active item while this fact holds (Layers' active layer): the corner mark and the
+    /// thumbnail target brackets show only then, read in paint, so a change of the active item repaints the rows it
+    /// leaves and enters and runs none. Without one they show as set.
+    #[prop(into)]
+    pub(super) active: Option<crate::contract::PaintFact>,
+    /// What the row's description adds while it is the active item (`active`): the active layer's targeted part.
+    #[prop(into)]
+    pub(super) active_description: Option<Label>,
     pub(super) trailing: Vec<Trailing<'a>>,
     /// The components under the label band's text, in one line (`below`).
     pub(super) below: Vec<Hosted<'a>>,
@@ -565,6 +573,8 @@ impl<'a> ListRow<'a> {
             first: None,
             extras: Vec::new(),
             targets: ThumbTargets::default(),
+            active: None,
+            active_description: None,
             trailing: Vec::new(),
             below: Vec::new(),
             cell_fields: Vec::new(),

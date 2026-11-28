@@ -282,28 +282,74 @@ impl PaintUi<'_> {
     /// node's paint shows or hides it from its interaction cells, so the hover runs nothing (contract-rt 8). Only what
     /// `f` paints and its faces go with it; children it shows stay.
     pub fn while_hovered(&mut self, part: Option<PartRef>, f: impl FnOnce(&mut Self)) {
+        self.while_hovered_or(part, None, f);
+    }
+
+    /// Paints what `f` paints only while `fact` holds: a mark shown on the active layer's row. It is recorded once,
+    /// and the node's paint shows or hides it from the fact it reads, so a write that flips the fact runs nothing
+    /// (contract-rt 8). Only what `f` paints and its faces go with it; children it shows stay.
+    pub fn while_fact(&mut self, fact: &crate::contract::PaintFact, f: impl FnOnce(&mut Self)) {
+        let bit = self.fact_bit(fact);
+        match bit {
+            Some(bit) => {
+                let looks = 3u8 << (bit + 1);
+                let canvas = self.canvas;
+                let mut f = Some(f);
+                canvas.shown_in(craft_ui_rt::LookOf::Node, looks, shown_mask(looks, |_, case| case >> bit & 1 == 1), || {
+                    (f.take().expect("runs once"))(self)
+                });
+            }
+            // No paint recording, or the node reads its most facts: the fact now decides, read by the run.
+            None => {
+                if self.read_fact(fact) {
+                    f(self);
+                }
+            }
+        }
+    }
+
+    /// Paints what `f` paints only while the component (`part` `None`) or `part` is hovered or pressed, or while
+    /// `fact` holds: a trailing button revealed on a hovered or selected row. Recorded once, as
+    /// [`while_hovered`](Self::while_hovered) and [`while_fact`](Self::while_fact) are.
+    pub fn while_hovered_or(&mut self, part: Option<PartRef>, fact: Option<&crate::contract::PaintFact>, f: impl FnOnce(&mut Self)) {
         let result = part.map(|part| self.results.get(&(part.key, part.index)).cloned().unwrap_or(crate::primitives::PartResult::IDLE));
         let of = match &result {
             None => Some(craft_ui_rt::LookOf::Node),
             Some(result) => result.on_node.map(|(id, _)| craft_ui_rt::LookOf::Part(id)),
         };
-        match of.filter(|_| crate::style::recording_look()) {
-            Some(of) => {
+        let bit = fact.map(|fact| self.fact_bit(fact));
+        match (of.filter(|_| crate::style::recording_look()), bit) {
+            (Some(of), None | Some(Some(_))) => {
+                let bit = bit.flatten();
+                let looks = bit.map_or(3u8, |bit| 3u8 << (bit + 1));
+                let shown = shown_mask(looks, |pointer, case| pointer != 0 || bit.is_some_and(|bit| case >> bit & 1 == 1));
                 let canvas = self.canvas;
                 let mut f = Some(f);
-                canvas.shown_in(of, [false, true, true], || (f.take().expect("runs once"))(self));
+                canvas.shown_in(of, looks, shown, || (f.take().expect("runs once"))(self));
             }
-            // No paint recording, or a part with no node: the state now decides.
-            None => {
-                let now = match result {
+            // No paint recording, a part with no node, or a fact the node cannot read in paint: the state now decides.
+            _ => {
+                let hovered = match result {
                     None => self.pointer != Pointer::Rest,
                     Some(result) => result.hovered || result.pressed(),
                 };
-                if now {
+                if hovered || fact.is_some_and(|fact| self.read_fact(fact)) {
                     f(self);
                 }
             }
         }
+    }
+
+    /// The bit of `fact` among the paint facts of the node whose look is recorded (`None` outside a recording, or when
+    /// the node reads its most facts).
+    fn fact_bit(&mut self, fact: &crate::contract::PaintFact) -> Option<u8> {
+        let host = &mut *self.host;
+        crate::style::add_fact(fact, || host_ui(host, |ui| fact.peek(ui.build_cx().runtime().store())))
+    }
+
+    /// `fact` read by the run: a flip runs the node again.
+    fn read_fact(&mut self, fact: &crate::contract::PaintFact) -> bool {
+        host_ui(&mut *self.host, |ui| fact.read(ui.build_cx()))
     }
 
     /// Paints `face` as the look of `part`: its style, surface and state fill from the part's state merged with the
@@ -368,4 +414,10 @@ impl PaintUi<'_> {
         let _ = cx;
         ContentPainterCx::new(self.canvas, self.env, self.ink).data(self.data).within(self.rect)
     }
+}
+
+/// The bits of the `looks` looks (three pointer looks per combination of the first paint facts) where `shown(pointer,
+/// case)` holds, for `Item::Shown`.
+fn shown_mask(looks: u8, shown: impl Fn(usize, usize) -> bool) -> u32 {
+    (0..usize::from(looks)).filter(|at| shown(at % 3, at / 3)).fold(0, |mask, at| mask | 1 << at)
 }

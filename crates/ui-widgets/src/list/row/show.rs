@@ -482,6 +482,9 @@ impl Component for ListRow<'_> {
         if !described.is_empty() {
             access.description(described.join(", "));
         }
+        if let (Some(active), Some(text)) = (&self.active, &self.active_description) {
+            access.describe_while(active.clone(), text.as_str());
+        }
         if self.depth.is_some() {
             access.role(Role::TREE_ITEM);
         } else if self.option {
@@ -499,8 +502,7 @@ impl Component for ListRow<'_> {
                 access.node(DISCLOSURE, Role::BUTTON).name = Name::Text(named(pattern, self.accessible_name.as_deref().unwrap_or(label)));
             }
         }
-        let selected =
-            cx.resolved.selected == Some(true) || cx.env.facts_of(cx.resolved.id).is_some_and(|facts| facts.flags.contains(Flags::SELECTED));
+        let selected = cx.resolved.selected == Some(true) || cx.state().has(Flags::SELECTED);
         // The item step adds the row index; the column index is the cell's position among the row's columns.
         let column_of = |key: &ColumnKey| self.cells.iter().position(|(column, _)| column == key);
         if let Some(column) = self.label_column(&self.cells) {
@@ -632,7 +634,7 @@ impl Component for ListRow<'_> {
         let lead_painted = self.lead_paint.is_some() || self.lead_text.is_some();
         self.paint_toggles(ui, cx, &placed);
         let ink = cx.resolve(&style.text.color);
-        self.paint_marks(&ui.draw(), cx, &placed, ink);
+        self.paint_marks(ui, cx, &placed, ink);
         let (label_hue, icon_hue) = (self.hued(ui, cx, HueTarget::Label), self.hued(ui, cx, HueTarget::Icon));
         let document = self.document_run(cx.resolved.label, craft_ui::Color32::PLACEHOLDER).map(|run| {
             let runs = [run];

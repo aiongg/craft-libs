@@ -36,7 +36,9 @@ pub(crate) use paint::{auto_scroll_mark_look, min_thumb, scroll_bar_look};
 pub use replacements::{DuplicateStyle, StyleReplacements};
 pub use span::Span;
 pub use state::StateSet;
-pub(crate) use state::{PointerReads, note_part_read, note_pointer_read, pointer_reads, recording_look};
+pub(crate) use state::{
+    MAX_FLAG_FACTS, NodeFact, PointerReads, add_fact, note_part_read, note_pointer_read, pointer_reads, recording_look, with_fact_flags, with_facts,
+};
 pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};
 pub use surround::SurroundLook;
 pub use tokens::UiTokens;

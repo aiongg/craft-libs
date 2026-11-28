@@ -87,9 +87,9 @@ pub(crate) fn paint_part_layers(canvas: &Canvas<'_>, env: &Env, core: &CxCore<'_
         let part = craft_behavior::PartRef { key, index };
         let fill = core.part_state(part).resolve(&look);
         // A fill kept per look of the part records in each look, transparent where the look has none.
-        let shows = |at: Option<craft_ui_rt::Look>| fill.looks_of().map_or_else(|| fill.egui(), |_| fill.in_look(at)).a() > 0;
+        let shows = |at: Option<usize>| fill.looks_of().map_or_else(|| fill.egui(), |_| fill.in_look(at)).a() > 0;
         let any = match fill.looks_of() {
-            Some(_) => [craft_ui_rt::Look::Rest, craft_ui_rt::Look::Hover, craft_ui_rt::Look::Press].into_iter().any(|at| shows(Some(at))),
+            Some((_, looks)) => (0..looks).any(|at| shows(Some(at))),
             None => shows(None),
         };
         if any {

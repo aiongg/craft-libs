@@ -1,9 +1,9 @@
 //! Count trials of the Layers panel on craft-ui-rt, shown as an app shows it: the panel in a view over the app, whose
 //! `doc` is a `Tracked` tree the panel reads through its accessor, with its `on_event` handler applying what it reports.
-//! Each band row is a view keyed by its row key that reads its tree facts through a memo, so a select restarts the
-//! rows whose selected or lead fact flipped, an add builds the new row alone, a rename runs the renamed row alone, and a
-//! scroll builds only the rows it brings into the band; a hover repaints the rows it leaves and enters and runs
-//! nothing, a reorder drag runs nothing while the drop result under the pointer holds, and an idle window runs no frame
+//! Each band row is a view keyed by its row key that reads its tree facts through a memo, and whose selected, lead and
+//! active facts its row's paint reads, so a select repaints the rows whose facts flipped and runs none, an add builds
+//! the new row alone, a rename runs the renamed row alone, and a scroll builds only the rows it brings into the band;
+//! a hover repaints the rows it leaves and enters and runs nothing, a reorder drag runs nothing while the drop result under the pointer holds, and an idle window runs no frame
 //! once the thumbnails have landed. Every count assertion is a relation between counts, never a time.
 
 // The derives' output names the UI library as `craft_ui`.
@@ -230,7 +230,7 @@ fn hovering_a_rows_eye_repaints_the_row_and_runs_nothing() {
 }
 
 #[test]
-fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
+fn a_select_runs_the_same_nodes_at_any_length_and_no_row() {
     let mut first = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -241,19 +241,12 @@ fn a_select_runs_the_same_nodes_at_any_length_and_one_row_more_when_it_moves() {
         let moves = press_report(&mut h, "Layer 5");
         let moved = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
-        // A press on a row outside the selection moves the lead and its release picks the row: in each of the two the
-        // move also runs the row it leaves.
-        assert_eq!(
-            moved.len(),
-            selected.len() + 2,
-            "N={n}: moving the selection also runs the row it leaves, at the press and at the release, and no other row: {selected:?} then {moved:?}"
-        );
+        // A press on a row outside the selection moves the lead and its release picks the row: the rows read their
+        // selected, lead and active facts in paint, so neither runs a row.
+        assert!(selected.is_empty() && moved.is_empty(), "N={n}: a select runs no row: {selected:?} then {moved:?}");
         // The first select also moves the footer's facts (Delete and the mask button enable); a move keeps them, so its
-        // press runs the two rows and nothing else.
-        assert_eq!(moves.frame.runs as usize, moved.len() / 2, "N={n}: a move's press runs its two rows alone: {moves:?}");
-        // One paint per run: a row records its look once, with its hover and press values as state-keyed values, so
-        // the children its paint shows (its RowThumb) show once.
-        assert_eq!(moves.frame.paints, moves.frame.runs, "N={n}: each run paints once: {moves:?}");
+        // press runs nothing and repaints the two rows the lead leaves and takes.
+        assert_eq!((moves.frame.runs, moves.frame.painted), (0, 2), "N={n}: a move's press repaints its two rows alone: {moves:?}");
         first.push(selects.frame.runs);
     }
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");
@@ -279,7 +272,7 @@ fn click_runs(h: &mut Harness<App>, label: &str) -> Vec<u64> {
 }
 
 #[test]
-fn a_rename_and_a_select_run_only_the_rows_whose_facts_or_selection_moved() {
+fn a_rename_runs_the_renamed_row_alone_and_a_select_runs_no_row() {
     for n in [20, 600] {
         let mut h = panel(n);
         let _ = take_row_runs();
@@ -288,22 +281,19 @@ fn a_rename_and_a_select_run_only_the_rows_whose_facts_or_selection_moved() {
         let renamed = take_row_runs();
         let _ = row(&h, "Renamed");
         assert_eq!(renamed, vec![layer(7)], "N={n}: a rename runs the renamed layer's row alone");
-        // A press on a row outside the selection moves the lead and picks the row at the release, so a drag leaves
-        // the selection as it was: the row runs once for each.
+        // A press on a row outside the selection moves the lead and picks the row at the release: the rows' paint
+        // reads both, so no row runs.
         let first = click_runs(&mut h, "Layer 3");
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
-        assert_eq!(first, vec![layer(3), layer(3)], "N={n}: the select runs Layer 3's row alone, at the press and at the release");
-        let mut second = click_runs(&mut h, "Layer 5");
-        second.sort_unstable();
-        let mut flipped = vec![layer(3), layer(3), layer(5), layer(5)];
-        flipped.sort_unstable();
+        assert!(first.is_empty(), "N={n}: the select runs no row: {first:?}");
+        let second = click_runs(&mut h, "Layer 5");
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
-        assert_eq!(second, flipped, "N={n}: the rows of Layers 3 and 5 run at the press and at the release, and no other");
+        assert!(second.is_empty(), "N={n}: the move runs no row: {second:?}");
     }
 }
 
 #[test]
-fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
+fn a_select_repaints_the_two_rows_that_flip_and_runs_no_list_content() {
     for n in [20, 600] {
         let mut h = panel(n);
         let target = row(&h, "Layer 3");
@@ -316,8 +306,8 @@ fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
         let runs = take_row_runs();
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the press selects Layer 5");
-        assert_eq!(pressed.frame.restarts, 2, "N={n}: the rows of Layers 3 and 5 restart alone: {pressed:?}");
-        assert_eq!(runs.len(), 2, "N={n}: the row closure runs for those two rows: {runs:?}");
+        assert_eq!((pressed.frame.restarts, pressed.frame.painted), (0, 2), "N={n}: the rows of Layers 3 and 5 repaint alone: {pressed:?}");
+        assert!(runs.is_empty(), "N={n}: no row closure runs: {runs:?}");
         assert_eq!(pressed.frame.band_rows, 0, "N={n}: the list's content does not run: {pressed:?}");
     }
 }
@@ -430,7 +420,7 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 /// layer) and is selected, so each click runs the new row and the row it deselects, and the edge node once; the frame
 /// after a click runs the new thumbnail alone. The same nodes at 20 and 600 layers.
 #[test]
-fn repeated_footer_clicks_run_the_new_row_and_the_row_they_deselect_at_any_length() {
+fn repeated_footer_clicks_run_the_new_row_alone_at_any_length() {
     let mut counts = Vec::new();
     for n in [20u32, 600] {
         let mut h = panel(n as usize);
@@ -443,13 +433,9 @@ fn repeated_footer_clicks_run_the_new_row_and_the_row_they_deselect_at_any_lengt
             let edges = edge_runs();
             let next = h.step_dt(FRAME);
             assert_eq!(h.state().doc.layers.len() as u32, n + 1 + k, "N={n}: click {k} adds one layer");
-            let mut expect = vec![layer(n + 1 + k)];
-            if k > 0 {
-                expect.push(layer(n + k));
-            }
             built.sort_unstable();
-            expect.sort_unstable();
-            assert_eq!(built, expect, "N={n}: click {k} runs the new row and the row it deselects: {added:?}");
+            // The row the click deselects repaints: its selected and active facts are read in paint.
+            assert_eq!(built, vec![layer(n + 1 + k)], "N={n}: click {k} runs the new row alone: {added:?}");
             assert_eq!(edges, 1, "N={n}: click {k} runs the edge node once for the moved lines");
             // The new layer's thumbnail lands in the next frame: the thumbnail is the one component that runs, reached
             // through the new row's view (its nearest restart root); no other row's view runs.
@@ -627,9 +613,9 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
 }
 
 #[test]
-fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
-    // Nothing is selected yet: the press moves the lead to Layer 3 at event time, and the one round after it runs that
-    // row alone; the release picks it.
+fn a_selecting_press_builds_nothing_and_repaints_the_row_it_selects() {
+    // Nothing is selected yet: the press moves the lead to Layer 3 at event time, which the row's paint reads: the
+    // frame repaints that row and builds nothing; the release picks it.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -639,8 +625,8 @@ fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
         h.press(&target);
         let pressed = h.last_report();
         let built = take_row_runs();
-        assert_eq!(pressed.frame.rounds, 1, "N={n}: a selecting press is one round: {pressed:?}");
-        assert_eq!(built, vec![layer(3)], "N={n}: only the row that takes the lead runs");
+        assert_eq!((pressed.frame.rounds, pressed.frame.painted), (0, 1), "N={n}: a selecting press repaints its row alone: {pressed:?}");
+        assert!(built.is_empty(), "N={n}: no row runs: {built:?}");
         rounds.push(pressed.frame.rounds);
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
@@ -649,9 +635,9 @@ fn a_selecting_press_takes_one_round_and_runs_only_the_row_it_selects() {
 }
 
 #[test]
-fn a_selecting_press_takes_one_build_pass_and_runs_only_the_rows_whose_selection_flipped() {
-    // The list's instance moves the lead at event time from the selected row to the pressed one; the one build pass
-    // that follows runs those two rows, nothing else. The release picks the pressed row.
+fn a_selecting_press_builds_nothing_and_repaints_the_rows_whose_lead_flipped() {
+    // The list's instance moves the lead at event time from the selected row to the pressed one, which the two rows'
+    // paint reads: the frame repaints them and builds nothing. The release picks the pressed row.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -662,13 +648,14 @@ fn a_selecting_press_takes_one_build_pass_and_runs_only_the_rows_whose_selection
         let _ = take_row_runs();
         h.press(&target);
         let pressed = h.last_report();
-        let mut built = take_row_runs();
-        assert_eq!(pressed.frame.rounds, 1, "N={n}: a selecting press is one build pass: {pressed:?}");
+        let built = take_row_runs();
+        assert_eq!(
+            (pressed.frame.rounds, pressed.frame.painted),
+            (0, 2),
+            "N={n}: a selecting press repaints the rows the lead leaves and takes: {pressed:?}"
+        );
         rounds.push(pressed.frame.rounds);
-        built.sort_unstable();
-        let mut flipped = vec![layer(2), layer(3)];
-        flipped.sort_unstable();
-        assert_eq!(built, flipped, "N={n}: the rows the lead leaves and takes run once each");
+        assert!(built.is_empty(), "N={n}: no row runs: {built:?}");
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
     }
@@ -717,7 +704,7 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_one_round() {
 fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
     // With Layer 2 selected, New Layer's click reaches the panel's handler at event time, and its edit adds a selected
     // layer above Layer 2. That moves the list's order and the two rows' selection, not the footer's facts: the round
-    // runs the new row and Layer 2's, reaches the list from the panel's view, and leaves the footer's view kept.
+    // runs the new row, repaints Layer 2's, reaches the list from the panel's view, and leaves the footer's view kept.
     let mut costs = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -729,13 +716,10 @@ fn an_add_pick_reruns_no_view_but_what_its_edit_reads_demand() {
         let _ = (take_row_runs(), take_panel_runs(), take_footer_runs());
         h.release(&target);
         let released = h.last_report();
-        let mut built = take_row_runs();
+        let built = take_row_runs();
         let (panel, footer) = (take_panel_runs(), take_footer_runs());
         assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: New Layer adds one layer");
-        built.sort_unstable();
-        let mut flipped = vec![layer(2), layer(u32::try_from(n + 1).expect("few layers"))];
-        flipped.sort_unstable();
-        assert_eq!(built, flipped, "N={n}: the new row and the row it deselects run, once each: {released:?}");
+        assert_eq!(built, vec![layer(u32::try_from(n + 1).expect("few layers"))], "N={n}: the new row runs once, alone: {released:?}");
         assert_eq!(footer, 0, "N={n}: the footer's facts hold, so its view does not run: {released:?}");
         assert!(panel <= 1, "N={n}: the panel's view runs at most once, to reach the list whose order moved: {released:?}");
         assert_eq!(released.frame.rounds, 1, "N={n}: the edit's round alone: {released:?}");
@@ -1115,12 +1099,6 @@ fn modified_click_runs(h: &mut Harness<App>, label: &str, mods: Mods) -> Vec<u64
     runs
 }
 
-fn rows_of(ids: &[u32]) -> Vec<u64> {
-    let mut rows: Vec<u64> = ids.iter().map(|id| layer(*id)).collect();
-    rows.sort_unstable();
-    rows
-}
-
 fn selected(h: &Harness<App>) -> Vec<u32> {
     let mut ids = h.state().doc.selection.layers.clone();
     ids.sort_unstable();
@@ -1150,7 +1128,7 @@ fn a_modifier_change_over_the_list_runs_no_row_and_moves_the_thumbnails_cursor()
 }
 
 #[test]
-fn a_shift_click_and_a_cmd_click_run_only_the_rows_whose_selection_or_lead_flipped() {
+fn a_shift_click_a_cmd_click_and_a_plain_click_run_no_row() {
     let mut counts = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -1158,19 +1136,13 @@ fn a_shift_click_and_a_cmd_click_run_only_the_rows_whose_selection_or_lead_flipp
         h.click(&first);
         let shift = modified_click_runs(&mut h, "Layer 6", Mods::SHIFT);
         assert_eq!(selected(&h), vec![3, 4, 5, 6], "N={n}: Shift extends the selection from Layer 3 to Layer 6");
-        let mut once = shift.clone();
-        once.dedup();
-        assert_eq!(once, rows_of(&[3, 4, 5, 6]), "N={n}: the rows that join and the one the lead leaves run, no other");
+        assert!(shift.is_empty(), "N={n}: the Shift click runs no row: {shift:?}");
         let cmd = modified_click_runs(&mut h, "Layer 8", Mods::CMD);
         assert_eq!(selected(&h), vec![3, 4, 5, 6, 8], "N={n}: Cmd adds Layer 8");
-        let mut once = cmd.clone();
-        once.dedup();
-        assert_eq!(once, rows_of(&[6, 8]), "N={n}: the row that joins and the one the lead leaves run, no other");
+        assert!(cmd.is_empty(), "N={n}: the Cmd click runs no row: {cmd:?}");
         let plain = modified_click_runs(&mut h, "Layer 10", Mods::NONE);
         assert_eq!(selected(&h), vec![10], "N={n}: a plain click selects Layer 10 alone");
-        let mut once = plain.clone();
-        once.dedup();
-        assert_eq!(once, rows_of(&[3, 4, 5, 6, 8, 10]), "N={n}: the rows that leave or join run, no other");
+        assert!(plain.is_empty(), "N={n}: the plain click runs no row: {plain:?}");
         counts.push((shift, cmd, plain));
     }
     assert_eq!(counts[0], counts[1], "the clicks run the same rows the same number of times at 20 and 600 layers");
@@ -1355,4 +1327,52 @@ fn the_edge_node_runs_only_when_its_lines_or_their_clip_state_change() {
         counts.push(clip);
     }
     assert_eq!(counts[0], counts[1], "the edge node runs the same at 20 and 600 layers");
+}
+
+/// The selected states the access tree reports for Layers 1 to 10, as `(id, selected)`.
+fn reported_selection(h: &Harness<App>) -> Vec<(u32, Option<bool>)> {
+    (1..=10).map(|id| (id, row(h, &format!("Layer {id}")).selected)).collect()
+}
+
+/// `(id, Some(selected))` for Layers 1 to 10 under the document's selection.
+fn document_selection(h: &Harness<App>) -> Vec<(u32, Option<bool>)> {
+    (1..=10).map(|id| (id, Some(h.state().doc.selection.layers.contains(&id)))).collect()
+}
+
+#[test]
+fn a_select_runs_no_row_and_repaints_only_the_rows_it_flips() {
+    // Selection, the lead and the active layer are facts the rows' paint and access read: a plain click, a Shift click
+    // and a Cmd click run no row and restart none; the rows whose facts flipped repaint, and the access tree reports
+    // the new selection from the kept nodes.
+    let mut painted = Vec::new();
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 3");
+        h.click(&first);
+        let mut counts = Vec::new();
+        for (label, mods) in [("Layer 5", Mods::NONE), ("Layer 7", Mods::SHIFT), ("Layer 2", Mods::CMD)] {
+            let target = row(&h, label);
+            h.hover(&target);
+            let _ = take_row_runs();
+            h.hold(mods);
+            h.press(&target);
+            let pressed = h.last_report();
+            h.release(&target);
+            let released = h.last_report();
+            h.hold(Mods::NONE);
+            let runs = take_row_runs();
+            assert!(runs.is_empty(), "N={n}: {label} with {mods:?} runs no row: {runs:?}");
+            for report in [&pressed, &released] {
+                assert_eq!(report.frame.band_rows, 0, "N={n}: {label} with {mods:?} runs no list content: {report:?}");
+            }
+            assert_eq!(reported_selection(&h), document_selection(&h), "N={n}: the access tree follows {label} with {mods:?}");
+            counts.push((pressed.frame.painted, released.frame.painted, pressed.frame.runs, released.frame.runs));
+        }
+        let mut chosen = h.state().doc.selection.layers.clone();
+        chosen.sort_unstable();
+        assert_eq!(chosen, vec![2, 5, 6, 7], "N={n}: the clicks select Layer 5, extend to Layer 7, then add Layer 2");
+        painted.push(counts);
+    }
+    assert_eq!(painted[0], painted[1], "a select repaints and runs the same nodes at 20 and 600 layers");
+    println!("painted and runs per select (press, release): {:?}", painted[0]);
 }

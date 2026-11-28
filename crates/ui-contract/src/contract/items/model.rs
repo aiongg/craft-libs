@@ -1,7 +1,8 @@
 //! A collection on the model (api-redesign 2.4): the keys, the `selected` test and the `row` closure read the app the
 //! host lends. The collection's run reads its key order through a memo; each band row is a view keyed by its key,
-//! whose memo of its selected and lead facts restarts it alone when they flip; a press picks at event time with
-//! `selected` and calls the collection's `on_event` handler with the app.
+//! whose memo of its selected and lead facts its item's paint and access read as paint facts (a flip repaints the row
+//! and runs nothing); a press picks at event time with `selected` and calls the collection's `on_event` handler with
+//! the app.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -17,7 +18,7 @@ use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ContextMenuRequest, OpenChange, RowState};
 use crate::contract::run::RunAt;
-use crate::contract::{Handlers, ItemOutput, Outcome as _, Props, Reader, Response, Show, Ui, View};
+use crate::contract::{Handlers, ItemOutput, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
 use crate::runtime::env::ItemFacts;
 use crate::style::Flags;
@@ -190,6 +191,8 @@ pub struct RowUi<'u, 'a, 'c, K> {
     row_input: Option<&'u dyn Any>,
     /// The collection's model: where the row's label sits, and where the row's item output is reported.
     shared: &'u ModelShared<K>,
+    /// The row's selection memo, which its item's paint reads ([`RowUi::selected`] reads it in the run).
+    selection: Memo<RowSel>,
     ui: &'u mut Ui<'a, 'c>,
 }
 
@@ -199,9 +202,21 @@ impl<'a, 'c, K> RowUi<'_, 'a, 'c, K> {
         self.key
     }
 
-    /// The row's state: selected, lead and the collection's other facts.
+    /// The row's state: the collection's facts but its selected and lead facts, which the item's paint reads as paint
+    /// facts (contract-rt 8), so a pick repaints the rows that flip and runs none. [`RowUi::selected`] and
+    /// [`RowUi::lead`] read them in the run.
     pub fn state(&self) -> &RowState {
         &self.state
+    }
+
+    /// Whether the row is selected, read by the run: a pick that flips it runs the row again.
+    pub fn selected(&mut self) -> bool {
+        self.ui.read(self.selection).selected
+    }
+
+    /// Whether the row shows the lead, read by the run: a move of the lead that flips it runs the row again.
+    pub fn lead(&mut self) -> bool {
+        self.ui.read(self.selection).lead
     }
 
     /// The row's rect, in the rows' content coordinates.
@@ -895,8 +910,8 @@ fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held:
 }
 
 /// A band row's props: what the collection hands it besides the app's data. Its selected and lead facts and its toggle
-/// cells' state are not among them: the row's memo reads them, so a pick or a toggle write restarts only the rows that
-/// flip.
+/// cells' state are not among them: the row's memos read them, so a pick repaints only the rows that flip and a toggle
+/// write restarts only the rows whose cells flip.
 pub(crate) struct BandRow<K> {
     key: K,
     item: Id,
@@ -933,7 +948,7 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
 
 /// The selected and lead facts of a band row: the value of its selection memo.
 #[derive(Clone, Copy, PartialEq)]
-struct RowSel {
+pub(crate) struct RowSel {
     selected: bool,
     lead: bool,
 }
@@ -1025,14 +1040,18 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
     fn body(&self, app: &A, ui: &mut Ui) {
         let row = &self.row;
         // Two memos: a pick flips the selection memo of the rows it changes, and a document write evaluates only the
-        // toggle memos, whose cells read the document.
+        // toggle memos, whose cells read the document. The run does not read the selection memo: the row's paint reads
+        // its selected and lead facts, so a pick repaints the rows that flip and runs none (contract-rt 8).
         let deps = SelDeps { key: row.key.clone(), item: row.item, shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
-        let sel = ui.memo(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
+        let selection = ui.memo_cell(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
         let deps = ToggleDeps { key: row.key.clone(), toggles: Arc::clone(&row.toggles), shared: Rc::clone(&row.shared) };
         let toggles = ui.memo(app, deps, |app: &A, deps: &ToggleDeps<K>, _: &mut Reader<'_>| deps.read(app));
         let mut facts = (*row.base).clone();
-        facts.flags.set(Flags::SELECTED, sel.selected);
-        facts.flags.set(Flags::LEAD, sel.lead);
+        let cell = selection.0.state();
+        facts.paint_flags = vec![
+            (Flags::SELECTED, PaintFact::project(cell, 0, |sel: &RowSel| sel.selected)),
+            (Flags::LEAD, PaintFact::project(cell, 1, |sel: &RowSel| sel.lead)),
+        ];
         for (column, &(on, open)) in row.toggles.iter().zip(&toggles) {
             if !open {
                 facts.closed_toggles.push(column.clone());
@@ -1047,7 +1066,7 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         }
         let rect = ui.flow.region;
         let cells = row.cells.iter().map(|(column, cell)| (column.clone(), cell.translate(rect.min.to_vec2()))).collect();
-        let state = RowState { selected: sel.selected, lead: sel.lead, ..row.state.clone() };
+        let state = row.state.clone();
         let show = row.shared.fns.borrow().row.clone().expect("a collection on the model has its row closure");
         let (list_input, row_input) = (row.inputs.list.as_deref().map(RowInput::as_any), row.inputs.row.as_deref().map(RowInput::as_any));
         let mut row_ui = RowUi {
@@ -1061,6 +1080,7 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
             list_input,
             row_input,
             shared: &row.shared,
+            selection,
             ui,
         };
         show(app, &mut row_ui);

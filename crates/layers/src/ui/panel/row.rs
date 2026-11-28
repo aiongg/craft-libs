@@ -157,19 +157,24 @@ pub(super) fn row_description(words: &LayersPanelWords, info: &LayerInfo, target
         (info.has_smart_filters, &words.has_smart_filters),
         (!info.visible, &words.hidden),
     ];
-    let target = target.map(|part| match part {
+    let target = target.map(|part| target_word(words, part));
+    let mut parts: Vec<&str> = std::iter::once(kind.as_str()).chain(flags.iter().filter(|(on, _)| *on).map(|(_, word)| word.as_str())).collect();
+    parts.extend(target.map(Label::as_str));
+    parts.extend(info.description.as_deref());
+    parts.extend(info.warning.as_deref());
+    parts.join(", ")
+}
+
+/// The words that say `part` of the active layer is targeted.
+fn target_word(words: &LayersPanelWords, part: LayerPart) -> &Label {
+    match part {
         LayerPart::Pixels => &words.pixels_targeted,
         LayerPart::LayerMask => &words.layer_mask_targeted,
         LayerPart::VectorMask => &words.vector_mask_targeted,
         LayerPart::FilterMask => &words.filter_mask_targeted,
         LayerPart::FrameShape => &words.frame_shape_targeted,
         LayerPart::FrameContent => &words.frame_content_targeted,
-    });
-    let mut parts: Vec<&str> = std::iter::once(kind.as_str()).chain(flags.iter().filter(|(on, _)| *on).map(|(_, word)| word.as_str())).collect();
-    parts.extend(target.map(Label::as_str));
-    parts.extend(info.description.as_deref());
-    parts.extend(info.warning.as_deref());
-    parts.join(", ")
+    }
 }
 
 fn sub_row_description(words: &LayersPanelWords, group: SubRowGroup, layer_name: &str) -> String {
@@ -311,13 +316,14 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
     let words = cx.words;
     let size = cx.options.thumbnail_size;
     let contents = cx.options.thumbnail_contents;
-    let active = cx.facts.active;
 
     let bar = cx.look == LayerRowLook::ColorBar;
     // A spine is a blend's guide line, not a layer of its own: it has no eye or lock and starts no drag.
     let spine = info.kind == LayerKind::Spine;
 
-    let mut row = ListRow::new(info.name.clone()).layer(true);
+    // The row's marks of the active layer (its target brackets, its corner mark, its targeted part in the description)
+    // follow the active fact, which the row's paint and access read.
+    let mut row = ListRow::new(info.name.clone()).layer(true).active(cx.active.clone());
     if !spine {
         row = with_toggles(cx, &info, row, bar);
     }
@@ -326,7 +332,7 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
         if let Some(color) = info.color {
             row = row.stripe(color, if info.kind == LayerKind::Layer { StrokeWidth::Heavy } else { StrokeWidth::Thick });
         }
-        row = row.corner_mark(active);
+        row = row.corner_mark(true);
     }
     if info.dimmed {
         row = row.ink(RowInk::Dimmed);
@@ -393,7 +399,9 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
             row = row.part_drag(RowDragSpot::Thumb(target), LayersDrag::new(cx.list, cx.document, vec![LayerRowKey::Mask(id.clone(), part)]));
             row = with_thumb_input(row, target, part, &info);
         }
-        if active && !bar {
+        // The target's brackets show while the row's layer is the active one; `target` is the selection's only on
+        // that row, so another row frames its pixels.
+        if !bar {
             match cx.facts.target {
                 LayerPart::FilterMask => {}
                 // A frame as a whole: its shape and its content.
@@ -446,7 +454,8 @@ fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &
     if let Some((app, cell)) = cx.trailing {
         row = cell.add(app, row, id, &info);
     }
-    row.description(row_description(words, &info, active.then_some(cx.facts.target)))
+    // The targeted part is described while the row's layer is the active one, as its brackets show.
+    row.description(row_description(words, &info, None)).active_description(target_word(words, cx.facts.target).clone())
 }
 
 fn sub_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
@@ -470,8 +479,8 @@ fn sub_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
     if header_mask {
         let (host, layer) = (cx.thumbs, id.clone());
         row = row.thumb_picture(size, picture(host, LayerThumb::filter_mask(layer), PicturePaint::default().checker(false), 0, |_, _, _| {}));
-        if cx.facts.active && cx.facts.target == LayerPart::FilterMask {
-            row = row.thumb_target(ThumbTarget::First);
+        if cx.facts.target == LayerPart::FilterMask {
+            row = row.thumb_target(ThumbTarget::First).active(cx.active.clone());
         }
         row = with_thumb_input(row, ThumbTarget::First, LayerPart::FilterMask, &cx.facts.info);
     } else if let Some(icon) = sub.icon {

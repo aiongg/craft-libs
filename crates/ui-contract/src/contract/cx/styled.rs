@@ -47,6 +47,13 @@ impl CxCore<'_> {
         self.state.flags()
     }
 
+    /// The state set of `part` with the component's value flags, following the paint facts they follow: a part's look
+    /// read over its row's selection and lead. Reads no pointer fact.
+    pub fn part_state_with_flags(&self, part: PartRef) -> StateSet {
+        self.assert_stated();
+        self.part_state(part).with_flags_of(&self.state)
+    }
+
     /// The state set of `part`: its press and hover, its own flags, and the focus flags only when it is the
     /// active part of the focused component.
     pub fn part_state(&self, part: PartRef) -> StateSet {

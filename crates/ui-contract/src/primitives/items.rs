@@ -186,24 +186,64 @@ pub(crate) fn fade(color: Rgba, share: f32) -> Rgba {
     rgba(Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(share))
 }
 
-/// The items `emit` gives in each pointer look, joined item by item into `Item::Looks` of `of` (contract-rt 8), when given
-/// (a colour it draws with differs between looks); once, with `None`, otherwise. When the looks give items of other
-/// kinds or numbers, the items it gives with `None`, which reads the look shown now through `StyleColor::egui`, so
-/// the node reruns when the pointer state flips.
-pub(crate) fn by_look(of: Option<craft_ui_rt::LookOf>, mut emit: impl FnMut(Option<craft_ui_rt::Look>) -> Vec<Item>) -> Vec<Item> {
-    use craft_ui_rt::Look;
-    let Some(of) = of else { return emit(None) };
-    let [rest, hover, press] = [Look::Rest, Look::Hover, Look::Press].map(|look| emit(Some(look)));
-    let kind = std::mem::discriminant::<Item>;
-    let matched = rest.len() == hover.len()
-        && rest.len() == press.len()
-        && rest.iter().zip(&hover).zip(&press).all(|((r, h), p)| kind(r) == kind(h) && kind(h) == kind(p));
-    if !matched {
+/// The items `emit` gives in each of the `looks` looks of `of` (pointer looks under each combination of the node's
+/// flag facts), joined item by item into `Item::Looks` of `of` (contract-rt 8), when given (a colour it draws with
+/// differs between looks); once, with `None`, otherwise. When the looks give items of other kinds or numbers, the items
+/// it gives with `None`, which reads the look shown now through `StyleColor::egui`, so the node reruns when what the
+/// colours vary by flips.
+pub(crate) fn by_look(of: Option<(craft_ui_rt::LookOf, usize)>, mut emit: impl FnMut(Option<usize>) -> Vec<Item>) -> Vec<Item> {
+    let Some((of, looks)) = of else { return emit(None) };
+    let lists: Vec<Vec<Item>> = (0..looks).map(|look| emit(Some(look))).collect();
+    if let Some(joined) = join_looks(of, lists.clone()) {
+        return joined;
+    }
+    // The looks give items of other kinds or numbers (a border drawn only on a selected row): each fact combination's
+    // items joined over its pointer looks, or each look's own items where those differ too, shown in those looks alone.
+    if looks == 3 {
         return emit(None);
     }
-    rest.into_iter()
-        .zip(hover)
-        .zip(press)
-        .map(|((r, h), p)| if r.same_colors(&h) && h.same_colors(&p) { r } else { Item::Looks { of, looks: Arc::new([r, h, p]) } })
-        .collect()
+    let mut out = Vec::new();
+    let mut shown = |items: Vec<Item>, mask: u32| {
+        if !items.is_empty() {
+            out.push(Item::Shown { of, looks: looks as u8, shown: mask, items: items.into() });
+        }
+    };
+    for (case, pointer) in lists.chunks(3).enumerate() {
+        match join_looks(of, pointer.to_vec()) {
+            Some(items) => shown(items, 0b111 << (case * 3)),
+            None => {
+                for (at, items) in pointer.iter().enumerate() {
+                    shown(items.clone(), 1 << (case * 3 + at));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `lists` (one per look) joined item by item into `Item::Looks` of `of` where their colours differ; `None` when they
+/// hold items of other kinds or numbers.
+fn join_looks(of: craft_ui_rt::LookOf, lists: Vec<Vec<Item>>) -> Option<Vec<Item>> {
+    let kind = std::mem::discriminant::<Item>;
+    let first = &lists[0];
+    let matched = lists.iter().all(|list| list.len() == first.len() && list.iter().zip(first).all(|(a, b)| kind(a) == kind(b)));
+    if !matched {
+        return None;
+    }
+    let mut columns: Vec<std::vec::IntoIter<Item>> = lists.into_iter().map(Vec::into_iter).collect();
+    let joined = (0..first_len(&columns))
+        .map(|_| {
+            let items: Vec<Item> = columns.iter_mut().map(|column| column.next().expect("lists of one length")).collect();
+            if items.iter().all(|item| item.same_colors(&items[0])) {
+                items.into_iter().next().expect("one look at least")
+            } else {
+                Item::Looks { of, looks: items.into() }
+            }
+        })
+        .collect();
+    Some(joined)
+}
+
+fn first_len(columns: &[std::vec::IntoIter<Item>]) -> usize {
+    columns.first().map_or(0, ExactSizeIterator::len)
 }

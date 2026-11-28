@@ -520,9 +520,10 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     aligns: aligns.clone(),
                     menu_open: state.menu_open,
                     toggle_nodes,
+                    paint_flags: Vec::new(),
                 };
                 // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
-                // memo of its selected and lead facts restarts it alone when they flip.
+                // memo of its selected and lead facts is a paint fact of its item, so a flip repaints it and runs nothing.
                 if let (Some(model), Some(facts), Some(app)) = (&self.model, facts, self.app) {
                     facts.hold(item_id);
                     crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);

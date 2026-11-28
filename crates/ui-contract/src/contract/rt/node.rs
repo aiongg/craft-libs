@@ -609,6 +609,11 @@ pub(crate) struct Kept {
     pub(crate) claim: Option<craft_ui_rt::Rect>,
     /// The last run's paint; `None` until the first run.
     pub(crate) painted: Option<Painted>,
+    /// The paint facts the kept looks are keyed by, in order (bit i is fact i), each with the value flag it stands for:
+    /// the node's paint reads those its looks vary by, and its access reads the flag facts.
+    pub(crate) facts: Vec<(crate::contract::PaintFact, Option<crate::style::Flags>)>,
+    /// Text the kept access node's description gains while a paint fact holds (`Access::describe_while`).
+    pub(crate) access_described_while: Option<(crate::contract::PaintFact, String)>,
     /// The children the last run's paint showed, in order (15.6 rule 5): kept, or reached through the paint, while
     /// the node's outputs are kept.
     pub(crate) shown: Vec<crate::contract::paint_ui::Shown>,
@@ -795,6 +800,8 @@ impl Kept {
             sense: Sense::empty(),
             claim: None,
             painted: None,
+            facts: Vec::new(),
+            access_described_while: None,
             shown: Vec::new(),
             drawn: (DisplayList::default(), DisplayList::default()),
             parts: Vec::new(),
@@ -1032,8 +1039,16 @@ impl Element for ComponentNode {
         // shown part follows it.
         let hovered = if varies.part_hover || varies.part_press { cx.hovered_part() } else { None };
         let pressed = if varies.part_press { cx.pressed_part() } else { None };
+        // The paint facts are read as the pointer facts are: each only when a value or a shown part follows it, so a
+        // write that flips it repaints the node and runs nothing.
+        let mut facts = 0u8;
+        for (at, (fact, _)) in kept.facts.iter().enumerate() {
+            if varies.facts >> at & 1 == 1 && fact.read(cx) {
+                facts |= 1 << at;
+            }
+        }
         super::motion::paint_level(kept, cx);
-        super::motion::paint_looks(kept, cx, craft_ui_rt::Pointed { node, hovered, pressed });
+        super::motion::paint_looks(kept, cx, craft_ui_rt::Pointed { node, hovered, pressed, facts });
         paint_drawn(kept, cx);
         if !kept.members.is_empty() {
             // Member rows: each row's sub-list for the pointer's place; the read flips only when the
@@ -1238,11 +1253,26 @@ impl Element for ComponentNode {
         if let Some(control) = kept.access_stands {
             cx.stand_for(control);
         }
-        if kept.access_active {
+        let flag_fact = |flag: crate::style::Flags| kept.facts.iter().find(|(_, held)| *held == Some(flag)).map(|(fact, _)| fact);
+        // The lead row is the active item of its collection; a row whose lead is a paint fact reads it here (an access
+        // read), so a lead move updates the access tree and runs nothing.
+        let lead = flag_fact(crate::style::Flags::LEAD).map(|fact| fact.read(cx));
+        if kept.access.is_some() && lead.unwrap_or(kept.access_active) {
             cx.set_active();
         }
         let mut node = kept.access.clone()?;
         kept.resolve_relations(&mut node);
+        if let Some((fact, text)) = &kept.access_described_while
+            && fact.read(cx)
+        {
+            super::access::describe(&mut node, text);
+        }
+        // The selection the row's paint reads as a fact: the node and the cells that carry the row's selection take it
+        // as it is now (an access read), so a flip builds this node's access from what is kept and runs nothing.
+        let selected = flag_fact(crate::style::Flags::SELECTED).map(|fact| fact.read(cx));
+        if let Some(selected) = selected {
+            super::access::follow_selected(&mut node, selected);
+        }
         let mut own_text = None;
         if let Some(instance) = &kept.instance {
             let mut own = crate::contract::InstanceAccess::new(&mut node);
@@ -1255,10 +1285,13 @@ impl Element for ComponentNode {
         for s in kept.access_subs.iter().filter(|s| !(replaced && text_access::is_run(s.part))) {
             let mut sub = s.node.clone();
             kept.resolve_relations(&mut sub);
+            if let Some(selected) = selected {
+                super::access::follow_selected(&mut sub, selected);
+            }
             cx.sub(s.key, s.parent, sub);
         }
         if let Some((facts, origin)) = own_text {
-            let mut built = super::access::Built { node, subs: Vec::new(), claimed: Vec::new() };
+            let mut built = super::access::Built { node, subs: Vec::new(), claimed: Vec::new(), described_while: None };
             *kept.ime.text_runs.borrow_mut() = text_access::rewrite(&mut built, &facts, cx.node(), origin);
             for s in built.subs {
                 cx.sub(s.key, s.parent, s.node);

@@ -697,6 +697,12 @@ impl<T: 'static> State<T> {
         store.slot(self.index, self.generation).map_or(0, |s| s.version)
     }
 
+    /// The cell's identity, unique among the store's live cells: code that holds cells of several types type-erased
+    /// compares them by it.
+    pub fn id(self) -> u64 {
+        u64::from(self.generation) << 32 | u64::from(self.index)
+    }
+
     pub(crate) fn slot_ref(self) -> (u32, u32) {
         (self.index, self.generation)
     }

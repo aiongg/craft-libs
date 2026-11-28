@@ -411,6 +411,19 @@ pub struct ItemFacts {
     /// node of its own, so it reports them under its cells (`Access::adopt`) and their requests go to the collection.
     #[doc(hidden)]
     pub toggle_nodes: Vec<(craft_behavior::ColumnKey, crate::runtime::access::SubNode)>,
+    /// The value flags the row's paint reads as paint facts, with the fact each follows (a band row of a collection on
+    /// the model: `SELECTED` and `LEAD`): `flags` holds them as they are now, and a flip repaints the row and runs
+    /// nothing (contract-rt 8).
+    pub(crate) paint_flags: Vec<(crate::style::Flags, crate::contract::PaintFact)>,
+}
+
+impl ItemFacts {
+    /// The paint fact the row's flag `flag` follows, when its paint reads it as one (contract-rt 8): a part shown only
+    /// while the row is selected is recorded under it (`PaintUi::while_hovered_or`).
+    #[doc(hidden)]
+    pub fn paint_fact(&self, flag: crate::style::Flags) -> Option<&crate::contract::PaintFact> {
+        self.paint_flags.iter().find(|(held, _)| *held == flag).map(|(_, fact)| fact)
+    }
 }
 
 /// The innermost body that owns the scroll of a scope (`Scoped::scroll_owner`).

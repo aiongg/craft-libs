@@ -106,7 +106,7 @@ pub(crate) fn finish(mut access: Access, default: NodeRole, facts: &NodeFacts<'_
         subs.push(BuiltSub { key: part_id(sub.part), part: sub.part, parent: sub.under.map(part_id), node, forward });
     }
     let node = write(&access, role, facts);
-    Some(Built { node, subs, claimed })
+    Some(Built { node, subs, claimed, described_while: access.described_while.clone() })
 }
 
 /// The AccessKit node of the component's own facts.
@@ -309,6 +309,14 @@ fn grid(node: &mut Node, g: &GridPlace) {
     }
 }
 
+/// Sets the selected state of `node` to `selected` when the node carries a row's selection: a selectable node other
+/// than a check box or toggle (the row itself, its cells).
+pub(crate) fn follow_selected(node: &mut Node, selected: bool) {
+    if node.is_selected().is_some() && !craft_behavior::is_checkable(node.role()) {
+        node.set_selected(selected);
+    }
+}
+
 /// The AccessKit states of the state flags. A node whose role is checked or not, or selected or not, always carries
 /// that state. `selected` is the component's own selected prop: on a node that is neither checked nor selected by its
 /// role and shows no checked value, it reports as pressed (a tool's button is down while it is the tool).
@@ -369,6 +377,17 @@ pub(crate) struct Built {
     pub(crate) subs: Vec<BuiltSub>,
     /// The parts of the `Role::None` sub-nodes: other nodes report them, and their requests arrive here.
     pub(crate) claimed: Vec<PartRef>,
+    /// Text the node's description gains while a paint fact holds.
+    pub(crate) described_while: Option<(crate::contract::PaintFact, String)>,
+}
+
+/// Adds `text` to `node`'s description.
+pub(crate) fn describe(node: &mut Node, text: &str) {
+    let described = match node.description() {
+        Some(own) if !own.is_empty() => format!("{own}, {text}"),
+        _ => text.to_owned(),
+    };
+    node.set_description(described);
 }
 
 /// An assistive technology's action on a node, as a component sees it in [`crate::contract::rt::Cx::input`].

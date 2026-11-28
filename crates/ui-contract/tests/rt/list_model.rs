@@ -300,18 +300,20 @@ fn key(h: &mut Harness<App>, key: Key) -> (FrameReport, Vec<usize>) {
 }
 
 #[test]
-fn a_select_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
+fn a_select_runs_no_row_and_updates_the_access_of_the_two_rows_that_flip() {
     let mut memos = Vec::new();
     for n in SIZES {
         // A view of 8 rows: the band holds fewer than 20 rows, so it is the same at both sizes.
         let mut h = harness(n, Vec2::new(300.0, 160.0));
         press(&mut h, 3);
         assert_eq!(*h.state().selected, vec![3], "the press selects row 3 (n = {n})");
-        let (moved, mut built) = press(&mut h, 5);
+        let (moved, built) = press(&mut h, 5);
         assert_eq!(*h.state().selected, vec![5], "the click on row 5 narrows the selection to it (n = {n})");
-        built.sort_unstable();
-        assert_eq!(built, vec![3, 5], "the press runs the row closure for row 3 (lead gone) and row 5 alone (n = {n}): {moved:?}");
-        assert_eq!(moved.restarts, 2, "the two row views restart alone (n = {n}): {moved:?}");
+        // The rows' selected and lead facts are paint facts: the press moves the lead from row 3 to row 5, which runs
+        // no row and builds those two rows' access nodes again from what is kept.
+        assert!(built.is_empty(), "the press runs no row closure (n = {n}): {built:?} {moved:?}");
+        assert_eq!((moved.restarts, moved.runs), (0, 0), "no row view restarts (n = {n}): {moved:?}");
+        assert_eq!(moved.access_rebuilds, 2, "the access of rows 3 and 5 follows their lead (n = {n}): {moved:?}");
         assert_eq!(moved.band_rows, 0, "the list's content does not run (n = {n}): {moved:?}");
         assert!(moved.memo_evals > 0 && moved.memo_evals <= 20, "the press evaluates the band's row memos, no more (n = {n}): {moved:?}");
         memos.push(moved.memo_evals);
@@ -362,16 +364,16 @@ fn scrolling_builds_one_row_per_row_scrolled_and_runs_no_kept_row() {
 }
 
 #[test]
-fn an_arrow_key_restarts_the_two_rows_that_flip_and_runs_no_list_content() {
+fn an_arrow_key_runs_no_row_and_updates_the_access_of_the_two_rows_that_flip() {
     for n in SIZES {
         let mut h = harness(n, Vec2::new(300.0, 160.0));
         press(&mut h, 3);
         assert_eq!(*h.state().selected, vec![3], "the press selects row 3 and focuses the list (n = {n})");
-        let (moved, mut built) = key(&mut h, Key::Down);
+        let (moved, built) = key(&mut h, Key::Down);
         assert_eq!(*h.state().selected, vec![4], "the arrow moves the lead and the selection to row 4 (n = {n})");
-        built.sort_unstable();
-        assert_eq!(built, vec![3, 4], "the row closure runs for rows 3 and 4 alone (n = {n}): {moved:?}");
-        assert_eq!(moved.restarts, 2, "the two row views restart alone (n = {n}): {moved:?}");
+        assert!(built.is_empty(), "the arrow runs no row closure (n = {n}): {built:?} {moved:?}");
+        assert_eq!((moved.restarts, moved.runs), (0, 0), "no row view restarts (n = {n}): {moved:?}");
+        assert_eq!(moved.access_rebuilds, 2, "the access of rows 3 and 4 follows their selection and lead (n = {n}): {moved:?}");
         assert_eq!(moved.band_rows, 0, "the list's content does not run (n = {n}): {moved:?}");
     }
 }

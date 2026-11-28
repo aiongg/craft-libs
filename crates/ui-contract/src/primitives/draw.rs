@@ -834,8 +834,8 @@ impl<'a> Draw<'a> {
         self.line_in(width, color, None)
     }
 
-    /// The line of [`line`](Self::line) in pointer look `look` ([`StyleColor::in_look`]).
-    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<craft_ui_rt::Look>) -> Line {
+    /// The line of [`line`](Self::line) in look `look` ([`StyleColor::in_look`]).
+    fn line_in(&self, width: DataStrokeWidth, color: StrokeColor, look: Option<usize>) -> Line {
         let points = match width {
             DataStrokeWidth::Named(width) => self.width(width),
             DataStrokeWidth::Data(DataWidth(points)) => points,

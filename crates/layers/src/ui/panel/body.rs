@@ -10,7 +10,7 @@ pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweep
 use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
 use craft_ui::contract::{ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, PendingDrop, Props as _, ReorderRule, RowUi, ToggleColumn};
-use craft_ui::contract::{Memo, Reader, Ui};
+use craft_ui::contract::{Memo, PaintFact, Reader, Ui};
 use craft_ui::list::{List, ListRowUi as _, RowEvent};
 use craft_ui::runtime::env::Label;
 use std::any::Any;
@@ -194,6 +194,13 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
             reader.with(*selection, |selection| row_facts(tree(app), source.as_ref().map(|source| source(app)), *contents, key, selection))
         })
     };
+    // Whether the row's layer is the active one, which the row's paint reads (its thumbnail target, its corner mark).
+    let active = {
+        let deps = (key.clone(), selection);
+        row.ui().memo_cell(app, deps, move |_: &A, (key, selection): &(LayerRowKey<T::Id>, Memo<LayerSelection<T::Id>>), reader: &mut Reader<'_>| {
+            reader.with(*selection, |selection| is_active(selection, key))
+        })
+    };
     #[cfg(feature = "screen-testing")]
     super::note_row_run(&key);
     // The facts memo reads every picture's revision, so a picture change runs the row; the source itself is taken with
@@ -213,10 +220,16 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
         trailing: trailing.map(|cell| (app_any, cell)),
         look: input.look,
         facts: &facts,
+        active: PaintFact::of(active),
     };
     let built = build_row(&cx, &key).cells(row.cells()).state(row.state().clone()).depth(row.depth());
     let built = if row.has_children() { built.group(row.state().open) } else { built };
     let _ = row.show_list_row(built);
+}
+
+/// Whether the row `key`'s layer is the active layer of `selection`.
+fn is_active<Id: PartialEq>(selection: &LayerSelection<Id>, key: &LayerRowKey<Id>) -> bool {
+    selection.active.as_ref() == Some(key.layer())
 }
 
 /// What a band row's facts memo depends on besides the app: its key, the thumbnails' contents and the panel's selection
@@ -233,7 +246,7 @@ fn row_facts<T: LayerTree>(
     selection: &LayerSelection<T::Id>,
 ) -> RowFacts {
     let id = key.layer();
-    let active = selection.active.as_ref() == Some(id);
+    let active = is_active(selection, key);
     let sub = match key {
         LayerRowKey::Effects(_, index) | LayerRowKey::Filters(_, index) => {
             let group = if matches!(key, LayerRowKey::Effects(..)) { SubRowGroup::Effects } else { SubRowGroup::SmartFilters };
@@ -258,7 +271,6 @@ fn row_facts<T: LayerTree>(
     RowFacts {
         info: tree.info(id),
         sub,
-        active,
         target: if active { selection.target } else { crate::ui::tree::LayerPart::Pixels },
         hovered: tree.hovered().as_ref() == Some(id),
         effects_open: tree.effects_open(id),

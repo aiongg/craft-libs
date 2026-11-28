@@ -14,8 +14,10 @@
 //! - **Row facts.** What the collection knows of a row (its flags, its place in the set, its cells'
 //!   columns, a held press) lives in one cell per row, which the row's run reads (tracked). The
 //!   collection writes a cell only when the row's facts change, so a selection change runs the
-//!   rows whose facts moved and keeps the others. Hover is never a row fact: a row reads its own
-//!   `Hovered` fact in paint, so a hover swaps that row's paint variant and runs nothing.
+//!   rows whose facts moved and keeps the others. On the model a row's selected and lead facts are
+//!   paint facts of its item (contract-rt 8): a pick repaints the rows that flip and runs none.
+//!   Hover is never a row fact: a row reads its own `Hovered` fact in paint, so a hover swaps that
+//!   row's paint variant and runs nothing.
 //! - **Member rows** (`MEMBERS = true`) are parts of the collection's node. Its paint records one
 //!   sub-list per member row and pointer look the row's paint read; ui-rt's paint shows each row's
 //!   sub-list for the look of that row's part, so a hover over a member row repaints the
@@ -430,7 +432,7 @@ pub(crate) fn member_lists(
             _ => Pointer::Rest,
         };
         let parts = over && (row.varies.part_hover || row.varies.part_press);
-        let at = craft_ui_rt::Pointed { node, hovered: hovered.filter(|_| parts), pressed: pressed_part.filter(|_| parts) };
+        let at = craft_ui_rt::Pointed { node, hovered: hovered.filter(|_| parts), pressed: pressed_part.filter(|_| parts), facts: 0 };
         (&row.list, at)
     })
 }

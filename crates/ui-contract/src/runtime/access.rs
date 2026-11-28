@@ -225,6 +225,8 @@ pub struct Access {
     pub(crate) role: Option<Role>,
     pub(crate) name: Name,
     pub(crate) description: Option<String>,
+    /// Text the description gains while a paint fact holds (`Access::describe_while`).
+    pub(crate) described_while: Option<(crate::contract::PaintFact, String)>,
     pub(crate) placeholder: Option<String>,
     pub(crate) value: Option<String>,
     pub(crate) unit: Option<String>,
@@ -266,6 +268,13 @@ impl Access {
     /// A description, over the bound command's hint and the tooltip.
     pub fn description(&mut self, text: impl Into<String>) -> &mut Self {
         self.description = Some(text.into());
+        self
+    }
+
+    /// Adds `text` to the description while `fact` holds: the access tree reads the fact as the node's paint does, so
+    /// a write that flips it updates the node's description and runs nothing (the active layer's targeted part).
+    pub fn describe_while(&mut self, fact: crate::contract::PaintFact, text: impl Into<String>) -> &mut Self {
+        self.described_while = Some((fact, text.into()));
         self
     }
 

@@ -1114,10 +1114,17 @@ pub(crate) fn run_shaped<C: Component>(
     let open = facts.overlays && cxx.core.popups.any_open();
     let host = RunHost::shared(&build, run_flow(id, rect.min, place.room, tokens.clone(), None), context.clone(), begun.env.clone());
     let at = Pointing { origin: rect.min, clip: Rect::EVERYTHING, now: host.cx().interaction(node) };
-    let Recorded { painted, values, read, children } = record_paint(&mut component, &mut cxx, &host, begun, (own, &kept.parts), open, &*hooks, at);
-    // Pointer reads its state-keyed values could not hold (a branch on hover, arithmetic on a colour): the node
-    // reruns when such a fact flips.
+    let Recorded { painted, values, read, children, facts } =
+        record_paint(&mut component, &mut cxx, &host, begun, (own, &kept.parts), open, &*hooks, at);
+    // Pointer reads and paint facts its state-keyed values could not hold (a branch on hover, arithmetic on a colour):
+    // the node reruns when such a fact flips.
     let mut cx = host.cx();
+    for (at, (fact, _)) in facts.iter().enumerate() {
+        if read.facts >> at & 1 == 1 {
+            fact.read(&mut *cx);
+        }
+    }
+    kept.facts = facts;
     if read.hover {
         cx.read_interaction(node, InteractFact::Hovered);
     }
@@ -1173,8 +1180,10 @@ pub(crate) fn run_shaped<C: Component>(
         (Some(built), Some(facts)) => crate::runtime::access::text::write(built, facts, build.borrow().node(), rect.min),
         _ => Vec::new(),
     };
-    let (access, subs, claimed) = built.map_or((None, Vec::new(), Vec::new()), |b| (Some(b.node), b.subs, b.claimed));
+    let (access, subs, claimed, described_while) =
+        built.map_or((None, Vec::new(), Vec::new(), None), |b| (Some(b.node), b.subs, b.claimed, b.described_while));
     kept.access = access;
+    kept.access_described_while = described_while;
     kept.access_subs = subs;
     kept.access_claimed = claimed;
     // The node stands for the control folded into it: the control's focus and the requests aimed at the node.
@@ -1366,6 +1375,7 @@ pub(crate) fn run_member<I: Component>(
         aligns: Vec::new(),
         menu_open: false,
         toggle_nodes: Vec::new(),
+        paint_flags: Vec::new(),
     }));
     core.parted = true;
     core.faded = begun.facts.faded && !run.enabled;
@@ -1779,23 +1789,26 @@ fn reach_painted<C: Component>(
     core.faded = begun.facts.faded && !resolved.enabled;
     let mut cxx = Cx { core: &mut core, style: &*begun.style, shown: value, mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
     let host = RunHost::new(cx, run_flow(id, rect.min, kept.place.room, tokens.clone(), None), context, begun.env.clone());
-    let (children, _) = crate::style::pointer_reads(|| {
-        steps::state(component, &mut cxx, false, look, takes_press, begun.env.ink);
-        let canvas = Canvas::new(&host, rect.min, Rect::EVERYTHING);
-        let fade = steps::fade(&canvas, &begun.env, cxx.core);
-        let mut lent: &RunHost<'_, '_, '_> = &host;
-        host.cx().count_paint();
-        let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, look);
-        component.paint(&mut pui, &cxx);
-        let mut children = pui.children.take();
-        drop(pui);
-        let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, look);
-        component.paint_over(&mut pui, &cxx);
-        children.extend(pui.children.take());
-        drop(pui);
-        steps::unfade(&canvas, cxx.core, fade);
-        drop(canvas.finish());
-        children
+    let facts = node_facts(cxx.core.row.as_deref(), &kept.facts, host.cx().runtime().store());
+    let ((children, _), _) = crate::style::with_facts(facts, || {
+        crate::style::pointer_reads(|| {
+            steps::state(component, &mut cxx, false, look, takes_press, begun.env.ink);
+            let canvas = Canvas::new(&host, rect.min, Rect::EVERYTHING);
+            let fade = steps::fade(&canvas, &begun.env, cxx.core);
+            let mut lent: &RunHost<'_, '_, '_> = &host;
+            host.cx().count_paint();
+            let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, look);
+            component.paint(&mut pui, &cxx);
+            let mut children = pui.children.take();
+            drop(pui);
+            let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, look);
+            component.paint_over(&mut pui, &cxx);
+            children.extend(pui.children.take());
+            drop(pui);
+            steps::unfade(&canvas, cxx.core, fade);
+            drop(canvas.finish());
+            children
+        })
     });
     drop(host);
     drop(cxx);
@@ -1837,37 +1850,40 @@ fn record_paint<C: Component>(
     } else {
         Pointer::Rest
     };
-    let ((content, overlay, children), mut read) = crate::style::pointer_reads(|| {
-        steps::state(component, cxx, open, current, takes_press, begun.env.ink);
-        cxx.core.paint.borrow_mut().slots = 0;
-        let canvas = Canvas::new(host, at.origin, at.clip);
-        let fade = steps::fade(&canvas, &begun.env, cxx.core);
-        if let Some(items) = steps::surface_items(&begun.env, cxx.core, &*begun.style, scale) {
-            canvas.extend(items);
-        }
-        steps::paint_part_layers(&canvas, &begun.env, cxx.core);
-        let mut lent: &RunHost<'_, '_, '_> = host;
-        host.cx().count_paint();
-        let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, current);
-        // What lies under the shape's content (a collection's surface), then the component's paint.
-        hooks.paint(component, &mut pui, cxx.core.rect);
-        component.paint(&mut pui, cxx);
-        let mut children = pui.children.take();
-        drop(pui);
-        component.content_env(cxx, &mut values);
-        let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, current);
-        component.paint_over(&mut pui, cxx);
-        children.extend(pui.children.take());
-        // Where a drop of the drag over the node would land, over its content and children.
-        if let Some(mark) = cxx.core.run.drop_mark.get() {
-            let preview = cxx.core.run.drag_over.as_ref().map(|(data, ..)| super::drag::preview_of(data)).unwrap_or_default();
-            let draw = pui.draw();
-            canvas.over(|| crate::contract::ghost::record_drop_mark(&draw, &canvas, &begun.env.tokens, &cxx.core.env, mark, &preview));
-        }
-        drop(pui);
-        steps::unfade(&canvas, cxx.core, fade);
-        let (content, overlay) = canvas.finish();
-        (content, overlay, children)
+    let facts = node_facts(cxx.core.row.as_deref(), &[], host.cx().runtime().store());
+    let (((content, overlay, children), mut read), facts) = crate::style::with_facts(facts, || {
+        crate::style::pointer_reads(|| {
+            steps::state(component, cxx, open, current, takes_press, begun.env.ink);
+            cxx.core.paint.borrow_mut().slots = 0;
+            let canvas = Canvas::new(host, at.origin, at.clip);
+            let fade = steps::fade(&canvas, &begun.env, cxx.core);
+            if let Some(items) = steps::surface_items(&begun.env, cxx.core, &*begun.style, scale) {
+                canvas.extend(items);
+            }
+            steps::paint_part_layers(&canvas, &begun.env, cxx.core);
+            let mut lent: &RunHost<'_, '_, '_> = host;
+            host.cx().count_paint();
+            let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, current);
+            // What lies under the shape's content (a collection's surface), then the component's paint.
+            hooks.paint(component, &mut pui, cxx.core.rect);
+            component.paint(&mut pui, cxx);
+            let mut children = pui.children.take();
+            drop(pui);
+            component.content_env(cxx, &mut values);
+            let mut pui = paint_ui(&mut lent, &canvas, &begun.env, cxx.core, &*begun.style, current);
+            component.paint_over(&mut pui, cxx);
+            children.extend(pui.children.take());
+            // Where a drop of the drag over the node would land, over its content and children.
+            if let Some(mark) = cxx.core.run.drop_mark.get() {
+                let preview = cxx.core.run.drag_over.as_ref().map(|(data, ..)| super::drag::preview_of(data)).unwrap_or_default();
+                let draw = pui.draw();
+                canvas.over(|| crate::contract::ghost::record_drop_mark(&draw, &canvas, &begun.env.tokens, &cxx.core.env, mark, &preview));
+            }
+            drop(pui);
+            steps::unfade(&canvas, cxx.core, fade);
+            let (content, overlay) = canvas.finish();
+            (content, overlay, children)
+        })
     });
     // A look with a focus entry: the node reruns when focus or its visibility flips.
     if read.focus {
@@ -1877,16 +1893,38 @@ fn record_paint<C: Component>(
         (read.hover, read.press, read.part) = (false, false, false);
     }
     read.press &= takes_press;
-    Recorded { painted: Painted::new(content, overlay, takes_press), values, read, children }
+    let facts = facts.into_iter().map(|fact| (fact.fact, fact.flag)).collect();
+    Recorded { painted: Painted::new(content, overlay, takes_press), values, read, children, facts }
+}
+
+/// The paint facts a node's looks start recording with, each with its value now: the flags its row facts give as
+/// facts (`ItemFacts::paint_flags`), then the facts its last paint added (`held`), so a paint run again on the settled
+/// `Cx` numbers them as the run did.
+fn node_facts(
+    row: Option<&crate::runtime::env::ItemFacts>,
+    held: &[(crate::contract::PaintFact, Option<crate::style::Flags>)],
+    store: &craft_ui_rt::Store,
+) -> Vec<crate::style::NodeFact> {
+    let flags = row.map_or(&[][..], |row| &row.paint_flags[..]);
+    let mut facts: Vec<crate::style::NodeFact> = flags
+        .iter()
+        .take(crate::style::MAX_FLAG_FACTS)
+        .map(|(flag, fact)| crate::style::NodeFact { fact: fact.clone(), flag: Some(*flag), now: fact.peek(store) })
+        .collect();
+    for (fact, _) in held.iter().skip(facts.len()) {
+        facts.push(crate::style::NodeFact { fact: fact.clone(), flag: None, now: fact.peek(store) });
+    }
+    facts
 }
 
 /// What `record_paint` recorded: the paint, the app values the content takes, the pointer reads that become build
-/// reads, and the children the paint showed.
+/// reads, the children the paint showed, and the paint facts its looks are keyed by (bit i is fact i).
 struct Recorded {
     painted: Painted,
     values: AppValues,
     read: crate::style::PointerReads,
     children: Vec<Shown>,
+    facts: Vec<(crate::contract::PaintFact, Option<crate::style::Flags>)>,
 }
 
 /// Where a run records its looks: the canvas origin (the node's top left) and clip, and the pointer state of
@@ -2009,7 +2047,7 @@ fn part_results(
 
 /// The pointer look the part with ui-rt id `id` shows now, given its node's hovered and pressed parts.
 fn look_now(id: u64, hovered: Option<u64>, pressed: Option<u64>) -> Pointer {
-    craft_ui_rt::Pointed { node: Pointer::Rest, hovered, pressed }.look_of(craft_ui_rt::LookOf::Part(id))
+    craft_ui_rt::Pointed { node: Pointer::Rest, hovered, pressed, facts: 0 }.look_of(craft_ui_rt::LookOf::Part(id))
 }
 
 fn drag_delta(phase: PressPhase) -> Vec2 {
