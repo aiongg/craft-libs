@@ -232,20 +232,21 @@ fn hovering_a_rows_eye_repaints_the_row_and_runs_nothing() {
 }
 
 #[test]
-fn a_select_runs_the_same_nodes_at_any_length_and_no_row() {
+fn a_select_runs_the_same_nodes_at_any_length_and_rows_only_to_record_looks() {
     let mut first = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let _ = take_row_runs();
-        let selects = press_report(&mut h, "Layer 3");
+        let (selects, selects_up) = press_report(&mut h, "Layer 3");
         let selected = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
-        let moves = press_report(&mut h, "Layer 5");
+        let (moves, moves_up) = press_report(&mut h, "Layer 5");
         let moved = take_row_runs();
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
         // A press on a row outside the selection moves the lead and its release picks the row: the rows read their
-        // selected, lead and active facts in paint, so neither runs a row.
-        assert!(selected.is_empty() && moved.is_empty(), "N={n}: a select runs no row: {selected:?} then {moved:?}");
+        // selected, lead and active facts in paint, so neither runs a row but to record a look it had not shown.
+        rows_only_record_looks(n, "the select", &selected, &[selects, selects_up]);
+        rows_only_record_looks(n, "the move", &moved, &[moves, moves_up]);
         // The first select also moves the footer's facts (Delete and the mask button enable); a move keeps them, so its
         // press runs nothing and repaints the two rows the lead leaves and takes.
         assert_eq!((moves.frame.runs, moves.frame.painted), (0, 2), "N={n}: a move's press repaints its two rows alone: {moves:?}");
@@ -254,27 +255,38 @@ fn a_select_runs_the_same_nodes_at_any_length_and_no_row() {
     assert_eq!(first[0], first[1], "a select runs the same nodes at 20 and 600 layers (the band, not the list, is built)");
 }
 
-/// The press of a click on the row `label`, after the pointer came to rest over it: the press picks the row.
-fn press_report(h: &mut Harness<App>, label: &str) -> StepReport {
+/// The press and the release of a click on the row `label`, after the pointer came to rest over it: the press picks
+/// the row.
+fn press_report(h: &mut Harness<App>, label: &str) -> (StepReport, StepReport) {
     let target = row(h, label);
     h.hover(&target);
     h.press(&target);
     let pressed = h.last_report();
     h.release(&target);
-    pressed
+    (pressed, h.last_report())
 }
 
-/// The rows that ran in a click on the row `label` (press and release), after the pointer came to rest over it.
-fn click_runs(h: &mut Harness<App>, label: &str) -> Vec<u64> {
+/// The rows that ran in a click on the row `label` (press and release), after the pointer came to rest over it, and
+/// the press's and the release's reports.
+fn click_runs(h: &mut Harness<App>, label: &str) -> (Vec<u64>, [StepReport; 2]) {
     let target = row(h, label);
     h.hover(&target);
     let _ = take_row_runs();
-    h.click(&target);
-    take_row_runs()
+    h.press(&target);
+    let pressed = h.last_report();
+    h.release(&target);
+    (take_row_runs(), [pressed, h.last_report()])
+}
+
+/// A row runs in a select only to record a look of its paint facts it had not shown (contract-rt 8): each row that ran
+/// in `reports`' frames recorded one look, on the row's own node (the nodes inside it read no row facts).
+fn rows_only_record_looks(n: impl std::fmt::Display, what: &str, runs: &[u64], reports: &[StepReport]) {
+    let looks: u32 = reports.iter().map(|report| report.frame.looks).sum();
+    assert_eq!(runs.len(), looks as usize, "N={n}: {what} runs a row only to record a look: {runs:?}, {reports:?}");
 }
 
 #[test]
-fn a_rename_runs_the_renamed_row_alone_and_a_select_runs_no_row() {
+fn a_rename_runs_the_renamed_row_alone_and_a_select_runs_rows_only_to_record_looks() {
     for n in [20, 600] {
         let mut h = panel(n);
         let _ = take_row_runs();
@@ -285,12 +297,12 @@ fn a_rename_runs_the_renamed_row_alone_and_a_select_runs_no_row() {
         assert_eq!(renamed, vec![layer(7)], "N={n}: a rename runs the renamed layer's row alone");
         // A press on a row outside the selection moves the lead and picks the row at the release: the rows' paint
         // reads both, so no row runs.
-        let first = click_runs(&mut h, "Layer 3");
+        let (first, reports) = click_runs(&mut h, "Layer 3");
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
-        assert!(first.is_empty(), "N={n}: the select runs no row: {first:?}");
-        let second = click_runs(&mut h, "Layer 5");
+        rows_only_record_looks(n, "the select", &first, &reports);
+        let (second, reports) = click_runs(&mut h, "Layer 5");
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the click moves the selection to Layer 5");
-        assert!(second.is_empty(), "N={n}: the move runs no row: {second:?}");
+        rows_only_record_looks(n, "the move", &second, &reports);
     }
 }
 
@@ -308,8 +320,13 @@ fn a_select_repaints_the_two_rows_that_flip_and_runs_no_list_content() {
         let runs = take_row_runs();
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(5), "N={n}: the press selects Layer 5");
-        assert_eq!((pressed.frame.restarts, pressed.frame.painted), (0, 2), "N={n}: the rows of Layers 3 and 5 repaint alone: {pressed:?}");
-        assert!(runs.is_empty(), "N={n}: no row closure runs: {runs:?}");
+        // A row restarts only to record a look it had not shown (Layer 5's lead).
+        assert_eq!(
+            (pressed.frame.restarts, pressed.frame.painted),
+            (pressed.frame.looks, 2),
+            "N={n}: the rows of Layers 3 and 5 repaint alone: {pressed:?}"
+        );
+        rows_only_record_looks(n, "the press", &runs, &[pressed]);
         assert_eq!(pressed.frame.band_rows, 0, "N={n}: the list's content does not run: {pressed:?}");
     }
 }
@@ -630,9 +647,9 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
 }
 
 #[test]
-fn a_selecting_press_builds_nothing_and_repaints_the_row_it_selects() {
+fn a_selecting_press_builds_only_to_record_a_look_and_repaints_the_row_it_selects() {
     // Nothing is selected yet: the press moves the lead to Layer 3 at event time, which the row's paint reads: the
-    // frame repaints that row and builds nothing; the release picks it.
+    // frame repaints that row and builds only to record its lead look; the release picks it.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -642,8 +659,10 @@ fn a_selecting_press_builds_nothing_and_repaints_the_row_it_selects() {
         h.press(&target);
         let pressed = h.last_report();
         let built = take_row_runs();
-        assert_eq!((pressed.frame.rounds, pressed.frame.painted), (0, 1), "N={n}: a selecting press repaints its row alone: {pressed:?}");
-        assert!(built.is_empty(), "N={n}: no row runs: {built:?}");
+        // It builds only to record the row's lead look, the first time the row shows it.
+        let recording = u32::from(pressed.frame.looks > 0);
+        assert_eq!((pressed.frame.rounds, pressed.frame.painted), (recording, 1), "N={n}: a selecting press repaints its row alone: {pressed:?}");
+        rows_only_record_looks(n, "the press", &built, &[pressed]);
         rounds.push(pressed.frame.rounds);
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
@@ -652,9 +671,10 @@ fn a_selecting_press_builds_nothing_and_repaints_the_row_it_selects() {
 }
 
 #[test]
-fn a_selecting_press_builds_nothing_and_repaints_the_rows_whose_lead_flipped() {
+fn a_selecting_press_builds_only_to_record_a_look_and_repaints_the_rows_whose_lead_flipped() {
     // The list's instance moves the lead at event time from the selected row to the pressed one, which the two rows'
-    // paint reads: the frame repaints them and builds nothing. The release picks the pressed row.
+    // paint reads: the frame repaints them and builds only to record a look one shows for the first time. The release
+    // picks the pressed row.
     let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -666,13 +686,15 @@ fn a_selecting_press_builds_nothing_and_repaints_the_rows_whose_lead_flipped() {
         h.press(&target);
         let pressed = h.last_report();
         let built = take_row_runs();
+        // It builds only to record a look a row shows for the first time.
+        let recording = u32::from(pressed.frame.looks > 0);
         assert_eq!(
             (pressed.frame.rounds, pressed.frame.painted),
-            (0, 2),
+            (recording, 2),
             "N={n}: a selecting press repaints the rows the lead leaves and takes: {pressed:?}"
         );
         rounds.push(pressed.frame.rounds);
-        assert!(built.is_empty(), "N={n}: no row runs: {built:?}");
+        rows_only_record_looks(n, "the press", &built, &[pressed]);
         h.release(&target);
         assert_eq!(h.state().doc.selection.active, Some(3), "N={n}: the click selects Layer 3");
     }
@@ -1113,15 +1135,18 @@ fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
 
 /// The rows that ran in a click on the row `label` with `mods` held, the pointer's move onto it included: the move is
 /// the step that brings the modifier change.
-fn modified_click_runs(h: &mut Harness<App>, label: &str, mods: Mods) -> Vec<u64> {
+fn modified_click_runs(h: &mut Harness<App>, label: &str, mods: Mods) -> (Vec<u64>, [StepReport; 2]) {
     let target = row(h, label);
     let _ = take_row_runs();
     h.hold(mods);
-    h.click(&target);
+    h.press(&target);
+    let pressed = h.last_report();
+    h.release(&target);
+    let released = h.last_report();
     h.hold(Mods::NONE);
     let mut runs = take_row_runs();
     runs.sort_unstable();
-    runs
+    (runs, [pressed, released])
 }
 
 fn selected(h: &Harness<App>) -> Vec<u32> {
@@ -1153,21 +1178,21 @@ fn a_modifier_change_over_the_list_runs_no_row_and_moves_the_thumbnails_cursor()
 }
 
 #[test]
-fn a_shift_click_a_cmd_click_and_a_plain_click_run_no_row() {
+fn a_shift_click_a_cmd_click_and_a_plain_click_run_rows_only_to_record_looks() {
     let mut counts = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let first = row(&h, "Layer 3");
         h.click(&first);
-        let shift = modified_click_runs(&mut h, "Layer 6", Mods::SHIFT);
+        let (shift, reports) = modified_click_runs(&mut h, "Layer 6", Mods::SHIFT);
         assert_eq!(selected(&h), vec![3, 4, 5, 6], "N={n}: Shift extends the selection from Layer 3 to Layer 6");
-        assert!(shift.is_empty(), "N={n}: the Shift click runs no row: {shift:?}");
-        let cmd = modified_click_runs(&mut h, "Layer 8", Mods::CMD);
+        rows_only_record_looks(n, "the Shift click", &shift, &reports);
+        let (cmd, reports) = modified_click_runs(&mut h, "Layer 8", Mods::CMD);
         assert_eq!(selected(&h), vec![3, 4, 5, 6, 8], "N={n}: Cmd adds Layer 8");
-        assert!(cmd.is_empty(), "N={n}: the Cmd click runs no row: {cmd:?}");
-        let plain = modified_click_runs(&mut h, "Layer 10", Mods::NONE);
+        rows_only_record_looks(n, "the Cmd click", &cmd, &reports);
+        let (plain, reports) = modified_click_runs(&mut h, "Layer 10", Mods::NONE);
         assert_eq!(selected(&h), vec![10], "N={n}: a plain click selects Layer 10 alone");
-        assert!(plain.is_empty(), "N={n}: the plain click runs no row: {plain:?}");
+        rows_only_record_looks(n, "the plain click", &plain, &reports);
         counts.push((shift, cmd, plain));
     }
     assert_eq!(counts[0], counts[1], "the clicks run the same rows the same number of times at 20 and 600 layers");
@@ -1619,9 +1644,11 @@ fn with_facts_per_layer_a_select_evaluates_the_same_memos_at_any_length() {
 
 #[test]
 fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after() {
-    // A row records the look its paint facts show at its run. The first select of Layer 5 flips it to a look it has
-    // not kept: that look is recorded alone in the press's build (its row view reaches it; the row's component does not
-    // run), and Layer 3's unselected look replays. Selecting Layer 3 and then Layer 5 again records nothing.
+    // A row records the look its paint facts show at its run. The first select of Layer 5 flips it to two looks it has
+    // not kept, the lead at the press and the selection at the release: each is recorded alone in that frame's build
+    // (its row view reaches it; the row's component does not run, and the row's own node is the only one that records),
+    // and Layer 3's unselected look replays. Once Layers 3 and 5 have shown every look selecting them in turn flips them
+    // to, selecting them again records nothing.
     let mut recorded = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
@@ -1633,19 +1660,21 @@ fn a_fact_flip_to_a_look_not_kept_records_that_look_alone_and_replays_it_after()
         h.press(&target);
         let pressed = h.last_report();
         h.release(&target);
-        assert_eq!(take_row_runs(), vec![layer(5)], "N={n}: the first select reaches Layer 5's row view alone");
-        assert_eq!((pressed.frame.looks, pressed.frame.band_rows), (1, 0), "N={n}: one look recorded, no list content");
+        let released = h.last_report();
+        assert_eq!(take_row_runs(), vec![layer(5), layer(5)], "N={n}: the first select reaches Layer 5's row view once per look");
+        for report in [&pressed, &released] {
+            assert_eq!((report.frame.looks, report.frame.band_rows), (1, 0), "N={n}: one look recorded, no list content: {report:?}");
+        }
         assert_eq!(reported_selection(&h), document_selection(&h), "N={n}: the access tree follows the select");
-        for label in ["Layer 3", "Layer 5"] {
-            let target = row(&h, label);
-            h.hover(&target);
-            let _ = take_row_runs();
-            h.press(&target);
-            let pressed = h.last_report();
-            h.release(&target);
-            let released = h.last_report();
-            assert!(take_row_runs().is_empty(), "N={n}: selecting {label} again runs no row");
-            assert_eq!((pressed.frame.looks, released.frame.looks), (0, 0), "N={n}: selecting {label} again replays kept looks");
+        for pass in 0..2 {
+            for label in ["Layer 3", "Layer 5"] {
+                let (runs, [pressed, released]) = click_runs(&mut h, label);
+                assert_eq!(reported_selection(&h), document_selection(&h), "N={n}: the access tree follows {label}");
+                if pass == 1 {
+                    assert!(runs.is_empty(), "N={n}: selecting {label} again runs no row: {runs:?}");
+                    assert_eq!((pressed.frame.looks, released.frame.looks), (0, 0), "N={n}: selecting {label} again replays kept looks");
+                }
+            }
         }
         recorded.push((pressed.frame.painted, pressed.frame.runs, pressed.frame.restarts));
     }

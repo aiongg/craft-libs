@@ -374,7 +374,9 @@ pub(crate) fn show_shaped<C: Component>(
             if let Some(row) = row {
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
-            let kept_outputs = holds(kept, key, state) && !given_moved;
+            // A shape records a look by running: its paint draws from what its run's steps 4 to 11 set up (a
+            // collection's rows and marquee), which a look recorded alone on the kept node would not have.
+            let kept_outputs = holds(kept, key, state) && !given_moved && !(shaped && state.look);
             if kept_outputs {
                 cx.count_kept();
             }
@@ -394,10 +396,6 @@ pub(crate) fn show_shaped<C: Component>(
                 {
                     let rect = place_in(flow, Some(cx.node()), at, size);
                     crate::layout::replay(&context, &kept.column_reports);
-                    if state.look {
-                        let shown = (value.value.clone(), value.mixed);
-                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown, &*hooks);
-                    }
                     cx.keep_children();
                     return keep_shaped(component, kept, cx, rect, &begun, value, context, hooks);
                 }
@@ -426,7 +424,7 @@ pub(crate) fn show_shaped<C: Component>(
                     crate::layout::replay(&context, &kept.column_reports);
                     if state.look {
                         let shown = (value.value.clone(), value.mixed);
-                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown, &*hooks);
+                        record_look(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
                     }
                     if shaped {
                         // The shape's content reconciles its children itself; its kept hooks stay.
@@ -441,6 +439,9 @@ pub(crate) fn show_shaped<C: Component>(
                             reach_painted(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone(), shown);
                         }
                         reach_layers(&mut component, kept, cx, rect, &begun, &flow.tokens, context.clone());
+                    } else if state.look {
+                        // The look's paint reconciled the children it shows; the layer children stay.
+                        cx.keep_unreached();
                     } else {
                         cx.keep_children();
                     }
@@ -1832,8 +1833,9 @@ fn reach_painted<C: Component>(
 
 /// A kept node with `LOOK`: a paint fact flipped to a combination none of its kept looks covers (contract-rt 8). Steps
 /// 12 and 13 run once on the node's settled `Cx`, in the current pointer state, with the facts numbered as its kept
-/// looks number them, and the look joins the kept ones; nothing else of the node runs. When the paint shows other
-/// children than the run's, or reads a paint fact its looks did not, the node runs in a later round of this frame.
+/// looks number them, and the look joins the kept ones; nothing else of the node runs. The paint reconciles the
+/// children it shows. When it shows other children than the run's, or reads a paint fact its looks did not, the node
+/// runs in a later round of this frame. A shape (a collection, a container) records a look by running instead.
 #[allow(clippy::too_many_arguments)]
 fn record_look<C: Component>(
     component: &mut C,
@@ -1844,7 +1846,6 @@ fn record_look<C: Component>(
     tokens: &Arc<Tokens>,
     context: Context,
     (value, mixed): (Option<Arc<ValueOf<C>>>, bool),
-    hooks: &dyn ShapeHooks<C>,
 ) {
     let node = cx.node();
     let id = kept.id;
@@ -1862,7 +1863,7 @@ fn record_look<C: Component>(
     host.cx().count_look();
     let at = Pointing { origin: rect.min, clip: Rect::EVERYTHING, now: interact };
     let Recorded { look, read, children, facts, now, .. } =
-        record_paint(component, &mut cxx, &host, begun, (kept.sense, &kept.parts), open, hooks, at, &kept.facts);
+        record_paint(component, &mut cxx, &host, begun, (kept.sense, &kept.parts), open, &NoShape, at, &kept.facts);
     drop(host);
     drop(cxx);
     if children != kept.shown || facts.len() != kept.facts.len() {
