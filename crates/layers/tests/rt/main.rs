@@ -240,7 +240,7 @@ fn an_edit_visits_each_band_row_once_and_calls_the_item_fn_only_for_the_row_whos
         let _ = row(&h, "Renamed");
         assert!(!visits.is_empty() && visits.iter().all(|(_, times)| *times == 1), "N={n}: each band row is visited once: {visits:?}");
         assert_eq!(built.len(), 1, "N={n}: the item fn builds the renamed row alone: {built:?}");
-        assert!(measured.iter().all(|(id, _)| *id == built[0].0), "N={n}: only the renamed row is built to be measured: {measured:?}");
+        assert!(measured.is_empty(), "N={n}: no row is built only to be measured (rows take their kind's extent): {measured:?}");
         visited.push(visits.len());
     }
     assert_eq!(visited[0], 20, "an edit visits each of 20 layers' rows: {visited:?}");

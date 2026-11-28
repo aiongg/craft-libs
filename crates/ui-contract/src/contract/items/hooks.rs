@@ -1052,6 +1052,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
             width,
             item,
             row: comp.items().row_height.of(scx),
+            extent: comp.items().row_extent,
             env: env.key.clone(),
         });
         // The layout of the last pass serves while what it was built from holds: no row is walked to build it again.

@@ -43,6 +43,8 @@ pub(super) struct Sizes {
     /// The room `space_above` adds: `space.gap.row`.
     pub(super) gap_row: f32,
     pub(super) label_line: f32,
+    /// The Body role's line height: a row whose role has a taller line is as tall as its content.
+    pub(super) body_line: f32,
     pub(super) detail_line: f32,
     /// The room a text cell keeps free at each side of its text.
     pub(super) cell_inset: f32,
@@ -75,6 +77,7 @@ impl Sizes {
             tight: tokens.space.gap.tight,
             gap_row: tokens.space.gap.row,
             label_line: tokens.typography.get(role).line_height,
+            body_line: tokens.typography.get(TypeRole::Body).line_height,
             detail_line: tokens.typography.get(TypeRole::Caption).line_height,
             cell_inset: control.pad_x,
             // A text row's wrapped cell keeps the room a text row has around its line.
@@ -101,6 +104,67 @@ impl Sizes {
         };
         if detail { base.max(self.label_line + self.detail_line + self.gap) } else { base }
     }
+
+    /// The height of a row with a thumbnail of `thumb` and, if `detail`, a detail line, and no part that sizes it to its
+    /// content: at least its label's line.
+    pub(super) fn kind_height(&self, thumb: ThumbSize, detail: bool) -> f32 {
+        self.height(thumb, detail).max(self.label_line)
+    }
+}
+
+/// What sets the height of a row in a list of one extent per row kind (`RowExtent::Kind`): its thumbnail size, whether
+/// it has a detail line, whether it is a sub-row (`ItemSource::sub_row`) and whether it is a separator. Its source
+/// reports it for each row as `ItemSource::row_kind` (`ListRowKind::kind`), and the list takes the row's height from
+/// it (`ListRowKind::extent`) without building the row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ListRowKind {
+    /// The thumbnail size the row shows (`ListRow::thumb`, `ListRow::thumb_picture`, `ListRow::thumb_height`).
+    pub thumb: ThumbSize,
+    /// The row has a detail line under its label (`ListRow::detail` on a row that is no heading).
+    pub detail: bool,
+    /// The row is a sub-row of the row above it.
+    pub sub_row: bool,
+    /// The row is a separator (`ListRow::separator`).
+    pub separator: bool,
+}
+
+impl ListRowKind {
+    const DETAIL: u32 = 1 << 2;
+    const SUB_ROW: u32 = 1 << 3;
+    const SEPARATOR: u32 = 1 << 4;
+
+    /// The kind as `ItemSource::row_kind` reports it.
+    pub const fn kind(self) -> u32 {
+        let thumb = match self.thumb {
+            ThumbSize::None => 0,
+            ThumbSize::Small => 1,
+            ThumbSize::Medium => 2,
+            ThumbSize::Large => 3,
+        };
+        thumb
+            | if self.detail { Self::DETAIL } else { 0 }
+            | if self.sub_row { Self::SUB_ROW } else { 0 }
+            | if self.separator { Self::SEPARATOR } else { 0 }
+    }
+
+    /// The kind `ItemSource::row_kind` reported as `kind`.
+    pub const fn of_kind(kind: u32) -> Self {
+        let thumb = match kind & 3 {
+            0 => ThumbSize::None,
+            1 => ThumbSize::Small,
+            2 => ThumbSize::Medium,
+            _ => ThumbSize::Large,
+        };
+        ListRowKind { thumb, detail: kind & Self::DETAIL != 0, sub_row: kind & Self::SUB_ROW != 0, separator: kind & Self::SEPARATOR != 0 }
+    }
+
+    /// The height of a row of this kind in rows `rows` tall under `cx`.
+    pub fn extent(self, cx: &StyleCx<'_>, rows: RowHeight) -> f32 {
+        if self.separator {
+            return crate::display::divider::SeparatorRule::of(cx).height(cx.scale.0);
+        }
+        Sizes::of(cx, TypeRole::Body, rows, self.sub_row).kind_height(self.thumb, self.detail)
+    }
 }
 
 pub(super) fn halign(align: ColumnAlign) -> HAlign {
@@ -111,10 +175,29 @@ pub(super) fn halign(align: ColumnAlign) -> HAlign {
 }
 
 impl ListRow<'_> {
-    /// The height of a control-high row with a thumbnail of `thumb` and, if `detail`, a detail line, for the item
-    /// layout of a list of such rows.
+    /// The height of a control-high row with a thumbnail of `thumb` and, if `detail`, a detail line: the extent of its
+    /// `ListRowKind`.
     pub fn row_height(cx: &StyleCx<'_>, thumb: ThumbSize, detail: bool) -> f32 {
-        Sizes::of(cx, TypeRole::Body, RowHeight::Control, false).height(thumb, detail)
+        ListRowKind { thumb, detail, ..ListRowKind::default() }.extent(cx, RowHeight::Control)
+    }
+
+    /// The first part of this row that sizes it to its content, which a row of a collection of one extent per kind
+    /// (`RowExtent::Kind`) must not use: that collection places its rows by kind and never measures them. A detail body
+    /// (`ItemCx::detail`) needs a measured row as well; the item context asserts that.
+    pub(super) fn content_sized_part(&self, sizes: &Sizes) -> Option<&'static str> {
+        [
+            (self.lines.is_some(), "lines"),
+            (self.progress.is_some(), "progress"),
+            (!self.below.is_empty(), "below"),
+            (self.document.is_some(), "document"),
+            (sizes.label_line > sizes.body_line, "a role taller than Body"),
+            (self.space_above, "space_above"),
+            (self.texts.iter().any(|cell| cell.wrap), "cell_lines"),
+            (self.spacer && !self.separator, "spacer"),
+            (self.thumbnails_only, "thumbnails_only"),
+        ]
+        .into_iter()
+        .find_map(|(used, part)| used.then_some(part))
     }
 
     /// Where this row's disclosure lies when it fills `rect` under `style`, with texts `text_width` wide: the rect at
@@ -628,6 +711,7 @@ pub fn placement_under_fixed_sizes(row: &ListRow<'_>, width: f32, rtl: bool) -> 
         tight: 2.0,
         gap_row: 0.0,
         label_line: 16.0,
+        body_line: 16.0,
         detail_line: 12.0,
         cell_inset: 6.0,
         cell_pad: 4.0,

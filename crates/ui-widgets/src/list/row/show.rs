@@ -9,8 +9,8 @@ use super::thumb::{RowThumb, target_at};
 use super::trailing::{HostedSize, TrailingFace, TrailingItem, TrailingPart, below_key, cell_key, field_key};
 use super::{HueTarget, ListRow, RowDragSpot, RowInk};
 use crate::contract::{
-    Access, Bind, Component, Cx, DragPreview, Focus as _, MeasureCx, Name, OpenChange, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowPressed,
-    Styled as _, WordSetCx as _,
+    Access, Bind, Component, Cx, DragPreview, Focus as _, MeasureCx, Name, OpenChange, PaintUi, PartsCx, Pointer as _, Props as _, Role, RowExtent,
+    RowPressed, Styled as _, WordSetCx as _,
 };
 use crate::controls::disclosure::Disclosure;
 use crate::display::Progress;
@@ -171,7 +171,7 @@ impl Component for ListRow<'_> {
         let height = if self.lines.is_some() || self.progress.is_some() || !self.below.is_empty() {
             height.max(text + sizes.gap)
         } else {
-            height.max(sizes.label_line)
+            sizes.kind_height(self.thumb, self.detail_line())
         };
         // A document label taller than the row's line makes the row its line's height with the room a row keeps around
         // a line of its own text.
@@ -339,6 +339,13 @@ impl Component for ListRow<'_> {
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        debug_assert!(
+            self.row_extent != Some(RowExtent::Kind) || self.content_sized_part(&cx.style.sizes).is_none(),
+            "the row {:?} uses {}, which sizes it to its content, in a collection of one extent per row kind: declare the \
+             collection `RowExtent::Content`",
+            cx.resolved.label,
+            self.content_sized_part(&cx.style.sizes).unwrap_or_default(),
+        );
         if self.spacer {
             return;
         }

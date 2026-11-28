@@ -4,7 +4,7 @@
 use super::rows;
 use super::{ItemsHooks, key_hash};
 use crate::contract::Ui;
-use crate::contract::collection::RowState;
+use crate::contract::collection::{RowExtent, RowState};
 use crate::contract::run::Measuring;
 use crate::contract::{Collection, Internal, ItemCx, Props, Show as _};
 use crate::primitives::Id;
@@ -251,7 +251,9 @@ impl<'s, 'r, C: Collection> ItemsHooks<'s, 'r, C> {
     /// bounded room, at the offset step 4 read. It repeats while measured rows bring other unmeasured rows into view;
     /// each row is measured at most once.
     pub(super) fn measure_ahead(&mut self, comp: &C, at: &Measuring<'_, '_>, id: Id, layout: &mut C::ItemLayout, (width, room): (f32, Vec2)) {
-        if self.source.is_empty() {
+        // Rows of one extent per kind are placed by their kind: only content-sized rows (`RowExtent::Content`) and a
+        // layout of auto widths are measured ahead.
+        if self.source.is_empty() || (comp.items().row_extent != RowExtent::Content && !layout.auto_widths()) {
             return;
         }
         let tolerance = measure_tolerance(at.with_ui(|ui| ui.pixels_per_point()));

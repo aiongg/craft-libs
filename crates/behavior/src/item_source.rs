@@ -134,6 +134,14 @@ pub trait ItemSource<K>: DisplayOrder<K> {
     fn row_version(&self, _at: usize) -> Option<u64> {
         None
     }
+
+    /// The kind of entry `at`'s row. In a collection whose rows take one extent per kind (`RowExtent::Kind`, the
+    /// default) every row of a kind is as tall as the collection says that kind is, so the collection places its rows
+    /// without building or measuring them. A change of any row's kind moves `revision`, which the collection's layout
+    /// is kept by. 0 for every row by default.
+    fn row_kind(&self, _at: usize) -> u32 {
+        0
+    }
 }
 
 /// `DisplayOrder` as the key-free outline the navigation core steps over.

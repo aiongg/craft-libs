@@ -193,9 +193,9 @@ impl<L> Default for LastLayout<L> {
 }
 
 /// What a collection's item layout is built from besides the component's own settings: the source's revision and
-/// rows stamp, the item count, the width, the largest item's measure and the row height in the env. While it holds,
-/// the layout of the last pass serves as it is (with the row sizes it took), and nothing walks every row; a source
-/// without a revision builds the layout every pass.
+/// rows stamp, the item count, the width, the largest item's measure, the row height in the env and where the row
+/// heights come from (`RowExtent`). While it holds, the layout of the last pass serves as it is (with the row sizes it
+/// took), and nothing walks every row; a source without a revision builds the layout every pass.
 #[derive(Clone, PartialEq)]
 struct LayoutStamp {
     revision: u64,
@@ -204,6 +204,7 @@ struct LayoutStamp {
     width: f32,
     item: Option<Vec2>,
     row: f32,
+    extent: super::RowExtent,
     env: crate::style::EnvKey,
 }
 

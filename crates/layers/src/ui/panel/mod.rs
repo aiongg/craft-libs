@@ -519,7 +519,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             .show(ui, |ui, stack| {
                 let filter = current.borrow().clone();
                 let plan = reveal_plan(tree, reveal.clone());
-                let rows = LayerRows::new(ui, tracked, &filter, &plan.opened(), RowReads::of(&cx));
+                let rows = LayerRows::new(ui, tracked, &filter, &plan.opened(), cx.options.thumbnail_size, RowReads::of(&cx));
                 let session = stack.memory::<Session<T::Id>>();
                 if let Some(layer) = rename.clone() {
                     start_rename(ui, list, layer);

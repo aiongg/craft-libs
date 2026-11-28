@@ -305,14 +305,19 @@ impl<K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'static> 
     }
 
     fn item_layout(&self, source: &dyn ItemSource<K>, width: f32, cx: &StyleCx<'_>) -> SpanLayout {
-        let layout = SpanLayout::sized(source, width, self.items.row_height.of(cx));
+        let layout = self.span_rows(source, width, cx);
         if self.tree { layout.tree() } else { layout }
+    }
+
+    /// A row of the kind `ListRowKind::of_kind(kind)` is as tall as that kind's rows are.
+    fn kind_extent(&self, kind: u32, cx: &StyleCx<'_>) -> f32 {
+        super::ListRowKind::of_kind(kind).extent(cx, self.items.row_height)
     }
 
     fn dress<'r>(&self, row: Self::Item<'r>, state: &RowState) -> Self::Item<'r> {
         // Under `Rule` every top-level group after the first is a divider row, not a titled one.
         let rule = self.group_heads == GroupHeads::Rule && row.group.is_some() && row.depth == Some(0) && !state.first;
-        let row = row.rows(self.items.row_height).sub_row(state).leaves(self.tree_leaves);
+        let row = row.rows(self.items.row_height).row_extent(self.items.row_extent).sub_row(state).leaves(self.tree_leaves);
         let row = if rule { row.rule_head() } else { row };
         let row = match self.document.clone() {
             Some(document) => row.document(document),
@@ -481,5 +486,9 @@ impl<K> ItemSource<K> for Filtered<'_, K> {
 
     fn row_version(&self, at: usize) -> Option<u64> {
         self.source.row_version(self.at[at])
+    }
+
+    fn row_kind(&self, at: usize) -> u32 {
+        self.source.row_kind(self.at[at])
     }
 }
