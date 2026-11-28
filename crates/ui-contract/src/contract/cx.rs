@@ -20,7 +20,7 @@ pub use access::Accessible;
 pub(crate) use access::apply_field_label;
 pub use body::BodyCx;
 pub(crate) use body::{BodyOwner, RegionShare};
-pub use context::{Activation, Cx, CxCore};
+pub use context::{Activation, ActivationRule, ButtonInstance, Cx, CxCore};
 pub(crate) use context::{RecordedText, RunIo, Under, UpdateText, child_env};
 pub use edit::Edit;
 pub(crate) use edit::gesture_key;

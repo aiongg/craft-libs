@@ -33,7 +33,7 @@ use crate::contract::overlay::{drive_toggles, note_activation, run_overlay};
 use crate::contract::paint_ui::{Shown, UiHost};
 use crate::contract::run::{Measuring, NoShape, ShapeHooks, ShowAt, TypeFacts, core_for, paint_ui};
 use crate::contract::steps::{self, MeasureIn, ValueStep};
-use crate::contract::{Activation, Common, Component, Cx, CxCore, Id, Internal, Meta, Resolved, TipFn, Validity, ValueOf};
+use crate::contract::{Activation, ActivationRule, Common, Component, Cx, CxCore, Id, Internal, Meta, Resolved, TipFn, Validity, ValueOf};
 use crate::primitives::{Canvas, FrameServices, PartResult, Services};
 use crate::runtime::access::{Role, fold};
 use crate::runtime::commands::{CommandBoard, FireSource, InboxCells, InboxIn, register_inboxes};
@@ -797,7 +797,8 @@ pub(crate) fn run_shaped<C: Component>(
         cxx.core.read_focused();
     }
     cxx.core.active = cxx.core.focus.part.filter(|part| cxx.core.results.contains_key(&(part.key, part.index)));
-    cxx.core.activation = delivery.activation.or_else(|| activation_of(&resolved, cxx.core.run.input, own));
+    cxx.core.activation_rule = ActivationRule::new(steps::takes_activation(&resolved), own.takes_press());
+    cxx.core.activation = delivery.activation.or_else(|| activation_of(cxx.core.activation_rule, cxx.core.run.input));
     hooks.sensed(&mut component, &mut cxx);
     // 8b the editor part takes the run's input in queue order.
     crate::contract::editor::run(&mut cxx, &mut parts.text, component.keys());
@@ -1157,7 +1158,8 @@ pub(crate) fn run_member<I: Component>(
     cxx.core.toggles = steps::toggles(&parts);
     cxx.core.value_parts = steps::declared_with(&parts, |extras| extras.value);
     cxx.core.state_layer_parts = steps::declared_with(&parts, |extras| extras.state_layer);
-    cxx.core.activation = activation_of(&resolved, &local, own);
+    cxx.core.activation_rule = ActivationRule::new(steps::takes_activation(&resolved), own.takes_press());
+    cxx.core.activation = activation_of(cxx.core.activation_rule, &local);
 
     // 9 update
     steps::update_inputs(cxx.core);
@@ -1382,22 +1384,9 @@ fn own_sense<C: Component>(component: &C, resolved: &Resolved<'_>) -> Sense {
     }
 }
 
-/// The activation of a run: a key or AccessKit activation, or a primary click; none for a component
-/// that takes none (read only, or no click sense).
-fn activation_of(resolved: &Resolved<'_>, input: &[NodeInput], sense: Sense) -> Option<Activation> {
-    if !steps::takes_activation(resolved) {
-        return None;
-    }
-    input.iter().rev().find_map(|i| match i {
-        NodeInput::Intent { intent: Intent::Activate, .. } => Some(Activation { by_key: true, mods: craft_keymap::Mods::NONE }),
-        NodeInput::Access(a) if a.action == accesskit::Action::Click && a.sub.is_none() => {
-            Some(Activation { by_key: true, mods: craft_keymap::Mods::NONE })
-        }
-        NodeInput::Pointer { gesture: Gesture::Up { click: true, .. }, button: PointerButton::Primary, part: 0, mods, .. } if sense.takes_press() => {
-            Some(Activation { by_key: false, mods: *mods })
-        }
-        _ => None,
-    })
+/// The activation of a run: the last input of its queue that activates by `rule`.
+fn activation_of(rule: ActivationRule, input: &[NodeInput]) -> Option<Activation> {
+    input.iter().rev().find_map(|i| rule.of(i))
 }
 
 /// Step 16's access node: the description, value words and access key from the resolved props,

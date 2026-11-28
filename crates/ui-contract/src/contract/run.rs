@@ -264,6 +264,7 @@ pub(crate) fn core_for<'a>(
         focus: Default::default(),
         lent: Default::default(),
         activation: None,
+        activation_rule: Default::default(),
         injected: None,
         keep_open: false,
         part_clicked: false,

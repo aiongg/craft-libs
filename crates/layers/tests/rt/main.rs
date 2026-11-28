@@ -263,6 +263,24 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 }
 
 #[test]
+fn a_footer_button_press_runs_nothing_and_its_click_adds_the_layer() {
+    // The button's instance takes the press as it arrives: the press look is its interaction cell, so the press runs
+    // no round. The release is the click, which reaches the button's `show()` as its delivery.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = h.get_by_label("New Layer");
+        h.press(&target);
+        let pressed = h.last_report();
+        assert_eq!(pressed.frame.rounds, 0, "N={n}: a press on New Layer runs no round: {pressed:?}");
+        assert_eq!(pressed.frame.runs, 0, "N={n}: a press on New Layer runs no node: {pressed:?}");
+        h.release(&target);
+        let released = h.last_report();
+        assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: the click adds one layer");
+        assert!(released.frame.rounds <= 2, "N={n}: the delivery and the panel's edit: {released:?}");
+    }
+}
+
+#[test]
 fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
     // The press runs the list once (it takes the press), which builds the band; the rounds after it mark only the
     // pressed row, which the panel's view reaches alone.

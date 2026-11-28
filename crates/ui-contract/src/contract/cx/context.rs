@@ -37,6 +37,81 @@ pub struct Activation {
     pub mods: craft_keymap::Mods,
 }
 
+/// What activates a component, as its last run resolved it. Step 8 reads the run's queued input with it, and a
+/// button's instance ([`ButtonInstance`]) reads each input with it as the event arrives, so both find the same
+/// activation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivationRule {
+    /// Enabled and not read only.
+    takes: bool,
+    /// The component's own sense takes presses: a primary click on its own shape activates it.
+    press: bool,
+}
+
+impl ActivationRule {
+    pub(crate) fn new(takes: bool, press: bool) -> ActivationRule {
+        ActivationRule { takes, press }
+    }
+
+    /// The activation `input` makes: `Intent::Activate`, an AccessKit click on the node itself, or a primary click on
+    /// its own shape; none for any other input or a component that takes no activation.
+    pub fn of(self, input: &NodeInput) -> Option<Activation> {
+        use craft_ui_rt::{Gesture, PointerButton};
+        if !self.takes {
+            return None;
+        }
+        match input {
+            NodeInput::Intent { intent: craft_behavior::Intent::Activate, .. } => Some(Activation { by_key: true, mods: craft_keymap::Mods::NONE }),
+            NodeInput::Access(a) if a.action == accesskit::Action::Click && a.sub.is_none() => {
+                Some(Activation { by_key: true, mods: craft_keymap::Mods::NONE })
+            }
+            NodeInput::Pointer { gesture: Gesture::Up { click: true, .. }, button: PointerButton::Primary, part: 0, mods, .. } if self.press => {
+                Some(Activation { by_key: false, mods: *mods })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The retained instance of a component whose input is only its activation (a button): it resolves each press and
+/// key at event time with the rule its last run left, so a press, and a release that is no click, run nothing, and a
+/// click or `Intent::Activate` reaches the next `show()` as its delivery's activation (`clicked()`, the bound
+/// command's fire) without running the component. Inputs that are not its own (secondary and middle presses, context
+/// clicks, drops) go to the run.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ButtonInstance {
+    /// The rule of the last run.
+    pub(crate) rule: ActivationRule,
+}
+
+impl crate::contract::Instance for ButtonInstance {
+    type Out = ();
+
+    fn handle(&mut self, input: &NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
+        use craft_ui_rt::PointerButton;
+        if let Some(activation) = self.rule.of(input) {
+            cx.activate(activation);
+            return crate::contract::Took::Yes;
+        }
+        match input {
+            // The press look is the node's interaction cell (paint only); a release that is no click, a drag of the
+            // press and its cancel change nothing.
+            NodeInput::Pointer { button: PointerButton::Primary, part: 0, .. } => crate::contract::Took::Yes,
+            _ => crate::contract::Took::No,
+        }
+    }
+}
+
+impl<C: Component> Cx<'_, C> {
+    /// Gives this component a [`ButtonInstance`] with this run's activation rule: from then on its presses, keys and
+    /// AccessKit clicks are resolved as they arrive, and `clicked()` and `activated()` hold on the `show()` that
+    /// delivers the activation. Call it from `update`.
+    pub fn button_instance(&mut self) {
+        let rule = self.core.activation_rule;
+        self.core.instance(ButtonInstance::default).rule = rule;
+    }
+}
+
 /// The text part's result of a pass as the core holds it: `Cx::text` reads the typed outcome, the response reads
 /// the rest without the value type.
 pub(crate) trait TextResult {
@@ -139,6 +214,8 @@ pub struct CxCore<'a> {
     /// The keys a session member borrowed from its arena root and the window this pass (`KeyUse::session`).
     pub(crate) lent: crate::runtime::keys::Lent,
     pub(crate) activation: Option<Activation>,
+    /// What activates the component, as step 8 resolved it this run.
+    pub(crate) activation_rule: ActivationRule,
     /// The activation `Cx::activate` injected this pass, which the pipeline runs as it runs a click.
     pub(crate) injected: Option<FireSource>,
     /// The activation leaves the layer chain open (`Cx::keep_open`).
