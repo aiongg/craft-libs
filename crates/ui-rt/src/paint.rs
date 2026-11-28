@@ -380,7 +380,10 @@ fn fill_slots(list: &mut DisplayList, kept: &[(u64, Arc<DisplayList>)], reserved
     if !list.items.iter().any(|item| matches!(item, Item::Slot(_))) {
         return;
     }
-    for item in std::mem::take(&mut list.items) {
+    let filled: usize = kept.iter().map(|(_, filled)| filled.items.len()).sum();
+    let room = list.items.len() + filled;
+    let items = std::mem::replace(&mut list.items, Vec::with_capacity(room));
+    for item in items {
         match item {
             Item::Slot(key) => {
                 reserved.push(key);

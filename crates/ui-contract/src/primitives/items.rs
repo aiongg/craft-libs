@@ -269,3 +269,35 @@ pub(crate) fn varied_facts(of: crate::style::LooksOf, same: impl Fn(usize, usize
     }
     facts
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A draw whose colour varies only by pointer look, kept over two paint facts (12 looks): each pointer look is
+    /// recorded once, and the item that varies is one `Item::Looks` keyed by no fact; the item that does not, one item.
+    #[test]
+    fn a_look_the_same_as_an_earlier_one_records_nothing_again() {
+        let of = crate::style::LooksOf { of: craft_ui_rt::LookOf::Node, facts: 0b101 };
+        let colors = [Color32::RED, Color32::GREEN, Color32::BLUE];
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(8.0));
+        let mut emits = 0;
+        let joined = by_look(
+            Some(of),
+            |a, b| a.look == b.look,
+            |at, out| {
+                emits += 1;
+                let look = at.map_or(0, |at| at.look);
+                out.push(rect_filled(area, CornerRadius::ZERO, colors[look]));
+                out.push(rect_filled(area, CornerRadius::ZERO, Color32::WHITE));
+            },
+        );
+        assert_eq!(emits, 3, "one recording per pointer look, none per fact combination");
+        assert_eq!(joined.len(), 2);
+        match &joined[0] {
+            Item::Looks { facts, looks, .. } => assert_eq!((*facts, looks.len()), (0, 3), "keyed by no fact: {looks:?}"),
+            other => panic!("the varying item is one Looks: {other:?}"),
+        }
+        assert!(matches!(joined[1], Item::Rect { .. }), "the item the looks share is recorded once: {:?}", joined[1]);
+    }
+}

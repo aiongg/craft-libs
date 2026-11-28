@@ -151,6 +151,8 @@ pub(crate) struct Env<'a> {
 pub(crate) struct Scratch {
     raw: Vec<ClippedPrimitive>,
     shapes: Vec<Shape>,
+    clips: Clips,
+    opacities: Vec<f32>,
 }
 
 /// The clip state while walking a list: the rect scissor, and the rounded outlines inside it.
@@ -159,6 +161,12 @@ struct Clips {
     rounded: Vec<Option<Vec<Pos2>>>,
     rect: ERect,
     outlines: Vec<Vec<Pos2>>,
+}
+
+impl Default for Clips {
+    fn default() -> Self {
+        Clips { rects: Vec::new(), rounded: Vec::new(), rect: ERect::EVERYTHING, outlines: Vec::new() }
+    }
 }
 
 impl Clips {
@@ -186,8 +194,14 @@ impl Clips {
 /// shapes, and an image's texture for images.
 pub(crate) fn tessellate(list: &DisplayList, shift: Vec2, env: &mut Env<'_>) -> Tessellated {
     let mut out = Tessellated::default();
-    let mut clips = Clips { rects: Vec::new(), rounded: Vec::new(), rect: ERect::EVERYTHING, outlines: Vec::new() };
-    let mut opacities: Vec<f32> = Vec::new();
+    // The clip and opacity stacks keep their room between lists.
+    let mut clips = std::mem::take(&mut env.scratch.clips);
+    clips.rects.clear();
+    clips.rounded.clear();
+    clips.outlines.clear();
+    clips.rect = ERect::EVERYTHING;
+    let mut opacities = std::mem::take(&mut env.scratch.opacities);
+    opacities.clear();
     let mut opacity = 1.0f32;
     let scale = env.scale;
     let tolerance = 0.1 / f64::from(scale.max(1.0));
@@ -348,6 +362,8 @@ pub(crate) fn tessellate(list: &DisplayList, shift: Vec2, env: &mut Env<'_>) -> 
     flush(&mut raw, &clips.outlines, &mut out.prims);
     env.scratch.raw = raw;
     env.scratch.shapes = shapes;
+    env.scratch.clips = clips;
+    env.scratch.opacities = opacities;
     out.masks.sort_unstable();
     out.masks.dedup();
     out
