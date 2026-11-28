@@ -85,6 +85,14 @@ impl Handlers {
         }
     }
 
+    /// Runs the handler for `E` with `event` and `act`'s app now: a handler that maps its own event onto another's (a
+    /// pattern's list maps its `CollectionEvent` to the pattern's event at event time). False when there is none.
+    pub fn run<A: 'static, E: 'static>(&self, act: &mut Act<'_, A>, event: E) -> bool {
+        let Some(handler) = self.get::<E>() else { return false };
+        (handler.borrow_mut())(&mut act.erased(), event);
+        true
+    }
+
     /// The call of the handler for `E` with `event`, from `node`; `None` when there is none.
     pub(crate) fn call<E: 'static>(&self, event: E, node: NodeId) -> Option<craft_ui_rt::Call> {
         let handler = self.get::<E>()?;

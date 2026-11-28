@@ -42,6 +42,15 @@ impl<'a> Act<'a, dyn Any> {
     }
 }
 
+impl<A: 'static> Act<'_, A> {
+    /// This `Act` with the app behind `dyn Any`: a handler that hands its event on to another handler
+    /// ([`Handlers::run`](super::Handlers::run)).
+    pub(crate) fn erased(&mut self) -> Act<'_, dyn Any> {
+        let app: &mut dyn Any = &mut *self.app;
+        Act { app, rt: &mut *self.rt, window: self.window, node: self.node, board: self.board.clone() }
+    }
+}
+
 impl<A: ?Sized> Act<'_, A> {
     /// The runtime's cells.
     pub fn store(&mut self) -> &mut Store {

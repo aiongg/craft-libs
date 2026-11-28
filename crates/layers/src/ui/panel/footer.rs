@@ -11,6 +11,7 @@ use super::LayersPanelWords;
 use super::context::PanelContext;
 use super::drag::LayersDrag;
 use super::events::LayersEvent;
+use crate::ui::tree::LayersFooterState;
 use crate::ui::tree::{LayerRowKey, LayerTree};
 
 /// The footer buttons that take dropped rows.
@@ -104,8 +105,12 @@ pub(super) fn accepts_footer_drop<K>(button: LayersFooterButton, drag: &LayersDr
     }
 }
 
-pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, words: &LayersPanelWords) -> Vec<LayersEvent<T::Id>> {
-    let state = cx.tree.footer();
+pub(super) fn show_footer<T: LayerTree>(
+    ui: &mut Ui,
+    cx: &PanelContext<'_, T>,
+    words: &LayersPanelWords,
+    state: &LayersFooterState,
+) -> Vec<LayersEvent<T::Id>> {
     let list = cx.list;
     let takes = |button: LayersFooterButton| move |drag: &LayersDrag<T::Id>| accepts_footer_drop(button, drag, list);
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
@@ -127,7 +132,8 @@ pub(super) fn show_footer<T: LayerTree>(ui: &mut Ui, cx: &PanelContext<'_, T>, w
     let mut events = Vec::new();
     if let Some(at) = out.picked {
         let mods = out.mods;
-        let group_selection = (mods.shift || cx.selection.layers.len() > 1) && cx.selection.active.is_some();
+        let selection = cx.selection();
+        let group_selection = (mods.shift || selection.layers.len() > 1) && selection.active.is_some();
         events.extend(
             match at {
                 LINK => Some(LayersFooterAction::Link),

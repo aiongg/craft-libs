@@ -227,6 +227,24 @@ impl Ui<'_, '_> {
 }
 
 impl Ui<'_, '_> {
+    /// Calls `handlers`' handler for `E` with `event` and the lent app after this build pass, before the next round, as
+    /// [`CxCore::call`](crate::contract::CxCore::call) does for a component: for an event a pattern's run made (a
+    /// pattern has no instance, report 4.1). Nothing happens in a measuring run or when `handlers` has none for `E`.
+    ///
+    /// # Panics
+    /// When `handlers` were written for another app type than the one the host lends.
+    pub fn call<E: 'static>(&mut self, handlers: &crate::contract::Handlers, event: E) {
+        if self.is_measuring() {
+            return;
+        }
+        handlers.check(self.cx.runtime());
+        if let Some(call) = handlers.call(event, self.cx.node()) {
+            self.cx.queue_call(call);
+        }
+    }
+}
+
+impl Ui<'_, '_> {
     /// A value derived from the app (Compose's `derivedStateOf` under `remember(deps)`): `f` runs now with `deps`, and
     /// again at a settle when a value it read changed; the node that runs this call reruns only when the result differs
     /// (`PartialEq`). The memo belongs to that node (a view's) and goes with it; it is identified by its call site and

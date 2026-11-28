@@ -18,11 +18,11 @@ use egui::StrokeKind;
 use egui::emath::GuiRounding as _;
 
 use super::body::thumb_click_replaces_select;
-use super::context::{PanelContext, ThumbHost};
+use super::context::{RowCx, ThumbHost};
 use super::drag::LayersDrag;
 use super::{LayerRowLook, LayersPanelWords};
 use crate::ui::thumbs::LayerThumb;
-use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, LayerView, MaskInfo, SubRowGroup, ThumbBadge};
+use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerView, MaskInfo, SubRowGroup, ThumbBadge};
 
 /// The eye column.
 pub(super) const EYE: ColumnKey = ColumnKey::new("eye");
@@ -81,12 +81,12 @@ pub(super) fn named(pattern: &Label, row: &str) -> Label {
     Label::from(craft_i18n::fmt(pattern.as_str(), &[("row", row)]))
 }
 
-pub(super) fn build_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, key: &LayerRowKey<T::Id>) -> ListRow<'r> {
+pub(super) fn build_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &'r RowCx<'r, Id>, key: &LayerRowKey<Id>) -> ListRow<'r> {
     match key {
         LayerRowKey::Layer(id) => layer_row(cx, id),
         LayerRowKey::Effects(id, index) => sub_row(cx, id, SubRowGroup::Effects, *index),
         LayerRowKey::Filters(id, index) => sub_row(cx, id, SubRowGroup::SmartFilters, *index),
-        LayerRowKey::Mask(id, _) => ListRow::new(cx.tree.info(id).name).layer(true),
+        LayerRowKey::Mask(..) => ListRow::new(cx.facts.info.name.clone()).layer(true),
     }
 }
 
@@ -264,7 +264,12 @@ fn paint_mask_marks(painter: &ContentPainterCx<'_>, rect: Rect, mask: &MaskInfo,
 
 /// `row` with the layer's eye cell, its icon by the layer's view and filled with its label colour unless the row shows
 /// a colour bar (`bar`), then its lock cell when the panel shows the lock column.
-fn with_toggles<'r, T: LayerTree>(cx: &PanelContext<'_, T>, info: &LayerInfo, row: ListRow<'r>, bar: bool) -> ListRow<'r> {
+fn with_toggles<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+    cx: &RowCx<'_, Id>,
+    info: &LayerInfo,
+    row: ListRow<'r>,
+    bar: bool,
+) -> ListRow<'r> {
     let words = cx.words;
     let on = match info.view {
         LayerView::Preview => "eye",
@@ -284,12 +289,12 @@ fn with_toggles<'r, T: LayerTree>(cx: &PanelContext<'_, T>, info: &LayerInfo, ro
     row
 }
 
-fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListRow<'r> {
-    let info = cx.tree.info(id);
+fn layer_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(cx: &'r RowCx<'r, Id>, id: &Id) -> ListRow<'r> {
+    let info = cx.facts.info.clone();
     let words = cx.words;
     let size = cx.options.thumbnail_size;
     let contents = cx.options.thumbnail_contents;
-    let active = cx.selection.active.as_ref() == Some(id);
+    let active = cx.facts.active;
 
     let bar = cx.look == LayerRowLook::ColorBar;
     // A spine is a blend's guide line, not a layer of its own: it has no eye or lock and starts no drag.
@@ -299,7 +304,7 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
     if !spine {
         row = with_toggles(cx, &info, row, bar);
     }
-    row = row.clipped(info.clipped).highlight(cx.tree.hovered().as_ref() == Some(id)).italic(info.italic).underline(info.underline);
+    row = row.clipped(info.clipped).highlight(cx.facts.hovered).italic(info.italic).underline(info.underline);
     if bar {
         if let Some(color) = info.color {
             row = row.stripe(color, if info.kind == LayerKind::Layer { StrokeWidth::Heavy } else { StrokeWidth::Thick });
@@ -372,7 +377,7 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
             row = with_load_cursor(row, cx.held, target, part, &info);
         }
         if active && !bar {
-            match cx.selection.target {
+            match cx.facts.target {
                 LayerPart::FilterMask => {}
                 // A frame as a whole: its shape and its content.
                 LayerPart::Pixels if frame => row = row.thumb_target([ThumbTarget::First, ThumbTarget::Extra(0)]),
@@ -396,7 +401,7 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
         row = row.trailing_part(TrailingPart::new(LOCK_PART), TrailingFace::Icon(IconSpec::svg(IconId::new("lock"))), name);
     }
     if info.has_effects || info.has_smart_filters {
-        let open = cx.tree.effects_open(id);
+        let open = cx.facts.effects_open;
         let pattern = if open { &words.collapse_effects } else { &words.expand_effects };
         let name = craft_i18n::fmt(pattern.as_str(), &[("layer", info.name.as_str())]);
         row = row.trailing_part(TrailingPart::new(FX_PART), TrailingFace::disclosure(open), name);
@@ -421,21 +426,21 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
     if let Some(warning) = info.warning.clone() {
         row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
     }
-    if let Some(cell) = cx.trailing {
-        row = cell.add(row, id, &info);
+    if let Some((app, cell)) = cx.trailing {
+        row = cell.add(app, row, id, &info);
     }
-    row.description(row_description(words, &info, active.then_some(cx.selection.target)))
+    row.description(row_description(words, &info, active.then_some(cx.facts.target)))
 }
 
-fn sub_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id, group: SubRowGroup, index: Option<usize>) -> ListRow<'r> {
-    let rows = cx.tree.sub_rows(id, group);
-    let sub = rows.and_then(|rows| match index {
-        None => Some(rows.header),
-        Some(at) => rows.items.into_iter().nth(at),
-    });
-    let Some(sub) = sub else { return ListRow::new("").layer(true) };
+fn sub_row<'r, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+    cx: &'r RowCx<'r, Id>,
+    id: &Id,
+    group: SubRowGroup,
+    index: Option<usize>,
+) -> ListRow<'r> {
+    let Some(sub) = cx.facts.sub.clone() else { return ListRow::new("").layer(true) };
     let words = cx.words;
-    let layer_name = cx.tree.info(id).name;
+    let layer_name = cx.facts.info.name.clone();
     let mut row = ListRow::new(sub.label.clone()).layer(true).description(sub_row_description(words, group, &layer_name));
     if !sub.on {
         row = row.ink(RowInk::Dimmed);
@@ -448,10 +453,10 @@ fn sub_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id, group: Sub
     if header_mask {
         let (host, layer) = (cx.thumbs, id.clone());
         row = row.thumb_picture(size, picture(host, LayerThumb::filter_mask(layer), PicturePaint::default().checker(false), 0, |_, _, _| {}));
-        if cx.selection.active.as_ref() == Some(id) && cx.selection.target == LayerPart::FilterMask {
+        if cx.facts.active && cx.facts.target == LayerPart::FilterMask {
             row = row.thumb_target(ThumbTarget::First);
         }
-        row = with_load_cursor(row, cx.held, ThumbTarget::First, LayerPart::FilterMask, &cx.tree.info(id));
+        row = with_load_cursor(row, cx.held, ThumbTarget::First, LayerPart::FilterMask, &cx.facts.info);
     } else if let Some(icon) = sub.icon {
         row = row.icon(IconSpec::svg(icon));
     }

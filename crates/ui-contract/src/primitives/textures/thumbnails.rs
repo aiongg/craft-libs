@@ -236,6 +236,14 @@ pub struct Thumbnails<K: TextureKey> {
     hold: Arc<AtomicBool>,
 }
 
+/// Two handles are equal when they share one cache (`Thumbnails::in_context` with one salt): a band row compares the
+/// handle in its inputs.
+impl<K: TextureKey> PartialEq for Thumbnails<K> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.hold, &other.hold)
+    }
+}
+
 impl<K: TextureKey> Clone for Thumbnails<K> {
     fn clone(&self) -> Self {
         Self { loader: self.loader.clone(), options: self.options, hold: Arc::clone(&self.hold) }

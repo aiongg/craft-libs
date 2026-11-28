@@ -173,6 +173,11 @@ pub enum LayersEvent<K> {
         /// Whether the drop operation is Copy.
         copy: bool,
     },
+    /// The layer move a reorder drag would make if released now changed (`None`: the drag left the rows or ended), for
+    /// a canvas preview; reported only with `LayersOptions::preview_on_canvas_when_reordering`.
+    DropPreview(Option<LayerMove<K>>),
+    /// Key focus entered (`true`) or left (`false`) the rows.
+    Focus(bool),
 }
 
 // `#[non_exhaustive]` variants have no struct literal outside the crate: these constructors are what the

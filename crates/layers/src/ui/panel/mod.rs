@@ -25,21 +25,23 @@ pub use menu::{LayersMenuAction, LayersPanelCommands, LayersPanelKeys, panel_row
 #[cfg(feature = "screen-testing")]
 pub(crate) use row::FX_BADGE;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use craft_ui::contract::{
-    Bind, CommandSet as _, Commands as _, Entry, MemoProps, MemoView, NoValue, Outbox, Outcome, Show, ShowContainer as _, Tracked,
+    Act, Bind, CollectionEvent, CommandSet as _, Commands as _, Entry, Handlers, MemoProps, MemoView, Outbox, ShowContainer as _,
 };
 use craft_ui::contract::{Response, Ui};
 use craft_ui::layout_components::Stack;
-use craft_ui::list::ListWords;
+use craft_ui::list::{ListWords, RowEvent};
 use craft_ui::menu::MenuRow;
 use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 use craft_ui::runtime::env::Env;
 use craft_ui::runtime::memory::Remember as _;
 
-use body::{LayerRows, RowReads, ToggleSweeps, reveal_plan, show_body, start_rename};
-use context::{HostCell, HostDrop, HostDrops, PanelContext, ThumbHost, TrailingCell};
+use body::{LayersRowInput, LazyRows, MapState, ModelParts, SourceOf, ToggleSweeps, TreeOf, map_events, reveal_plan, show_body, start_rename};
+use context::{HostCell, HostDrop, HostDrops, LentTree, PanelContext, TrailingCell, TreeRead};
 use footer::show_footer;
 use menu::{OpenMenu, RowMenu, show_row_menus};
 use std::marker::PhantomData;
@@ -110,36 +112,49 @@ craft_ui::words! {
 }
 
 /// What the panel keeps between passes, in its root slot.
+/// Toggle sweeps in progress, shared by the panel's run and its list's `on_event`: a sweep's edits arrive from both.
+type SharedSweeps = Arc<Mutex<Option<(LayerRowLook, ToggleSweeps)>>>;
+
 #[derive(Clone)]
 pub(super) struct Session<Id> {
-    /// The selection anchor the list left, with the layers of the pick that left it.
-    anchor: Option<LayerRowKey<Id>>,
-    produced: Vec<Id>,
-    /// The menu the last context request chose.
     menu: Option<OpenMenu<Id>>,
-    /// The eye or lock sweep in progress, with the look its claims were made for.
-    sweeps: Option<(LayerRowLook, ToggleSweeps)>,
-    /// The filter the panel keeps when the app gives none.
+    sweeps: SharedSweeps,
     filter: LayerFilter,
+    /// The drop preview and the rows' focus last reported, so each is reported when it changes.
+    preview: Option<LayerMove<Id>>,
+    focused: bool,
 }
 
 impl<Id> Default for Session<Id> {
     fn default() -> Self {
-        Session { anchor: None, produced: Vec::new(), menu: None, sweeps: None, filter: LayerFilter::default() }
+        Session { menu: None, sweeps: Arc::default(), filter: LayerFilter::default(), preview: None, focused: false }
     }
 }
 
-impl<Id> Session<Id> {
-    /// The sweep readers for `look`. A look's claims are added when its readers are made, so a new look starts new ones.
-    fn sweeps_for(&mut self, look: LayerRowLook) -> &mut ToggleSweeps {
-        if self.sweeps.as_ref().is_some_and(|(held, _)| *held != look) {
-            self.sweeps = None;
-        }
-        &mut self.sweeps.get_or_insert_with(|| (look, ToggleSweeps::for_look(look))).1
+/// The sweeps for `look`, made again when the look changed.
+fn sweeps_for(held: &mut Option<(LayerRowLook, ToggleSweeps)>, look: LayerRowLook) -> &mut ToggleSweeps {
+    if held.as_ref().is_some_and(|(at, _)| *at != look) {
+        *held = None;
     }
+    &mut held.get_or_insert_with(|| (look, ToggleSweeps::for_look(look))).1
 }
 
-/// The host's footer (`LayersPanel::footer`).
+#[cfg(feature = "screen-testing")]
+thread_local! {
+    static ROW_RUNS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "screen-testing")]
+fn note_row_run<K: std::hash::Hash>(key: &K) {
+    ROW_RUNS.with(|runs| runs.borrow_mut().push(craft_ui_rt::hash_key(key)));
+}
+
+/// The rows the panel's list ran since the last call, as `craft_ui_rt::hash_key` of each row's `LayerRowKey`, in order.
+#[cfg(feature = "screen-testing")]
+pub fn take_row_runs() -> Vec<u64> {
+    ROW_RUNS.with(|runs| std::mem::take(&mut *runs.borrow_mut()))
+}
+
 type FooterFn<'a> = Box<dyn FnMut(&mut Ui) + 'a>;
 
 /// The Layers panel over the app's [`LayerTree`].
@@ -178,11 +193,12 @@ type FooterFn<'a> = Box<dyn FnMut(&mut Ui) + 'a>;
 /// - **Right to left**: the list and the footer mirror.
 #[must_use = "show the panel with `show`"]
 #[derive(craft_ui::contract::Pattern)]
-#[pattern(probe(LayersPanel<'static, crate::ui::mock::FakeLayers>))]
-pub struct LayersPanel<'a, T: LayerTree> {
-    tree: &'a Tracked<T>,
-    settings: Option<&'a LayersSettings>,
-    thumbnails: Option<ThumbHost<'a, T::Id>>,
+#[pattern(probe(LayersPanel<'static, (), crate::ui::mock::FakeLayers>))]
+pub struct LayersPanel<'a, A, T: LayerTree> {
+    tree: TreeOf<A, T>,
+    settings: Option<Rc<dyn Fn(&A) -> &LayersSettings>>,
+    thumbnails: Option<(Thumbnails<LayerThumb<T::Id>>, SourceOf<A, T::Id>)>,
+    handlers: Handlers,
     filter: Option<Bind<'a, LayerFilter>>,
     lock_column: bool,
     visibility_key: Option<craft_keymap::Chord>,
@@ -191,7 +207,7 @@ pub struct LayersPanel<'a, T: LayerTree> {
     filter_types: Vec<FilterBy>,
     find_name: bool,
     row_menu: Option<Box<RowMenu<'a, T::Id>>>,
-    trailing: Option<Box<dyn TrailingCell<T::Id> + 'a>>,
+    trailing: Option<Rc<dyn TrailingCell<T::Id>>>,
     reveal: Option<(T::Id, Groups)>,
     rename: Option<T::Id>,
     document: Option<u64>,
@@ -223,38 +239,16 @@ pub enum Groups {
     Keep,
 }
 
-/// What [`LayersPanel::show`] returns.
-#[derive(Debug)]
-#[must_use = "the app applies the panel's events"]
-#[non_exhaustive]
-pub struct LayersOutput<Id> {
-    /// What the user did this pass, in order.
-    pub events: Vec<LayersEvent<Id>>,
-    /// While rows are dragged and Preview on Canvas When Reordering Layers is on, the layer move the release would
-    /// make, for the app's canvas preview; `None` otherwise.
-    pub drop_preview: Option<LayerMove<Id>>,
-    /// Key focus is in the rows this pass.
-    pub focused: bool,
-    /// The panel.
-    pub response: Response,
-}
-
-impl<Id> Outcome for LayersOutput<Id> {
-    type Value = NoValue;
-
-    fn response(&self) -> &Response {
-        &self.response
-    }
-}
-
-impl<'a, T: LayerTree> LayersPanel<'a, T> {
-    /// The panel showing `tree`. The panel derives the display order from the tracked revision, so an edit of the tree
-    /// through the `Tracked` is what makes it walk the tree again.
-    pub fn new(tree: &'a Tracked<T>) -> Self {
+impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
+    /// The panel showing the app's tree, read through `tree` from the app the host lends (`|app| &app.layers`, a
+    /// `Tracked` deref): the display order and each row read it through memos, so an edit reruns only the rows whose
+    /// facts moved.
+    pub fn new(tree: impl Fn(&A) -> &T + 'static) -> Self {
         Self {
-            tree,
+            tree: Rc::new(tree),
             settings: None,
             thumbnails: None,
+            handlers: Handlers::default(),
             filter: None,
             lock_column: false,
             visibility_key: None,
@@ -276,15 +270,19 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
 
     /// The panel's persisted section: the Panel Options and Show Filters. Without it the panel uses
     /// [`LayersSettings::default`].
-    pub fn settings(mut self, settings: &'a LayersSettings) -> Self {
-        self.settings = Some(settings);
+    pub fn settings(mut self, settings: impl Fn(&A) -> &LayersSettings + 'static) -> Self {
+        self.settings = Some(Rc::new(settings));
         self
     }
 
     /// The thumbnail cache and the app's source of the rows' pictures (one [`LayerThumb`] key per
     /// thumbnail). Without it the rows draw no pictures.
-    pub fn thumbnails(mut self, thumbnails: &'a Thumbnails<LayerThumb<T::Id>>, source: &'a dyn ThumbSource<LayerThumb<T::Id>>) -> Self {
-        self.thumbnails = Some(ThumbHost { thumbnails, source });
+    pub fn thumbnails(
+        mut self,
+        thumbnails: Thumbnails<LayerThumb<T::Id>>,
+        source: impl (Fn(&A) -> &dyn ThumbSource<LayerThumb<T::Id>>) + 'static,
+    ) -> Self {
+        self.thumbnails = Some((thumbnails, Rc::new(source)));
         self
     }
 
@@ -371,10 +369,17 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
     }
 
     /// The host's component at each layer row's trailing end, after the indicators and never dropped for the name
-    /// (Illustrator's target circle, a selection square): `build` makes the layer's component and `output` gets what
-    /// it reports, with the layer, in the pass it is shown.
-    pub fn trailing<C: Show + 'a>(mut self, build: impl Fn(&T::Id, &LayerInfo) -> C + 'a, output: impl FnMut(&T::Id, C::Output) + 'a) -> Self {
-        self.trailing = Some(Box::new(HostCell { build, output: RefCell::new(output), component: PhantomData }));
+    /// (Illustrator's target circle, a selection square): `build` makes the layer's component from the app the host
+    /// lends, and the component reports through its own handlers.
+    pub fn trailing<C: craft_ui::contract::Show + 'static>(mut self, build: impl Fn(&A, &T::Id, &LayerInfo) -> C + 'static) -> Self {
+        self.trailing = Some(Rc::new(HostCell { build, component: PhantomData }));
+        self
+    }
+
+    /// Handles what the panel reports (`LayersEvent`) with the app the host lends: a pick at the press, every other
+    /// event after the build pass that made it.
+    pub fn on_event(mut self, handler: impl FnMut(&mut Act<'_, A>, LayersEvent<T::Id>) + 'static) -> Self {
+        self.handlers.set(handler);
         self
     }
 
@@ -400,13 +405,14 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         self
     }
 
-    /// Draws the panel over the available rect: the filter bar and [`BlendRows`] in the header, the
-    /// rows, the footer. Events are reported in that order.
-    pub fn show(self, ui: &mut Ui) -> LayersOutput<T::Id> {
+    /// Draws the panel over the available rect with the app the host lends: the filter bar and [`BlendRows`] in the
+    /// header, the rows, the footer. Its events go to [`on_event`](Self::on_event), in that order.
+    pub fn show(self, app: &A, ui: &mut Ui) -> Response {
         let LayersPanel {
-            tree: tracked,
+            tree: tree_of,
             settings,
             thumbnails,
+            handlers,
             mut filter,
             lock_column,
             visibility_key,
@@ -424,12 +430,14 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             footer: mut host_footer,
             deletable,
         } = self;
-        let tree: &T = tracked;
+        // Read only where a part needs it: each read makes the running node a reader of the app's tree.
+        let lent = LentTree { app, tree: &*tree_of };
+        let tree: &dyn TreeRead<T> = &lent;
         let env = Env::of(ui);
         let words = env.words::<LayersPanelWords>();
         let list_words = env.words::<ListWords>();
         let fallback = LayersSettings::default();
-        let settings = settings.unwrap_or(&fallback);
+        let settings = settings.as_ref().map_or(&fallback, |settings| settings(app));
         let list = match document {
             Some(document) => ui.scope_id().with(("layers-rows", document)),
             None => ui.scope_id().with("layers-rows"),
@@ -438,20 +446,20 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             list,
             document,
             tree,
-            selection: tree.selection(),
             options: &settings.options,
-            thumbs: thumbnails,
             words: &words,
             list_words: &list_words,
             lock_column,
             visibility_key,
-            trailing: trailing.as_deref(),
-            held: ui.ctx().modifiers(),
             look,
             deletable,
             drops: drops.as_deref(),
         };
-        let events = RefCell::new(Vec::new());
+        // The footer's facts, in a memo of the panel's node: the run reads the tree only when they move.
+        let footer_state = host_footer.is_none().then(|| {
+            let tree_of = tree_of.clone();
+            ui.memo(app, (), move |app: &A, _: &()| tree_of(app).footer())
+        });
         let current = RefCell::new(LayerFilter::default());
         let unlock_label = words.unlock_layer.clone();
 
@@ -468,7 +476,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
                 let before = held(&mut filter, stack);
                 let mut edited = false;
                 if filter_bar && settings.show_filters && !filter_types.is_empty() {
-                    let modes = tree.blend_modes(false, &before.mode);
+                    let modes = cx.tree().blend_modes(false, &before.mode);
                     match filter.as_mut() {
                         Some(bind) => {
                             let out = LayerFilterBar::new(bind.reborrowed())
@@ -477,7 +485,9 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
                                 .focus_name(find_name)
                                 .show(ui);
                             edited = out.edit.is_some();
-                            events.borrow_mut().extend(out.edit.map(|edit| LayersEvent::Filter(Box::new(edit))));
+                            if let Some(edit) = out.edit {
+                                ui.call(&handlers, LayersEvent::<T::Id>::Filter(Box::new(edit)));
+                            }
                         }
                         None => {
                             let own = &mut stack.memory::<Session<T::Id>>().filter;
@@ -495,57 +505,144 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
                     listed.by = listed.by.among(&filter_types);
                 }
                 // A filter the bar just applied deselects the layers it hides; the list picks no row in their place.
-                if edited && let Some(select) = listed.deselect_hidden(tree) {
-                    events.borrow_mut().push(LayersEvent::Select(select));
+                if edited && let Some(select) = listed.deselect_hidden(cx.tree()) {
+                    ui.call(&handlers, LayersEvent::Select(select));
                 }
                 *current.borrow_mut() = listed;
                 if blend_rows {
+                    let tree = cx.tree();
                     let properties = tree.properties();
                     let modes =
                         tree.blend_modes(properties.as_ref().is_some_and(|p| p.group), properties.as_ref().map_or("normal", |p| &p.blend_key));
                     let mut edits = Vec::new();
                     let props = BlendProps { properties: properties.as_ref(), modes: &modes, edits: Outbox::new(&mut edits) };
                     let _ = MemoView::new("layers-blend-rows", props, show_blend_rows).show(ui);
-                    events.borrow_mut().extend(edits.into_iter().map(LayersEvent::Properties));
+                    for edit in edits {
+                        ui.call(&handlers, LayersEvent::<T::Id>::Properties(edit));
+                    }
                 }
             })
-            .footer(|ui, _| match host_footer.as_mut() {
-                Some(footer) => footer(ui),
-                None => {
-                    let out = show_footer(ui, &cx, &words);
-                    events.borrow_mut().extend(out);
+            .footer(|ui, _| match (host_footer.as_mut(), &footer_state) {
+                (Some(footer), _) => footer(ui),
+                (None, Some(state)) => {
+                    for event in show_footer(ui, &cx, &words, state) {
+                        ui.call(&handlers, event);
+                    }
                 }
+                (None, None) => {}
             })
             .show(ui, |ui, stack| {
                 let filter = current.borrow().clone();
-                let plan = reveal_plan(tree, reveal.clone());
-                let rows = LayerRows::new(ui, tracked, &filter, &plan.opened(), cx.options.thumbnail_size, RowReads::of(&cx));
+                let plan = match reveal.clone() {
+                    Some(reveal) => reveal_plan(cx.tree(), Some(reveal)),
+                    None => body::RevealPlan { target: None, opens: Vec::new() },
+                };
+                let opened = plan.opened();
+                let thumbs = cx.options.thumbnail_size;
+                let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
+                let mut commands = Vec::new();
+                while let Some((key, _)) = stack.take_command::<LayersPanelKeys>() {
+                    commands.extend(key.event(cx.tree()));
+                }
                 let session = stack.memory::<Session<T::Id>>();
                 if let Some(layer) = rename.clone() {
                     start_rename(ui, list, layer);
                 }
-                let body = show_body(ui, &cx, &rows, session, &plan, rows.filtered(), &unlock_label);
-                let menus = show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), session);
-                let focused = body.response.has_focus();
+                let row_input = LayersRowInput {
+                    list,
+                    document,
+                    options: settings.options.clone(),
+                    words: (*words).clone(),
+                    lock_column,
+                    look,
+                    thumbs: thumbnails.as_ref().map(|(cache, _)| cache.clone()),
+                    open_all: filter.active() && filter.lists_closed_contents(),
+                };
+                let on_event = list_handler(
+                    &cx,
+                    tree_of.clone(),
+                    handlers.clone(),
+                    session.sweeps.clone(),
+                    (filter.clone(), opened.clone(), thumbs),
+                    unlock_label.clone(),
+                );
+                let parts = ModelParts {
+                    tree: tree_of.clone(),
+                    source: thumbnails.as_ref().map(|(_, source)| source.clone()),
+                    trailing: trailing.clone(),
+                    filter: filter.clone(),
+                    opened: opened.clone(),
+                    row_input,
+                    on_event,
+                };
+                let sweeps = session.sweeps.clone();
+                let mut held = sweeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let state = MapState { menu: Some(&mut session.menu), sweeps: sweeps_for(&mut held, look) };
+                let body = show_body(ui, app, &cx, parts, &rows, &plan, &unlock_label, state);
+                drop(held);
                 let mut reported = body.events;
-                reported.extend(menus);
-                while let Some((key, _)) = stack.take_command::<LayersPanelKeys>() {
-                    reported.extend(key.event(tree));
+                reported.extend(show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), session));
+                reported.extend(commands);
+                if body.drop_preview != session.preview {
+                    session.preview = body.drop_preview.clone();
+                    reported.push(LayersEvent::DropPreview(body.drop_preview));
                 }
-                (reported, body.drop_preview, focused)
+                let focused = body.response.has_focus();
+                if focused != session.focused {
+                    session.focused = focused;
+                    reported.push(LayersEvent::Focus(focused));
+                }
+                for event in reported {
+                    ui.call(&handlers, event);
+                }
             });
-        // Only the real run's result comes back, so the reveal's opens and the list's events are reported once.
-        let mut events = events.into_inner();
-        let (body, drop_preview, focused) = shown.inner.unwrap_or_default();
-        events.extend(body);
-        LayersOutput { events, drop_preview, focused, response: shown.output }
+        shown.output
     }
 }
 
-/// The header's blend, Opacity, Fill and lock rows as a memoized view: they show the active layer's properties and
-/// the modes it offers, so a frame whose pointer is over the rows or elsewhere replays them instead of running every
-/// control. They were about half of the panel's time in such a frame (photocraft#17131). Input that reaches them (a
-/// press, a scrub, the open blend list) runs them.
+/// The list's `on_event`: maps a `CollectionEvent` to the panel's events at event time, reading the tree from the
+/// app the handler gets, and runs the panel's handler with them.
+fn list_handler<A: 'static, T: LayerTree + 'static>(
+    cx: &PanelContext<'_, T>,
+    tree_of: TreeOf<A, T>,
+    handlers: Handlers,
+    sweeps: SharedSweeps,
+    (filter, opened, thumbs): (LayerFilter, Vec<T::Id>, craft_ui::list::ThumbSize),
+    lock_label: craft_ui::runtime::env::Label,
+) -> Box<dyn FnMut(&mut Act<'_, A>, CollectionEvent<LayerRowKey<T::Id>, RowEvent>)> {
+    let (list, document, options, words, list_words) = (cx.list, cx.document, cx.options.clone(), cx.words.clone(), cx.list_words.clone());
+    let (lock_column, visibility_key, look, deletable) = (cx.lock_column, cx.visibility_key, cx.look, cx.deletable);
+    Box::new(move |act: &mut Act<'_, A>, event| {
+        let mut events = Vec::new();
+        {
+            let app: &A = &*act.app;
+            let lent = LentTree { app, tree: &*tree_of };
+            let tree: &dyn TreeRead<T> = &lent;
+            let cx = PanelContext {
+                list,
+                document,
+                tree,
+                options: &options,
+                words: &words,
+                list_words: &list_words,
+                lock_column,
+                visibility_key,
+                look,
+                deletable,
+                drops: None,
+            };
+            let rows = LazyRows { tree, filter: &filter, opened: &opened, thumbs, model: OnceCell::new() };
+            let mut held = sweeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A context request at event time opens no menu: the menu is the run's (`MapState::menu`).
+            let state = MapState { menu: None, sweeps: sweeps_for(&mut held, look) };
+            map_events(&cx, &rows, &lock_label, state, vec![event], &mut events);
+        }
+        for event in events {
+            handlers.run(act, event);
+        }
+    })
+}
+
 #[derive(MemoProps)]
 struct BlendProps<'a> {
     properties: Option<&'a LayerProperties>,

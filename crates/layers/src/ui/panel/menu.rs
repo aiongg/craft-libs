@@ -213,8 +213,9 @@ pub(super) fn show_row_menus<T: LayerTree>(
         Some(OpenMenu::Row(target)) => {
             let Some(menu) = row_menu else { return Vec::new() };
             let rows = menu(&target);
-            let colored = label_rows(cx.tree, &target, &cx.selection.layers);
-            let current = colored.as_deref().and_then(|rows| shared_label(cx.tree, rows));
+            let tree = cx.tree();
+            let colored = label_rows(tree, &target, &cx.selection().layers);
+            let current = colored.as_deref().and_then(|rows| shared_label(tree, rows));
             let shown = Menu::context(words.row_menu.clone(), opener).show(ui, |ui, _| {
                 let ran = menu_rows(ui, &rows);
                 let mut color = None;
