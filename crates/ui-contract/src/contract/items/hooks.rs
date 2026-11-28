@@ -17,7 +17,7 @@ use super::{request, rows};
 use crate::contract::ValueOf;
 use crate::contract::collection::{CollectionEvent, CollectionProps, ColumnLayout, Gestures, HoverLead, ItemsOut, Rename, RowState, ShownRow};
 use crate::contract::cx::BodyCx;
-use crate::contract::rt::items::{RowFacts, RowPlaces, RowsView, rows_view};
+use crate::contract::rt::items::{BandPlace, RowFacts, RowPlaces, RowsView, rows_view};
 use crate::contract::run::{Measuring, ShapeHooks};
 use crate::contract::{
     Bind, Collection, Context, Cx, Internal, ItemCx, ItemOutput as _, PaintUi, PartsCx, Props, Scroll, Show as _, Sizing, Ui, UiBuilder,
@@ -487,8 +487,8 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         };
         // The cells of the row being placed, one buffer for the run.
         let mut row_cells: Vec<(craft_behavior::ColumnKey, Rect)> = Vec::new();
-        // The window's id map, which takes each band row's place in the set.
-        let node_ids = (!ui.is_measuring()).then(|| crate::contract::rt::ids::NodeIds::of(ui.build_cx())).flatten();
+        // The window's id map, which takes the place in the set of each band row off the model.
+        let node_ids = (!ui.is_measuring() && !band_model).then(|| crate::contract::rt::ids::NodeIds::of(ui.build_cx())).flatten();
         // On the model the content node keeps the rows its build does not reach: a row whose props, room and env hold
         // is left unreached and placed by its index (`RowPlaces`); a key that leaves drops its row (`drop_left`).
         let (mut placed_keys, mut band_nodes, mut first_key, mut editor) = (Vec::new(), Vec::new(), None, None);
@@ -542,9 +542,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     if model.names(&key) {
                         super::measure::counts::count(&super::measure::counts::ROWS_NAMED, item_id);
                     }
-                    if let Some(ids) = &node_ids {
-                        ids.set_place(ui.build_cx(), item_id, position);
-                    }
                     // The collection claims the parts of the row's toggle cells, which the row reports under its cells.
                     self.claims.extend(claimed_columns.iter().map(|column| super::TOGGLE_CELL.at(key_hash(&(&key, column)))));
                     debug_assert!(
@@ -591,8 +588,9 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     if shown {
                         ui.build_cx().count_band_row();
                     }
+                    // The row's place in the set goes to its item's access node through the placement (`RowPlaces`).
                     if let Some(node) = node {
-                        band_nodes.push((node, at));
+                        band_nodes.push(BandPlace { node, at, item: item_id, place: position });
                     }
                     placed_keys.push(hash);
                     // The rename editor is the collection's, over the label the row's closure told: its end is the

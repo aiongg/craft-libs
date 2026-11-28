@@ -126,8 +126,12 @@ impl Kept {
         self.ids = Some(IdEntry { ids, id: id.value(), node });
     }
 
-    /// The place in its set its collection gave this node's item (`set_place`).
+    /// The place in its set its collection gave this node's item: a band row's on the model from its collection's
+    /// placement (`RowFacts::place_of`), any other item's from `set_place`.
     pub(crate) fn place(&self) -> Option<SetPosition> {
+        if let Some(rows) = &self.band_of {
+            return rows.place_of(self.id);
+        }
         let entry = self.ids.as_ref()?;
         entry.ids.0.borrow().places.get(&entry.id).copied()
     }

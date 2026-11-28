@@ -101,10 +101,12 @@ mod keys;
 mod lead;
 mod measure;
 #[cfg(feature = "testing")]
+pub(crate) use measure::counts;
+#[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use measure::counts::{
-    take_collection_measures, take_edge_cursors, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
-    take_rows_named, take_widest_runs,
+    take_collection_measures, take_edge_cursors, take_layout_builds, take_place_patches, take_row_builds, take_row_items, take_row_measures,
+    take_row_selections, take_rows_named, take_widest_runs,
 };
 pub(crate) use measure::report_cell_width;
 mod members;

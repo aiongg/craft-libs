@@ -721,14 +721,17 @@ pub(crate) struct Kept {
     pub(crate) on_lead: bool,
     /// The facts a band row view gave this row at its last build (`RowFacts::give`): other facts run the row.
     pub(crate) given_facts: Option<std::sync::Arc<crate::runtime::env::ItemFacts>>,
+    /// The rows of the collection on the model whose band row this node is: its place in the set is their placement's
+    /// (`RowFacts::place_of`), read when its access node is built or patched.
+    pub(crate) band_of: Option<super::items::RowFacts>,
     /// A band row showed the lead when its current press began (`CxCore::pressed_on_lead`).
     pub(crate) press_on_lead: bool,
     /// The current press, on a part that does not claim it, goes on to the collection on the model above as a press on
     /// its row (`DescendantWatch::hand_on`).
     pub(crate) press_handed: bool,
     pub(crate) placed: Vec<Placed>,
-    /// A collection's content node on the model: its band rows, placed by their index (`items::RowPlaces`).
-    pub(crate) rows: Option<super::items::RowPlaces>,
+    /// A collection's content node on the model: its band rows, placed by their index (`RowFacts::place`).
+    pub(crate) rows: Option<super::items::RowFacts>,
     /// A scope's returned value; for a shaped component node, what its last pass reported (`ShapeHooks::take_kept`).
     pub(crate) value: Option<Box<dyn Any>>,
     /// A view's props and the place it was entered at, which it restarts from (`rt/view.rs`); `None` for every other
@@ -948,6 +951,7 @@ impl Kept {
             press_to: None,
             on_lead: false,
             given_facts: None,
+            band_of: None,
             press_on_lead: false,
             press_handed: false,
         }

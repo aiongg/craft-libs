@@ -35,6 +35,8 @@ use craft_behavior::{ItemLayout, ScrollPos};
 use craft_theme::Tokens;
 use craft_ui_rt::{BuildCx, DisplayList, NodeId, Pos2, Rect, State, Vec2};
 
+use crate::runtime::access::SetPosition;
+
 use super::node::{Placed, Pointer, ScopeNode};
 use super::scroll::{ScrollKept, ScrollNode, overscan};
 use super::ui::{Flow, Ui};
@@ -241,16 +243,16 @@ fn content_node<R>(
             // On the model the band rows lie where their index places them: the rows a build reached place nothing.
             let places = facts.0.borrow_mut().places.take();
             if let Some(places) = places {
-                let mut listed: Vec<NodeId> = places.rows.iter().map(|(node, _)| *node).collect();
+                let mut listed: Vec<NodeId> = places.rows.iter().map(|row| row.node).collect();
                 if let Some((row, editor)) = places.editor
                     && let Some(at) = listed.iter().position(|node| *node == row)
                 {
                     listed.insert(at + 1, editor);
                 }
                 cx.arrange_children(listed);
-                flow.placed.retain(|placed| !places.rows.iter().any(|(node, _)| *node == placed.node));
-                if ck.rows.as_ref().is_none_or(|held| !held.same(&places)) {
-                    ck.rows = Some(places);
+                flow.placed.retain(|placed| !places.rows.iter().any(|row| row.node == placed.node));
+                ck.rows.get_or_insert_with(|| facts.clone());
+                if facts.placed(cx, places) {
                     cx.request_layout();
                 }
             }
@@ -291,6 +293,8 @@ struct RowFactsMap {
     keeps: bool,
     /// The band rows' placement by index this build gave ([`RowFacts::place_by_index`]).
     places: Option<RowPlaces>,
+    /// The band rows' placement the content node lays out and their items' access nodes read ([`RowFacts::placed`]).
+    placed: Option<RowPlaces>,
 }
 
 /// A collection's band rows on the model as its content node lays them out: each row's node with its index in the
@@ -298,7 +302,7 @@ struct RowFactsMap {
 /// its index, so an insertion above kept rows moves them with no visit and no per-row write.
 #[derive(Clone)]
 pub(crate) struct RowPlaces {
-    pub(crate) rows: Vec<(NodeId, usize)>,
+    pub(crate) rows: Vec<BandPlace>,
     /// The rect of row `at` in the content's coordinates.
     pub(crate) rect: Rc<dyn Fn(usize) -> Rect>,
     /// Names the layout `rect` reads: an equal stamp and equal rows place every row where it was.
@@ -307,18 +311,31 @@ pub(crate) struct RowPlaces {
     pub(crate) editor: Option<(NodeId, NodeId)>,
 }
 
+/// A band row as the content node places it: its view's node, its index in the order, and its item's `Id` and place in
+/// the set, which the item's access node reads at access time ([`RowFacts::place_of`]).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct BandPlace {
+    pub(crate) node: NodeId,
+    pub(crate) at: usize,
+    pub(crate) item: Id,
+    pub(crate) place: SetPosition,
+}
+
 impl RowPlaces {
     /// Places the rows under the content node being laid out.
-    pub(crate) fn place(&self, cx: &mut craft_ui_rt::LayoutCx<'_>, shift: Vec2) {
-        for &(node, at) in &self.rows {
-            let rect = (self.rect)(at);
-            cx.layout_child(node, craft_ui_rt::Constraints::tight(rect.size()));
-            cx.place_child(node, rect.min.to_vec2() - shift);
+    fn place(&self, cx: &mut craft_ui_rt::LayoutCx<'_>, shift: Vec2) {
+        for row in &self.rows {
+            let rect = (self.rect)(row.at);
+            cx.layout_child(row.node, craft_ui_rt::Constraints::tight(rect.size()));
+            cx.place_child(row.node, rect.min.to_vec2() - shift);
         }
     }
 
-    fn same(&self, other: &RowPlaces) -> bool {
-        self.stamp == other.stamp && self.rows == other.rows
+    /// Every row lies where `other` placed it.
+    fn same_rects(&self, other: &RowPlaces) -> bool {
+        self.stamp == other.stamp
+            && self.rows.len() == other.rows.len()
+            && self.rows.iter().zip(&other.rows).all(|(a, b)| a.node == b.node && a.at == b.at)
     }
 }
 
@@ -398,6 +415,45 @@ impl RowFacts {
         let mut map = self.0.borrow_mut();
         map.keeps = true;
         map.places = Some(places);
+    }
+
+    /// Takes `places` as the band rows' placement: the items whose place in the set changed patch their kept access
+    /// nodes, and nothing runs. Returns whether a row lies elsewhere than the last placement put it.
+    fn placed(&self, cx: &mut BuildCx<'_>, places: RowPlaces) -> bool {
+        let mut map = self.0.borrow_mut();
+        let held = map.placed.take();
+        let moved = held.as_ref().is_none_or(|held| !held.same_rects(&places));
+        if let Some(held) = &held {
+            let ids = super::ids::NodeIds::of(cx);
+            // The rows keep their order across most changes: each search starts after the last row found.
+            let mut from = 0;
+            for row in &places.rows {
+                let n = held.rows.len();
+                let Some(found) = (0..n).map(|i| (from + i) % n).find(|&i| held.rows[i].item == row.item) else { continue };
+                from = found + 1;
+                if held.rows[found].place != row.place
+                    && let Some(node) = ids.as_ref().and_then(|ids| ids.node_of(row.item))
+                {
+                    #[cfg(feature = "testing")]
+                    crate::contract::items::counts::count_place_patch(row.item);
+                    cx.patch_access_of(node);
+                }
+            }
+        }
+        map.placed = Some(places);
+        moved
+    }
+
+    /// Lays out the band rows under the content node at their last placement.
+    pub(crate) fn place(&self, cx: &mut craft_ui_rt::LayoutCx<'_>, shift: Vec2) {
+        if let Some(places) = &self.0.borrow().placed {
+            places.place(cx, shift);
+        }
+    }
+
+    /// The place in the set of the band row whose item is `item`, at the last placement.
+    pub(crate) fn place_of(&self, item: Id) -> Option<SetPosition> {
+        self.0.borrow().placed.as_ref()?.rows.iter().find(|row| row.item == item).map(|row| row.place)
     }
 
     /// Forgets row `id`, which left the band of a collection on the model.

@@ -18,8 +18,8 @@ use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, SubRowGroup, SubRows};
 use craft_ui::contract::PlainData;
 use craft_ui_panels::contract::{
-    Act, Entry, Tracked, Ui, View, take_collection_measures, take_edge_cursors, take_row_builds, take_row_items, take_row_measures,
-    take_row_selections, take_rows_named,
+    Act, Entry, Tracked, Ui, View, take_collection_measures, take_edge_cursors, take_place_patches, take_row_builds, take_row_items,
+    take_row_measures, take_row_selections, take_rows_named,
 };
 use craft_ui_panels::list::ThumbSize;
 use craft_ui_panels::primitives::IconSpec;
@@ -2001,8 +2001,10 @@ fn a_delete_and_an_add_at_the_bottom_move_the_divider_and_the_add_runs_the_new_r
 fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place_and_rect() {
     // On the model the rows' content node keeps the rows its build does not reach and lays each out from its index in
     // the order. An insert visits the row that enters alone, a delete or a move only the row the band gains at its end;
-    // the rows that stay move to their new rects and places in the set with no visit. A scroll keeps them too.
+    // the rows that stay move to their new rects and places in the set with no visit. A scroll keeps them too. The
+    // placement patches the access node of each row whose place in the set changed, and of no other.
     let mut visits = Vec::new();
+    let mut patched = Vec::new();
     for n in [20u32, 600] {
         let mut h = panel(n as usize);
         let rows_ok = |h: &Harness<App>, what: &str| {
@@ -2023,7 +2025,9 @@ fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place
             }
         };
         let place = |h: &Harness<App>, label: &str| h.tree().data_of(row(h, label).id).and_then(|node| node.position_in_set());
+        let patches = || take_place_patches().len();
         let mut step = |h: &mut Harness<App>, edit: &dyn Fn(&mut App)| {
+            let _ = patches();
             edit(h.state_mut());
             let report = h.step().last_report();
             h.settle();
@@ -2059,10 +2063,14 @@ fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place
             "N={n}: the move takes Layer 3 to the top"
         );
         rows_ok(&h, "after a move");
+        // Only Layer 3, Layer 1 and Layer 2 changed places; the set keeps its size.
+        let move_patches = patches();
+        assert!((2..=3).contains(&move_patches), "N={n}: the move patches the rows whose place changed alone: {move_patches}");
         let first = row(&h, "Layer 2").rect();
         h.wheel_at(first.center(), Vec2::new(0.0, -first.height() * 3.0));
         h.settle();
         rows_ok(&h, "after a scroll down");
+        assert_eq!(patches(), 0, "N={n}: a scroll changes no row's place in the set");
         h.wheel_at(first.center(), Vec2::new(0.0, first.height() * 6.0));
         h.settle();
         assert_eq!(place(&h, "Layer 3"), Some(0), "N={n}: scrolled to the top, Layer 3 is the first row");
@@ -2072,8 +2080,10 @@ fn an_insert_a_delete_and_a_move_visit_no_kept_row_and_every_row_keeps_its_place
         // At 20 layers the band holds every row; at 600 the row a delete or a move takes out of it lets the next one in.
         assert!(moved <= 1, "N={n}: the move visits at most the row the band gains: {moved}");
         visits.push(inserted);
+        patched.push(move_patches);
     }
     assert_eq!(visits[0], visits[1], "an insert visits the same rows at 20 and 600 layers");
+    assert_eq!(patched[0], patched[1], "a move patches the same rows at 20 and 600 layers");
 }
 
 /// The panel over `n` flat layers under a group at the top that holds the first two, open.

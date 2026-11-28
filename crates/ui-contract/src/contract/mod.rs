@@ -102,8 +102,8 @@ pub use items::{measure_item, show_item, show_item_in_flow};
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub use items::{
-    take_collection_measures, take_edge_cursors, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections,
-    take_rows_named, take_widest_runs,
+    take_collection_measures, take_edge_cursors, take_layout_builds, take_place_patches, take_row_builds, take_row_items, take_row_measures,
+    take_row_selections, take_rows_named, take_widest_runs,
 };
 #[doc(hidden)]
 pub use label::colon_of;

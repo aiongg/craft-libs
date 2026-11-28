@@ -366,6 +366,9 @@ pub(crate) fn show_shaped<C: Component>(
             // Facts a band row view gave in this build run the row when they moved: no cell write marks it.
             let given = row.as_ref().filter(|(_, given)| *given).map(|(facts, _)| Arc::clone(facts));
             let given_moved = given.is_some() && kept.given_facts != given;
+            if given.is_some() && kept.band_of.is_none() {
+                kept.band_of = cx.provided::<super::items::RowFacts>();
+            }
             kept.given_facts = given;
             let row = row.map(|(facts, _)| facts);
             let banded = row.is_some();

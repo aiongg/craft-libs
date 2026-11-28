@@ -706,6 +706,7 @@ pub(crate) mod counts {
         pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROW_SELECTIONS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static ROWS_NAMED: Log = const { RefCell::new(Vec::new()) };
+        static PLACE_PATCHES: Log = const { RefCell::new(Vec::new()) };
         static EDGE_CURSORS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
 
@@ -767,6 +768,17 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_rows_named() -> Vec<(Id, u32)> {
         ROWS_NAMED.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    pub(crate) fn count_place_patch(item: Id) {
+        count(&PLACE_PATCHES, item);
+    }
+
+    /// The band rows on the model whose item's access node a placement patched for a new place in the set since the
+    /// last take, by item id, with how many times.
+    #[doc(hidden)]
+    pub fn take_place_patches() -> Vec<(Id, u32)> {
+        PLACE_PATCHES.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The collections whose step 5 ran since the last take, in a run, a measuring run or a kept visit, by collection
