@@ -31,6 +31,7 @@ pub mod overlay;
 mod pages;
 mod paint_ui;
 mod props;
+mod reader;
 mod registry;
 #[doc(hidden)]
 pub mod reorder;
@@ -100,7 +101,9 @@ pub use items::{ListModel, RowOrder, RowUi};
 pub use items::{measure_item, show_item, show_item_in_flow};
 #[cfg(feature = "testing")]
 #[doc(hidden)]
-pub use items::{take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_widest_runs};
+pub use items::{
+    take_collection_measures, take_layout_builds, take_row_builds, take_row_items, take_row_measures, take_row_selections, take_widest_runs,
+};
 #[doc(hidden)]
 pub use label::colon_of;
 pub use label::{
@@ -118,6 +121,7 @@ pub use overlay::{Overlay, OverlayUi, Overlays, Popup, PopupHandle, SizeLimits, 
 pub use pages::Pages;
 pub use paint_ui::PaintUi;
 pub use props::{Common, Props, Resolved, Tooltip, TooltipAt, TooltipSpec, TooltipWhen};
+pub use reader::{Memo, Reader};
 #[doc(hidden)]
 pub use registry::{CollectionEntry, ContainerEntry, Exemption, LeafEntry, PatternKind, PatternProbe, Probe, Registration, ShowEntry};
 pub use sampler::{CanvasGesture, Sampler};

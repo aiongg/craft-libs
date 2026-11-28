@@ -4,7 +4,7 @@
 //! rows; relations only, no times.
 
 use crate::skeleton::Chip;
-use craft_ui_contract::contract::{Tracked, Ui, View};
+use craft_ui_contract::contract::{Reader, Tracked, Ui, View};
 use craft_ui_contract::testing::Harness;
 use craft_ui_rt::{FrameReport, Pos2, Rect, Vec2};
 use std::cell::Cell;
@@ -26,7 +26,7 @@ impl View<App> for Row {
     fn body(&self, app: &App, ui: &mut Ui) {
         app.row_runs.set(app.row_runs.get() + 1);
         // Only the parity of the row's entry shows: a write that keeps it reruns nothing.
-        let odd = ui.memo(app, self.0, |app: &App, at: &usize| app.doc[*at] % 2 == 1);
+        let odd = ui.memo(app, self.0, |app: &App, at: &usize, _: &mut Reader<'_>| app.doc[*at] % 2 == 1);
         let _ = Chip::new(if odd { "odd" } else { "even" }).show(ui);
     }
 }

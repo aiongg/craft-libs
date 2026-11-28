@@ -10,14 +10,19 @@
 extern crate craft_ui_panels as craft_ui;
 
 use craft_behavior::{EditEvent, SelectionChange};
-use craft_layers::ui::mock::FakeLayers;
+use craft_behavior::IconId;
+use craft_layers::ui::mock::{FakeLayers, take_selection_builds};
 use craft_layers::ui::options::LayersSettings;
 use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersPanel, take_footer_runs, take_row_runs};
 use craft_layers::ui::thumbs::LayerThumb;
 use craft_layers::ui::tree::{LayerPart, LayerRowKey, LayerSelection};
-use craft_ui_panels::contract::{Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures};
+use craft_ui_panels::contract::{
+    Act, Entry, Tracked, Ui, View, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_selections,
+};
 use craft_ui_panels::list::ThumbSize;
+use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{ThumbSource, ThumbnailOptions, Thumbnails};
+use craft_ui_panels::sections::{FooterAction, FooterBar, Pick};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
 use craft_ui_platform_headless::{Contact, Input};
 use craft_ui_rt::{Key, Mods, PointerButton, PointerPhase, Pos2, Rect, StepReport, Vec2};
@@ -50,21 +55,53 @@ fn take_panel_runs() -> u32 {
 impl View<App> for Layers {
     fn body(&self, app: &App, ui: &mut Ui<'_, '_>) {
         PANEL_RUNS.with(|runs| runs.set(runs.get() + 1));
-        let thumbs = Thumbnails::<LayerThumb<u32>>::in_context(ui.ctx(), "rt-layer-thumbs", ThumbnailOptions::new());
-        let _ = LayersPanel::new(|app: &App| &*app.doc)
-            .settings(|app: &App| &app.settings)
-            // The document is the thumbnail source, as an app's is: a row that read it in its body would run at every
-            // document write.
-            .thumbnails(thumbs, |app: &App| -> &dyn ThumbSource<LayerThumb<u32>> { &*app.doc })
-            .lock_column(true)
-            .blend_rows(false)
-            .filter_bar(false)
-            .deletable(true)
-            .document(0u64)
-            .row_menu(|_| vec![Entry::new(String::from("rename"), ROW_MENU_ITEM).into()])
-            .on_event(apply)
+        let _ = configured(ui).show(app, ui);
+    }
+}
+
+/// The panel as both trial views configure it.
+fn configured<'a>(ui: &mut Ui) -> LayersPanel<'a, App, FakeLayers> {
+    let thumbs = Thumbnails::<LayerThumb<u32>>::in_context(ui.ctx(), "rt-layer-thumbs", ThumbnailOptions::new());
+    LayersPanel::new(|app: &App| &*app.doc)
+        .settings(|app: &App| &app.settings)
+        // The document is the thumbnail source, as an app's is: a row that read it in its body would run at every
+        // document write.
+        .thumbnails(thumbs, |app: &App| -> &dyn ThumbSource<LayerThumb<u32>> { &*app.doc })
+        .lock_column(true)
+        .blend_rows(false)
+        .filter_bar(false)
+        .deletable(true)
+        .document(0u64)
+        .row_menu(|_| vec![Entry::new(String::from("rename"), ROW_MENU_ITEM).into()])
+        .on_event(apply)
+}
+
+/// The host's own New Layer button, in the footer `HostFooterLayers` gives the panel.
+const HOST_NEW_LAYER: &str = "Host New Layer";
+
+/// The app's Layers panel with the host's footer in place of the panel's buttons, as an app with its own footer shows
+/// it: the footer's button takes its click through `FooterBar::on_pick`, at the event.
+#[derive(PartialEq)]
+struct HostFooterLayers;
+
+impl View<App> for HostFooterLayers {
+    fn body(&self, app: &App, ui: &mut Ui<'_, '_>) {
+        let _ = configured(ui)
+            .footer(|ui| {
+                let actions = [FooterAction::new(IconSpec::svg(IconId::new("new_layer")), HOST_NEW_LAYER)];
+                let _ = FooterBar::actions(actions).on_pick(|act: &mut Act<'_, App>, _: Pick| add_layer(&mut act.app.doc)).show_footer(ui);
+            })
             .show(app, ui);
     }
+}
+
+/// New Layer, as the experiment's glue applies it: above the active layer, or at the top, and selected.
+fn add_layer(doc: &mut Tracked<FakeLayers>) {
+    doc.edit(|tree| {
+        let id = tree.layers.len() + 1;
+        let info = craft_layers::ui::tree::LayerInfo::new(format!("Layer {id}"), craft_layers::ui::tree::LayerKind::Pixel);
+        tree.add_above_active(info);
+    });
 }
 
 /// As the experiment's glue applies them: a plain press is a `Set`, a sweep ends with a `Commit`; New Layer goes in
@@ -111,17 +148,17 @@ fn apply(act: &mut Act<'_, App>, event: LayersEvent<u32>) {
             }
         }
         LayersEvent::Rename { layer, text, .. } => doc.edit(|tree| tree.layer_mut(layer).info.name = text),
-        LayersEvent::Footer(LayersFooterAction::NewLayer { .. }) => doc.edit(|tree| {
-            let id = tree.layers.len() + 1;
-            let info = craft_layers::ui::tree::LayerInfo::new(format!("Layer {id}"), craft_layers::ui::tree::LayerKind::Pixel);
-            tree.add_above_active(info);
-        }),
+        LayersEvent::Footer(LayersFooterAction::NewLayer { .. }) => add_layer(doc),
         _ => {}
     }
 }
 
 fn view(ui: &mut Ui, app: &mut App) {
     ui.view(&*app, Layers);
+}
+
+fn host_footer_view(ui: &mut Ui, app: &mut App) {
+    ui.view(&*app, HostFooterLayers);
 }
 
 fn app(n: usize) -> App {
@@ -1018,4 +1055,84 @@ fn f2_after_a_committed_rename_opens_a_field_that_takes_typing() {
         assert!(h.state().doc.layers.iter().any(|layer| layer.info.name == "Layer 6"), "N={n}: Escape keeps the name");
         assert_eq!(access_focus(&h).as_deref(), Some("Layer 6"), "N={n}: the focus goes back to the renamed row");
     }
+}
+
+#[test]
+fn a_select_builds_the_apps_selection_once_per_write_at_any_length() {
+    // Every band row's selection and facts memos, the list's lead and the press's pick read the panel's one selection
+    // memo, so each click's one write builds the app's selection once, however long the list.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let _ = take_selection_builds();
+        let third = row(&h, "Layer 3");
+        h.click(&third);
+        let plain = take_selection_builds();
+        let eighth = row(&h, "Layer 8");
+        h.hold(Mods::SHIFT);
+        h.click(&eighth);
+        let extended = take_selection_builds();
+        let fifth = row(&h, "Layer 5");
+        h.hold(Mods::CMD);
+        h.click(&fifth);
+        h.hold(Mods::NONE);
+        let toggled = take_selection_builds();
+        let selection = &h.state().doc.selection.layers;
+        assert!(
+            selection.contains(&8) && !selection.contains(&5),
+            "N={n}: the clicks extend the selection to Layer 8 and take Layer 5 out: {selection:?}"
+        );
+        assert_eq!((plain, extended, toggled), (1, 1, 1), "N={n}: a click, a Shift click and a Cmd click each build the selection once");
+    }
+}
+
+#[test]
+fn a_rename_builds_the_selection_once_and_evaluates_no_rows_selection() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let (_, _) = (take_selection_builds(), take_row_selections());
+        h.state_mut().doc.edit(|tree| tree.layer_mut(7).info.name = String::from("Renamed"));
+        h.step();
+        let _ = row(&h, "Renamed");
+        assert_eq!(take_selection_builds(), 1, "N={n}: the document write builds the selection once");
+        assert_eq!(take_row_selections(), Vec::new(), "N={n}: the selection holds, so no band row's selection memo evaluates");
+    }
+}
+
+#[test]
+fn a_shift_cmd_range_click_builds_the_selection_once() {
+    // Shift+Cmd adds the rows from the anchor to the clicked row: the pick tests every row of the order against the
+    // selection memo at the event, and only the write that follows builds the app's selection.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let third = row(&h, "Layer 3");
+        h.click(&third);
+        let _ = take_selection_builds();
+        let seventh = row(&h, "Layer 7");
+        h.hold(Mods { shift: true, ..Mods::CMD });
+        h.click(&seventh);
+        h.hold(Mods::NONE);
+        let selection = &h.state().doc.selection.layers;
+        assert!(selection.contains(&3) && selection.contains(&7) && selection.len() == 5, "N={n}: Layers 3 to 7 are selected: {selection:?}");
+        assert_eq!(take_selection_builds(), 1, "N={n}: the range click builds the selection once, for its write");
+    }
+}
+
+#[test]
+fn a_host_footer_pick_adds_the_layer_in_one_round_at_any_length() {
+    let mut costs = Vec::new();
+    for n in [20, 600] {
+        let mut h = Harness::builder().with_size(PANEL).build_ui_state(host_footer_view, app(n));
+        h.settle();
+        let target = h.get_by_label(HOST_NEW_LAYER);
+        h.hover(&target);
+        h.press(&target);
+        let _ = take_row_runs();
+        h.release(&target);
+        let released = h.last_report();
+        let built = take_row_runs();
+        assert_eq!(h.state().doc.layers.len(), n + 1, "N={n}: the host's New Layer adds one layer");
+        assert_eq!(released.frame.rounds, 1, "N={n}: the pick runs at the click, so the edit's round is the only one: {released:?}");
+        costs.push((released.frame.rounds, released.frame.restarts, released.frame.runs, built.len()));
+    }
+    assert_eq!(costs[0], costs[1], "a host footer pick runs the same nodes at 20 and 600 layers");
 }

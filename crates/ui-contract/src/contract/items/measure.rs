@@ -694,6 +694,7 @@ pub(crate) mod counts {
         pub(in crate::contract::items) static ROW_ITEMS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static LAYOUT_BUILDS: Log = const { RefCell::new(Vec::new()) };
         pub(in crate::contract::items) static COLLECTION_MEASURES: Log = const { RefCell::new(Vec::new()) };
+        pub(in crate::contract::items) static ROW_SELECTIONS: Log = const { RefCell::new(Vec::new()) };
     }
 
     pub(in crate::contract::items) fn count(log: &'static LocalKey<Log>, id: Id) {
@@ -729,6 +730,13 @@ pub(crate) mod counts {
     #[doc(hidden)]
     pub fn take_layout_builds() -> Vec<(Id, u32)> {
         LAYOUT_BUILDS.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+
+    /// The band rows on the model whose selection memo (selected, lead, toggle cells) evaluated since the last take, by
+    /// item id, with how many times.
+    #[doc(hidden)]
+    pub fn take_row_selections() -> Vec<(Id, u32)> {
+        ROW_SELECTIONS.with(|log| std::mem::take(&mut *log.borrow_mut()))
     }
 
     /// The collections whose step 5 ran since the last take, in a run, a measuring run or a kept visit, by collection

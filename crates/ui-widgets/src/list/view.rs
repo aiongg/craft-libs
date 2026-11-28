@@ -250,9 +250,10 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
     }
 
     /// Whether the row of a key is selected: each band row reads it, so a pick reruns only the rows that flip, and a
-    /// press reads it to resolve the pick.
+    /// press reads it to resolve the pick. A selection the app builds is a memo of the showing view
+    /// ([`Ui::memo_cell`](crate::contract::Ui::memo_cell)) that this reads through its [`Reader`](crate::contract::Reader).
     #[must_use]
-    pub fn selected<A: 'static>(mut self, selected: impl Fn(&A, &K) -> bool + 'static) -> Self {
+    pub fn selected<A: 'static>(mut self, selected: impl Fn(&A, &K, &mut crate::contract::Reader<'_>) -> bool + 'static) -> Self {
         self.model.get_or_insert_default().selected(selected);
         self
     }
@@ -267,7 +268,7 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
 
     /// The app's active item (Layers' active layer): the list's lead until the list's input moves the lead.
     #[must_use]
-    pub fn lead<A: 'static>(mut self, lead: impl Fn(&A) -> Option<K> + 'static) -> Self {
+    pub fn lead<A: 'static>(mut self, lead: impl Fn(&A, &mut crate::contract::Reader<'_>) -> Option<K> + 'static) -> Self {
         self.model.get_or_insert_default().lead(lead);
         self
     }

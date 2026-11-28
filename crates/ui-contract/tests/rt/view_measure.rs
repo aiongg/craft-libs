@@ -6,7 +6,7 @@
 //! 600 row views in the container's body; relations only, no times.
 
 use crate::skeleton::{Chip, Footed};
-use craft_ui_contract::contract::{Tracked, Ui, View};
+use craft_ui_contract::contract::{Reader, Tracked, Ui, View};
 use craft_ui_contract::testing::Harness;
 use craft_ui_rt::Vec2;
 use std::cell::Cell;
@@ -69,7 +69,7 @@ struct FooterView;
 impl View<App> for FooterView {
     fn body(&self, app: &App, ui: &mut Ui) {
         app.footer_runs.set(app.footer_runs.get() + 1);
-        let facts = ui.memo(app, (), |app: &App, _: &()| *app.facts);
+        let facts = ui.memo(app, (), |app: &App, _: &(), _: &mut Reader<'_>| *app.facts);
         let held = ui.state(|| 0_u32);
         let held = ui.get(held);
         let _ = Chip::new(&format!("f{}", (facts + held + *app.shown) % 10)).show(ui);

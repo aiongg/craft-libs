@@ -307,10 +307,14 @@ impl BuildCx<'_> {
         memo
     }
 
-    /// `f`'s value with `app`, evaluated once with no reader ([`Store::evaluate_once`]): a measuring run's memo ahead
-    /// of the node that will own it.
-    pub fn evaluate_once<A: 'static, T: PartialEq + 'static>(&mut self, app: &A, f: impl Fn(&A, &mut crate::state::MemoCx<'_>) -> T + 'static) -> T {
-        self.rt.store.evaluate_once(app, f)
+    /// A memo freed at the end of this build pass ([`Store::pass_memo`]): a measuring run's memo ahead of the node
+    /// that will own it.
+    pub fn pass_memo<A: 'static, T: PartialEq + 'static>(
+        &mut self,
+        app: &A,
+        f: impl Fn(&A, &mut crate::state::MemoCx<'_>) -> T + 'static,
+    ) -> crate::state::MemoCell<T> {
+        self.rt.store.pass_memo(app, f)
     }
 
     /// The cell `key` names until the end of this build pass ([`Store::pass_cell`]): a measuring run's state ahead of

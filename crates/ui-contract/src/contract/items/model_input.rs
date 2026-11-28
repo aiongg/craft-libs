@@ -1,8 +1,8 @@
 //! Input on a collection on the model, resolved at event time with the app the host lends: presses on rows and toggle
 //! cells, their releases, and the keys at the lead. The collection's instance takes each and queues one call; the call
-//! reads the order memo, `selected` and the list's lead and anchor as they are when it runs, moves the lead cell and
-//! calls the collection's `on_event` handler. Nothing is delivered, so the collection does not run; a lead that a key
-//! moves out of view runs it once, to scroll the rows.
+//! reads the order memo, `selected` (peeking the memos it reads) and the list's lead and anchor as they are when it
+//! runs, moves the lead cell and calls the collection's `on_event` handler. Nothing is delivered, so the collection does
+//! not run; a lead that a key moves out of view runs it once, to scroll the rows.
 
 use std::any::Any;
 use std::marker::PhantomData;
@@ -19,7 +19,7 @@ use craft_ui_rt::{Call, NodeId, Pos2, Rangef, Rect, Runtime, Vec2};
 use super::model::{ModelShared, ModelSource, RowOrder};
 use super::pick::{Picker, range};
 use super::toggle_press::TogglePress;
-use crate::contract::Handlers;
+use crate::contract::{Handlers, Reader};
 use crate::contract::collection::{CollectionEvent, DeleteTarget, LeadSource, OpenChange, SelectMode, SpaceAction, ToggleColumn, ToggleEdit};
 
 /// The sweep a press on a sweepable toggle cell began: the run that takes the drag after it goes on with it
@@ -165,7 +165,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         let now = Self::now(shared, fallback, rt);
         let Some(at) = now.order.index_of(&key) else { return };
         let selected = shared.fns.borrow().selected.clone();
-        let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at)));
+        let store = rt.store();
+        let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at), &mut Reader::peeking(store)));
         let picker = Picker {
             order: &*now.order,
             selected: &test,
@@ -241,7 +242,7 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> Press<K, E> {
         if clears {
             let order = Self::now(shared, fallback, rt).order;
             let selected = shared.fns.borrow().selected.clone();
-            if selected.is_some_and(|selected| (0..order.len()).any(|at| selected(&*app, &order.key(at)))) {
+            if selected.is_some_and(|selected| (0..order.len()).any(|at| selected(&*app, &order.key(at), &mut Reader::peeking(rt.store())))) {
                 events.push(CollectionEvent::Selection { change: SelectionChange::Clear, by: LeadSource::Pointer, mods });
             }
         }
@@ -411,7 +412,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                 return;
             }
             let selected = shared.fns.borrow().selected.clone();
-            let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &order.key(at)));
+            let store = rt.store();
+            let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &order.key(at), &mut Reader::peeking(store)));
             let picker = Picker { order, selected: &test, lead: now.lead, anchor: now.anchor, seed: None, mode: props.mode, beside_current: false };
             let keys = (LeadSource::Keys, Mods::NONE);
             let mut events: Vec<CollectionEvent<K, E>> = Vec::new();
@@ -579,7 +581,8 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
                 let now = Self::now(&shared, &fallback, rt);
                 if let Some(at) = now.order.index_of(&key) {
                     let selected = shared.fns.borrow().selected.clone();
-                    let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at)));
+                    let store = rt.store();
+                    let test = |at: usize| selected.as_ref().is_some_and(|selected| selected(&*app, &now.order.key(at), &mut Reader::peeking(store)));
                     let picker = Picker {
                         order: &*now.order,
                         selected: &test,
