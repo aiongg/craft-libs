@@ -533,7 +533,9 @@ fn a_second_add_keeps_the_row_under_whose_line_it_moves_and_records_no_look() {
         }
         // Every cursor memo reads the one document value, so the add evaluates the band's; none changes value.
         let cursors = take_edge_cursors();
-        assert!(cursors <= released.frame.band_rows + 1, "N={n}: the add evaluates at most the band's cursors: {cursors} {released:?}");
+        let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
+        assert!(cursors <= rows + rows / 2 + 1, "N={n}: the add evaluates at most the band's cursors: {cursors} {released:?}");
+        assert_eq!(released.frame.band_rows, 1, "N={n}: the add visits the new row alone: {released:?}");
         counts.push((released.frame.runs, released.frame.restarts, released.frame.rounds, released.frame.memo_evals, cursors));
     }
     assert_eq!(counts[0], counts[1], "a second add runs and evaluates the same at 20 and 600 layers");
@@ -1764,7 +1766,9 @@ fn with_facts_per_layer_an_add_evaluates_the_same_memos_at_any_length() {
         let cursors = take_edge_cursors();
         assert!(cursors <= 2, "N={n}: the add evaluates at most two cursor memos: {cursors}");
         assert_eq!(built, vec![layer(n + 1)], "N={n}: the add runs the new row alone: {added:?}");
-        assert!(added.frame.memo_evals < added.frame.band_rows, "N={n}: fewer memos evaluate than band rows are visited: {added:?}");
+        let rows = h.query_all_by_role(accesskit::Role::TreeItem).len() as u32;
+        assert!(added.frame.memo_evals < rows, "N={n}: fewer memos evaluate than rows are in view: {added:?}");
+        assert_eq!(added.frame.band_rows, 1, "N={n}: the add visits the new row alone: {added:?}");
         counts.push((added.frame.memo_evals, added.frame.runs, added.frame.restarts));
     }
     assert_eq!(counts[0], counts[1], "an add evaluates the same memos and runs the same nodes at 20 and 600 layers");

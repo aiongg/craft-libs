@@ -695,9 +695,10 @@ fn an_unclaimed_modified_press_on_a_claiming_part_is_a_row_press() {
 
 #[test]
 fn a_run_that_keeps_every_band_row_allocates_the_same_at_any_band_length() {
-    // Two keys swapped below the band run the list, which places every band row again where it was: a kept row's
-    // props hold the facts all band rows share by handle and its own inline, so placing it allocates nothing. The two
-    // lists' bands (35 and 60 rows) fill per-run vectors of the same capacity, so a difference is per-row allocation.
+    // Two keys swapped below the band run the list, which walks every band row and visits none: a kept row's props
+    // hold, its cells are written only where they differ and the content node lays it out by its index, so the walk
+    // allocates nothing per row. The two lists' bands (35 and 60 rows) fill per-run vectors of the same capacity, so a
+    // difference is per-row allocation.
     use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
     let mut counts = Vec::new();
     for height in [460.0, 800.0] {
@@ -711,11 +712,11 @@ fn a_run_that_keeps_every_band_row_allocates_the_same_at_any_band_length() {
         let report = h.step_now().frame;
         let allocations = thread_allocations() - before;
         assert!(h.state().built.borrow().is_empty(), "no row is built (height {height}): {report:?}");
-        counts.push((allocations, report.band_rows));
+        assert_eq!(report.band_rows, 0, "no row is visited (height {height}): {report:?}");
+        counts.push(allocations);
     }
     assert!(installed(), "the rt binary installs the counting allocator");
-    assert!(counts[0].1 < counts[1].1, "the taller list places more band rows: {counts:?}");
-    let (more_rows, more_allocations) = (counts[1].1 - counts[0].1, counts[1].0.saturating_sub(counts[0].0));
+    let (more_rows, more_allocations) = (60 - 35, counts[1].saturating_sub(counts[0]));
     assert!(more_allocations * 8 < more_rows as u64, "the {more_rows} more band rows allocate nothing; vectors may grow once: {counts:?}");
 }
 
