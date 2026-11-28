@@ -226,6 +226,8 @@ impl Ui<'_, '_> {
                         std::any::type_name::<A>()
                     );
                     cx.restartable(wants);
+                    // What the view shows has its own access nodes: the view only places it.
+                    cx.access_transparent();
                 }
                 let shown = kept.id != Id::NULL;
                 let same = kept.view.as_ref().is_some_and(|e| e.props.same(&view) && e.env_key == env_key && e.room == rect.size());
