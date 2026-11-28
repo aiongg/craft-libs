@@ -305,8 +305,6 @@ pub(super) struct Drags<K> {
     pub(super) marquee: Option<MarqueeDrag<K>>,
     /// A plain press on the only selected item of a `slow_click_rename` collection, waiting to become a rename.
     pub(super) slow: Option<SlowClick<K>>,
-    /// The row a press an item part won landed on, and whether the row held the lead when the press began.
-    pub(super) part_press: Option<(K, bool)>,
     /// The request the collection last made for a row's menu: the row shows as the menu's row, and the response
     /// reports the request (`CollectionResponse::menu`), while a menu hung from the collection is open.
     pub(super) menu: Option<ContextMenuRequest<K>>,
@@ -319,6 +317,23 @@ pub(super) struct Drags<K> {
     middle_held: bool,
     /// The last run left drop zones for the drag over the collection (`Kept::drop_map`).
     zoned: bool,
+}
+
+impl<K> Drags<K> {
+    /// Something a press left waits for the release: a pick, narrowing, rename, activation or command on click, a
+    /// slow click, a toggle sweep, a marquee or a row drag. A release with none of them resolves nothing.
+    pub(super) fn waits_for_release(&self) -> bool {
+        self.pick.is_some()
+            || self.collapse.is_some()
+            || self.rename.is_some()
+            || self.activate.is_some()
+            || self.command.is_some()
+            || self.slow.is_some()
+            || self.sweep.is_some()
+            || self.marquee.is_some()
+            || self.grabbed.is_some()
+            || self.moving.is_some()
+    }
 }
 
 /// A press that opens a rename when it ends as a click on the item's label and no second press follows within the
@@ -349,7 +364,6 @@ impl<K> Default for Drags<K> {
             command: None,
             marquee: None,
             slow: None,
-            part_press: None,
             menu: None,
             middle: craft_behavior::MiddleScroll::default(),
             middle_rate: Vec2::ZERO,

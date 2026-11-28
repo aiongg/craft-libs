@@ -411,9 +411,8 @@ impl Component for ListRow<'_> {
                     self.menu = Some(cx.part(key).rect);
                 } else {
                     let clicks = part_clicks(source, cx.part(key).press.phase);
-                    let was_lead = match (source, &self.pressed) {
-                        (FireSource::Pointer, Some(RowPressed::Part { was_lead, .. })) => *was_lead,
-                        (FireSource::Pointer, _) => false,
+                    let was_lead = match source {
+                        FireSource::Pointer => cx.core.pressed_on_lead(),
                         _ => true,
                     };
                     self.event = Some(RowEvent::Trailing { part: *part, mods: part_mods(cx, key, source), clicks, was_lead, source });
@@ -840,11 +839,7 @@ impl ListRow<'_> {
                 }
                 (None, None) => None,
             };
-            let held = match &self.pressed {
-                Some(RowPressed::Cell(column)) => *column == toggle.column,
-                Some(RowPressed::Row) => toggle.row_press,
-                _ => false,
-            };
+            let held = matches!(&self.pressed, Some(RowPressed::Cell(column)) if *column == toggle.column);
             let part = cx.part(TOGGLE.at(*at as u64), shape).flags(flags).held(held).inactive(self.toggle_closed(toggle));
             let _ = match tip {
                 Some(tip) => part.tooltip(tip),

@@ -237,6 +237,12 @@ pub struct CxCore<'a> {
     /// The facts the collection gave this row (`rt::items::row_facts`, a tracked read); `None` outside a collection's
     /// rows.
     pub(crate) row: Option<Arc<crate::runtime::env::ItemFacts>>,
+    /// The node's retained instance (`CxCore::instance`).
+    pub(crate) instance: Option<crate::contract::instance::InstanceRef>,
+    /// What the instance delivered to this `show()` (`CxCore::delivered`).
+    pub(crate) delivered: Vec<Box<dyn std::any::Any>>,
+    /// A band row held the lead when its current press began.
+    pub(crate) press_on_lead: bool,
     /// The component's popups and whether each is open, on its node (`Kept::popups`): `PopupHandle` reads and changes
     /// them, in `update` and in the `overlay` hook, and the overlay pass shows the open ones from the same states.
     pub(crate) popups: &'a crate::contract::rt::overlay::PopupStates,
@@ -575,7 +581,15 @@ impl CxCore<'_> {
 static NEXT_GESTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl CxCore<'_> {
-    /// The inputs queued for the node since its last run, oldest first; empty on a settled `Cx`.
+    /// A band row of a collection held the lead when its current press began (a press on a part of the row moves the
+    /// lead to the row).
+    #[doc(hidden)]
+    pub fn pressed_on_lead(&self) -> bool {
+        self.press_on_lead
+    }
+
+    /// The inputs queued for the node since its last run, oldest first; on a settled `Cx`, the inputs its instance
+    /// delivered (none on a plain keep).
     pub fn input(&self) -> &[NodeInput] {
         self.run.input
     }

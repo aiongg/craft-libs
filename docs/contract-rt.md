@@ -100,9 +100,9 @@ The app's `ui` closure is the window root's content. ui-rt cannot store it (it b
 
 ## 4. Input and outputs in the same frame
 
-1. **Route.** The platform event reaches ui-rt, which hit-tests the kept shapes of the last paint (top layer first), keeps a press with the node that took its `Down`, and routes keys to the focused node. This is egui's order: last frame's shapes, this frame's answer.
-2. **Queue.** The `ComponentNode`'s `event` hook appends a `NodeInput` (gesture and part, position, modifiers, key, text, IME, paste, AccessKit action, focus change, dismissal) to its queue and marks itself `BUILD`; its owners take `PATH` up to the root. Hover and press feedback need no entry: ui-rt writes the node's `Interact` cell, which only paint reads.
-3. **Rebuild.** The frame's build pass runs the root closure, which reaches the node through the `PATH` scopes. The node runs: step 8 senses from the queue instead of egui's input, `update`, `bind`, `scrub`, `activated` and `overlay` see it, and `finish` returns the output. `show()` returns `clicked()`, `Commit` and the rest in the frame the input arrived.
+1. **Route.** The platform event reaches ui-rt, which hit-tests the kept shapes of the last paint (top layer first), keeps a press with the node that took its `Down`, and routes keys to the focused node. This is egui's order: last frame's shapes, this frame's answer. A band row of a collection holds the presses on its own shape (its press look is its own interaction) and hands every phase on to the collection's node.
+2. **Handle.** The `ComponentNode`'s `event` hook resolves the event to a `NodeInput` (gesture and part, position, modifiers, key intent, text, IME, paste, AccessKit action, focus change, dismissal) and offers it to the node's retained instance (`contract::Instance`, created and refreshed by the run through `CxCore::instance`). The instance holds the owned facts its handling needs. It takes the input with no output (it changes its own state and asks for paint of the child node that shows its content, for layout, or for nothing), or it queues an output (`HandleCx::deliver`, `deliver_input`, `activate`) and the node takes `DELIVER`; its owners take `PATH` up to the root. An input no instance takes is queued for the run, which marks the node `BUILD`. Hover and press feedback need neither: ui-rt writes the node's `Interact` cell, which only paint reads.
+3. **Deliver or rebuild.** The frame's build pass runs the root closure, which reaches the node through the `PATH` scopes. A kept node that holds a delivery and no `BUILD` mark gets a delivery visit: the settled `Cx` carries the delivered outputs (`CxCore::delivered`), inputs (sensed as step 8 senses a queue) and activation; the component's and shape's `delivered` hooks turn them into edits and events, the apply step and step 17's activation effects run, and `finish` returns the output. No measure, parts, paint or child of the node runs. A node that runs (marked, key moved, new) takes the undelivered delivery first and then its queue: step 8 senses from them, `update`, `bind`, `scrub`, `activated` and `overlay` see them. Either way `show()` returns `clicked()`, `Commit` and the rest in the frame the input arrived.
 4. **Phases.** Layout, paint and access run over the nodes that changed.
 
 Events that leave a `MemoView` through an `Outbox` in its props work unchanged: the view runs inside its parent's run, which holds the outbox's `Vec`.
@@ -124,7 +124,8 @@ Inputs a node's retained half resolves alone stay there: a wheel on a scroll bod
 | paint variants: content and overlay lists per pointer state, with the state bits the run read | steps 12, 13 and faces (section 8) | `Element::paint` |
 | focus ring shape and look | step 13 | `Element::paint` |
 | AccessKit node and sub-nodes | step 16 | `Element::access` |
-| input queue | `Element::event` | step 8 of the next run |
+| retained instance and its delivery | the run (`CxCore::instance`), `Element::event` | `Element::event`, the delivery visit |
+| input queue (inputs no instance takes) | `Element::event` | step 8 of the next run |
 | memory slots (`Remember`) | the memory stage | the next run |
 | cursor request | step 8 | ui-rt hover |
 
@@ -133,7 +134,7 @@ Its `Element` hooks:
 - `props_key`: the component key the bridge stored; `build` never runs on its own.
 - `layout`: returns the kept size and places the children at the kept offsets. It is a relayout boundary: its size is decided in the build.
 - `paint`: picks the variant for the current `Interact` (it reads the cell only when its variants differ), blends variants during a state fade (`time_until` until the fade ends), paints the focus ring when `focus_visible`, and re-records the kept hit shapes.
-- `event`: queues and marks (section 4). A layer child's `Dismiss` is queued the same way and the owner's run closes it.
+- `event`: offers the input to the instance, or queues and marks (section 4). A layer child's `Dismiss` is queued the same way and the owner's run closes it.
 - `access`: the kept node.
 - `focusable`: false. The craft focus service owns Tab order, Tab layers, roving and F6 (section 10) and moves ui-rt's key focus.
 - `text_input`, `ime_cursor`: from the kept editor part.

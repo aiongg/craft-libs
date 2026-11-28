@@ -75,11 +75,10 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                 if start.button == craft_behavior::PointerButton::Primary && local(start.origin).y >= 0.0 =>
             {
                 let origin = local(start.origin);
+                // A press on the row's own area is the row's: its node holds it and shows it.
                 layout.hit(origin, offset).filter(|&at| self.source.enabled(at) && layout.shown(at)).and_then(|at| {
-                    match self.toggle_cell(props, layout, at, offset, origin) {
-                        Some((column, ..)) => self.toggle_open(at, &column).then_some((at, RowPressed::Cell(column))),
-                        None => Some((at, RowPressed::Row)),
-                    }
+                    let (column, ..) = self.toggle_cell(props, layout, at, offset, origin)?;
+                    self.toggle_open(at, &column).then_some((at, RowPressed::Cell(column)))
                 })
             }
             _ => None,
@@ -182,31 +181,18 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
         // A press that a part of an item won leaves the selection alone and moves the lead to its row. A press on the
         // part of a section row (`section_part`) is the section's own, so the lead goes to it as well. Key focus goes
         // to the collection's stop with the lead, as a press on the row's own area takes it, unless the part takes
-        // focus itself or keeps it where it is.
+        // focus itself or keeps it where it is. The row knows whether it held the lead when the press began
+        // (`CxCore::pressed_on_lead`).
         let descendant = super::descendant_press(cx.core.input());
         if let Some((part, craft_ui_rt::Gesture::Down { .. }, pos, sense)) = descendant
             && local(pos).y >= 0.0
             && let Some(at) = layout.hit(local(pos), offset).filter(|&at| self.source.enabled(at) && layout.shown(at))
             && (part.owner != cx.core.id || part.part.is_some_and(|part| part.key == SECTION))
         {
-            let key = self.source.key(at);
-            self.drags.part_press = Some((key.clone(), self.lead.key.as_ref() == Some(&key)));
             self.move_lead(at, LeadSource::Pointer);
             if props.focus_on_press && !sense.intersects(Sense::TAKE_FOCUS | Sense::KEEP_FOCUS) {
                 cx.core.request_focus(focus::FocusTarget::Id(cx.core.id));
             }
-        }
-        // While a part of an item holds the press, and in the run it ends, the row reads it with whether it held the lead
-        // when the press began.
-        match descendant {
-            Some((_, gesture, ..)) if !matches!(gesture, craft_ui_rt::Gesture::Cancel(_)) => {
-                if let Some((key, was_lead)) = self.drags.part_press.clone()
-                    && let Some(at) = self.index_of(&key)
-                {
-                    self.pressed = Some((at, RowPressed::Part { was_lead }));
-                }
-            }
-            _ => self.drags.part_press = None,
         }
         // A click on a row's thumbnail is also a click on the row: the item reports the thumbnail's click and an unmodified click picks
         // in the same pass. A click ends within slop of where it went down, so the release point finds the row the press began on.
@@ -478,4 +464,53 @@ fn opener_id(item: Id, part: craft_behavior::PartRef) -> Id {
 /// keeps such a part shown while its menu is.
 pub fn item_part_open(ctx: &Context, item: Id, part: impl Into<craft_behavior::PartRef>) -> bool {
     crate::contract::overlay::container_open::opened_from(ctx, opener_id(item, part.into()))
+}
+
+/// A collection's retained instance: it takes the presses on the collection's own shape, and the ones its band rows
+/// hold and hand on, in the event phase. A press the collection resolves goes to the delivery, which runs the
+/// collection's step 9 (`ItemsHooks::updated`) against its source; a release that resolves nothing runs nothing.
+/// Presses on the collection's parts, drags and the release that ends a drag go to the run.
+#[derive(Default)]
+pub(crate) struct ItemsInstance {
+    /// The last run or delivery left something the release resolves ([`super::drag::Drags::waits_for_release`], a
+    /// held toggle cell, a menu on click).
+    pub(super) waits_for_release: bool,
+    /// The press under way became a drag: its phases, and its release, are the run's.
+    dragged: bool,
+}
+
+impl crate::contract::Instance for ItemsInstance {
+    type Out = ();
+
+    fn handle(&mut self, input: &crate::contract::NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
+        use crate::contract::Took;
+        use craft_ui_rt::Gesture;
+        let crate::contract::NodeInput::Pointer { gesture, button, part: 0, .. } = input else { return Took::No };
+        let resolves = match gesture {
+            Gesture::Down { .. } => {
+                self.dragged = false;
+                true
+            }
+            Gesture::DragStart { .. } | Gesture::Drag { .. } | Gesture::LongPress => {
+                self.dragged = true;
+                return Took::No;
+            }
+            Gesture::Up { .. } | Gesture::Cancel(_) if std::mem::take(&mut self.dragged) => return Took::No,
+            // A secondary or middle release asks for a menu or makes a middle click; an output still undelivered goes
+            // first, so the release follows it.
+            Gesture::Up { .. } | Gesture::Cancel(_) => *button != craft_ui_rt::PointerButton::Primary || self.waits_for_release || cx.pending(),
+        };
+        if resolves {
+            cx.deliver_input(input.clone());
+        }
+        Took::Yes
+    }
+}
+
+impl<C: Collection> ItemsHooks<'_, '_, C> {
+    /// Gives the collection's instance what its next press needs.
+    pub(super) fn refresh_instance(&self, props: &CollectionProps, cx: &mut Cx<'_, C>) {
+        let waits = self.drags.waits_for_release() || self.pressed.is_some() || props.menu_on_click;
+        cx.core.instance(ItemsInstance::default).waits_for_release = waits;
+    }
 }

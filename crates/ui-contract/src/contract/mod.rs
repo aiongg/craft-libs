@@ -14,6 +14,7 @@ pub mod ghost;
 mod group;
 mod held;
 mod hosted;
+pub(crate) mod instance;
 pub(crate) mod items;
 pub(crate) mod label;
 mod lazy;
@@ -121,9 +122,10 @@ pub use values::{Bind, BindCheck, BindMut, EditResponse, Hover, ItemOutput, NoVa
 
 pub use crate::primitives::{Id, IdSalt};
 pub use craft_ui_rt::ImePurpose;
+#[doc(hidden)]
+pub use instance::{HandleCx, Instance, InstancePaint, Took};
 pub use rt::access::AccessAction;
 pub use rt::drag::{DragSource, DropRule};
-#[doc(hidden)]
 pub use rt::node::NodeInput;
 pub use rt::ui::{Ui, UiBuilder};
 
@@ -509,6 +511,11 @@ pub trait Component: Meta + ComponentKey + Sized {
 
     /// After sensing, before paint: value maths, memory, popup triggers.
     fn update(&mut self, _cx: &mut Cx<'_, Self>) {}
+
+    /// The outputs the node's instance delivered (`CxCore::delivered`) become edits and events: in a delivery
+    /// visit, where nothing else of the run runs before the apply step, and in a run that holds a delivery, after
+    /// `update`.
+    fn delivered(&mut self, _cx: &mut Cx<'_, Self>) {}
 
     /// Anchored popups. Runs before flags and paint.
     fn overlay(&mut self, _ui: &mut OverlayUi<'_>, _cx: &mut Cx<'_, Self>) {}

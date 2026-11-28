@@ -23,7 +23,7 @@ use craft_ui_panels::primitives::IconSpec;
 use craft_ui_panels::primitives::textures::{Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui_panels::sections::{FooterAction, FooterBar};
 use craft_ui_panels::testing::{FRAME, Harness, Target};
-use craft_ui_rt::{Key, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
+use craft_ui_rt::{Key, Mods, Pos2, Rect, RgbaImage, SizeU, StepReport, Vec2};
 
 /// The panel's size in the experiment (fixture::PANEL_WIDTH x PANEL_HEIGHT).
 const PANEL: Vec2 = Vec2::new(280.0, 480.0);
@@ -356,4 +356,76 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
         h.release_at(at(0.8).center());
     }
     assert_eq!(changed[0], changed[1], "a drop result change runs the same nodes at 20 and 600 layers: {changed:?}");
+}
+
+#[test]
+fn a_selecting_press_takes_two_rounds_and_builds_only_the_rows_whose_facts_moved() {
+    // The list's instance takes the press and delivers it: the delivery moves the lead (round 1), and the panel's
+    // edit of the active layer reaches the rows whose facts moved (round 2). The list itself does not run.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = row(&h, "Layer 3");
+        h.hover(&target);
+        let _ = take_row_items();
+        h.press(&target);
+        let pressed = h.last_report();
+        let built = take_row_items();
+        assert_eq!(pressed.frame.rounds, 2, "N={n}: a selecting press is the delivery and the edit's round: {pressed:?}");
+        assert!(built.len() <= 2, "N={n}: only the rows the lead left and reached are built: {built:?}");
+        assert!(built.iter().all(|(_, times)| *times == 1), "N={n}: each moved row is built once: {built:?}");
+        h.release(&target);
+        assert_eq!(h.state().tree.selection.active, Some(3), "N={n}: the click selects Layer 3");
+    }
+}
+
+#[test]
+fn a_release_that_resolves_nothing_runs_nothing() {
+    // A Shift press extends the selection on the press itself; its release leaves nothing to resolve.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let first = row(&h, "Layer 3");
+        h.click(&first);
+        let target = row(&h, "Layer 5");
+        h.hover(&target);
+        h.hold(Mods::SHIFT);
+        h.press(&target);
+        h.release(&target);
+        let released = h.last_report();
+        h.hold(Mods::NONE);
+        assert_eq!((released.frame.rounds, released.frame.runs), (0, 0), "N={n}: the release builds nothing: {released:?}");
+    }
+}
+
+#[test]
+fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_two_rounds() {
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = h.get_by_label("New Layer");
+        h.hover(&target);
+        h.press(&target);
+        let pressed = h.last_report();
+        assert_eq!(pressed.frame.rounds, 0, "N={n}: the button's instance takes the press: {pressed:?}");
+        let _ = take_row_items();
+        h.release(&target);
+        let released = h.last_report();
+        let built = take_row_items();
+        assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: New Layer adds one layer");
+        assert_eq!(released.frame.rounds, 2, "N={n}: the click's delivery and the panel's edit: {released:?}");
+        assert_eq!(built.len(), 1, "N={n}: the release builds the new layer's row alone: {built:?}");
+    }
+}
+
+#[test]
+fn enter_on_a_rename_takes_at_most_two_rounds() {
+    let mut h = panel(20);
+    let target = row(&h, "Layer 4");
+    h.click(&target);
+    h.key_press(Key::F2);
+    h.settle();
+    h.type_text("Sky");
+    h.key_press(Key::Enter);
+    let entered = h.last_report();
+    assert!(entered.frame.rounds <= 2, "Enter's delivery and the panel's rename: {entered:?}");
+    h.settle();
+    let _ = row(&h, "Sky");
 }

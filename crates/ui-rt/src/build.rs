@@ -44,6 +44,9 @@ pub struct InlineState {
     pub marked: bool,
     /// It carried `PATH`: a node it owns is marked, so its content must be reached.
     pub path: bool,
+    /// It carried `DELIVER`: its retained instance queued an output that its `show()` returns in this build
+    /// ([`crate::EventCx::request_delivery`]).
+    pub deliver: bool,
 }
 
 /// What a build does with the node's children it does not reach.
@@ -61,7 +64,7 @@ enum Leave {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyedChild {
     pub node: NodeId,
-    /// It is marked, or a node it owns is: the build must reach it.
+    /// It is marked or holds a delivery, or a node it owns is: the build must reach it.
     pub on_path: bool,
 }
 
@@ -460,8 +463,10 @@ impl BuildCx<'_> {
         let Some(node) = self.rt.tree.nodes.get_mut(&id) else { unreachable!("the node was just reconciled") };
         state.marked = node.dirty.has(Dirty::BUILD);
         state.path = node.dirty.has(Dirty::PATH);
+        state.deliver = node.dirty.has(Dirty::DELIVER);
         node.dirty.remove(Dirty::BUILD);
         node.dirty.remove(Dirty::PATH);
+        node.dirty.remove(Dirty::DELIVER);
         let old = std::mem::take(&mut node.children);
         let old_layered = std::mem::take(&mut node.layered);
         let text = self.text.as_deref_mut().map(|t| -> &mut dyn TextEngine { t });
@@ -507,7 +512,13 @@ impl BuildCx<'_> {
             return None;
         }
         let local = node.element.as_ref()?.as_any().downcast_ref::<ElementBox<E>>()?.local.as_ref()?;
-        let state = InlineState { new: false, key_moved: false, marked: node.dirty.has(Dirty::BUILD), path: node.dirty.has(Dirty::PATH) };
+        let state = InlineState {
+            new: false,
+            key_moved: false,
+            marked: node.dirty.has(Dirty::BUILD),
+            path: node.dirty.has(Dirty::PATH),
+            deliver: node.dirty.has(Dirty::DELIVER),
+        };
         Some(Peek { node: id, local, state })
     }
 
@@ -518,7 +529,7 @@ impl BuildCx<'_> {
     pub fn keyed_child(&self, key: impl Hash) -> Option<KeyedChild> {
         let id = self.node.child(ChildKey::Keyed(hash_key(&key), 0));
         let node = self.rt.tree.nodes.get(&id).filter(|node| node.inline && node.parent == Some(self.node))?;
-        Some(KeyedChild { node: id, on_path: node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) })
+        Some(KeyedChild { node: id, on_path: node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER) })
     }
 
     /// Keeps the inline child of this node that `keyed(key, |cx| cx.inline(..))` reconciles, as it is and without
@@ -543,7 +554,13 @@ impl BuildCx<'_> {
             return None;
         }
         let local = node.element.as_ref()?.as_any().downcast_ref::<ElementBox<E>>()?.local.as_ref()?;
-        let state = InlineState { new: false, key_moved: false, marked: node.dirty.has(Dirty::BUILD), path: node.dirty.has(Dirty::PATH) };
+        let state = InlineState {
+            new: false,
+            key_moved: false,
+            marked: node.dirty.has(Dirty::BUILD),
+            path: node.dirty.has(Dirty::PATH),
+            deliver: node.dirty.has(Dirty::DELIVER),
+        };
         Some(Peek { node: id, local, state })
     }
 
@@ -1012,7 +1029,10 @@ fn finish_children(
         Leave::KeepAll => (old, old_layered),
         Leave::KeepUnreached => {
             let marked = |rt: &Runtime, child: &NodeId| {
-                rt.tree.nodes.get(child).is_some_and(|node| node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH))
+                rt.tree
+                    .nodes
+                    .get(child)
+                    .is_some_and(|node| node.dirty.has(Dirty::BUILD) || node.dirty.has(Dirty::PATH) || node.dirty.has(Dirty::DELIVER))
             };
             // A kept child still on the path holds a marked node this build did not reach: the node builds again.
             if old.iter().chain(&old_layered).any(|child| !new.contains(child) && !new_layered.contains(child) && marked(rt, child)) {

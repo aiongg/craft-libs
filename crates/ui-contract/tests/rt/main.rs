@@ -13,6 +13,7 @@ mod harness;
 mod id;
 mod ime;
 mod input;
+mod instance;
 mod int5b;
 mod items;
 mod keys;

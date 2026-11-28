@@ -110,20 +110,13 @@ pub enum ColumnAlign {
     End,
 }
 
-/// Where the collection holds a primary press on a row, within slop, or the press a part of the row holds.
+/// Where the collection holds a press on a row. A press on the row's own area or on a part of the row is the row's
+/// node's own (its interaction shows it), so it is no row fact.
 #[derive(Clone, Debug, PartialEq, Eq, crate::contract::MemoProps)]
 #[non_exhaustive]
 pub enum RowPressed {
-    /// On the row's own area.
-    Row,
     /// On the cell of this toggle column, which the press flips.
     Cell(ColumnKey),
-    /// On a part of the item that took the press itself (a row's trailing button).
-    #[non_exhaustive]
-    Part {
-        /// The row held the lead when the press began: a press on a part moves the lead to its row.
-        was_lead: bool,
-    },
 }
 
 /// Set by a bar for its body: its fields put `space.gap.item` between a caption and the control, a vertical divider

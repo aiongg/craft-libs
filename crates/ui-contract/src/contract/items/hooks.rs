@@ -286,6 +286,24 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
             cx.core.reveal = Some(self.screen(&layout, rect, at, ScrollPos::default(), rtl));
         }
         self.layout = Some(layout);
+        self.refresh_instance(&props, cx);
+    }
+
+    /// A delivery visit runs step 9 on the presses the collection's instance delivered (a run takes them in its own
+    /// step 9), with the layout the rows were shown in, and keeps what it changed: the lead, the press state and the
+    /// rename. The selection goes through the apply step after it; the rows show the change when the content runs.
+    fn delivered(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) {
+        if !cx.core.run.settled {
+            return;
+        }
+        if self.layout.is_none() {
+            self.layout.clone_from(&self.previous);
+        }
+        self.updated(comp, cx);
+        let id = cx.core.id;
+        *cx.core.memory.session::<Lead<C::Key>>(sub(id, "lead")) = self.lead.clone();
+        *cx.core.memory.session::<Drags<C::Key>>(sub(id, "drags")) = self.drags.clone();
+        *cx.core.memory.session::<Renaming<C::Key>>(sub(id, "rename")) = self.renaming.clone();
     }
 
     fn apply(&mut self, comp: &mut C, cx: &mut Cx<'_, C>) -> bool {

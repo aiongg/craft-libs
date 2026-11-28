@@ -308,7 +308,10 @@ pub(crate) fn show_shaped<C: Component>(
         cx.inline(node, |kept, state, cx| {
             // A band row's facts from its collection, read in its node so that a change runs the row (15.5). Its hooks
             // and its measure see them through `EnvView::facts_of`, as a measuring run's rows do.
-            if let Some(row) = super::items::row_facts(cx, id) {
+            let row = super::items::row_facts(cx, id);
+            kept.press_to = row.as_ref().and_then(|_| super::node::DescendantWatch::press_owner(cx));
+            kept.on_lead = row.as_ref().is_some_and(|row| row.flags.contains(crate::style::Flags::LEAD));
+            if let Some(row) = row {
                 begun.env = begun.env.derive_local(|scoped| scoped.item_facts = Some(row));
             }
             let kept_outputs = holds(kept, key, state);
@@ -507,15 +510,97 @@ pub(crate) fn settle<C: Component>(
     context: Context,
 ) -> C::Output {
     let node = cx.node();
-    let response = Response::new(kept.id, rect, Some(node), cx.interaction(node), kept.dragging, InputFacts::default());
+    let interact = cx.interaction(node);
+    let delivery = std::mem::take(&mut kept.delivery);
+    let delivering = !delivery.is_empty();
+    let in_facts = delivered_facts(&delivery.inputs, rect.min, kept.dragging);
+    let response = Response::new(kept.id, rect, Some(node), interact, kept.dragging, in_facts);
     let resolved = begun.resolved(kept.id);
-    let mut core =
-        settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, RunIo::settled(context));
+    let io = RunIo { settled: true, ..RunIo::new(&delivery.inputs, context) };
+    let mut core = settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, io);
     place_core(&mut core, &component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
-    let out = finish_with(component, &mut core, &begun.style, value);
+    take_delivery(&mut core, (&kept.parts, kept.sense, interact.hovered), (delivery.outs, delivery.activation), kept.instance.clone());
+    core.press_on_lead = kept.press_on_lead;
+    let mut component = component;
+    let mut cxx =
+        Cx { core: &mut core, style: &*begun.style, shown: value.value, mixed: value.mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
+    if delivering {
+        if deliver_steps(&mut component, &mut cxx, &mut NoShape) {
+            kept.key = component_key(&component, &begun.common);
+        }
+        fire_delivery(&component, &mut cxx, cx, resolved.enabled);
+    }
+    let out = component.finish(cxx);
     // A request the body made while the node was kept: the node runs in this frame to take it.
     super::node::DescendantWatch::after_build(kept, cx);
     out
+}
+
+/// A delivery visit's input facts: the delivered inputs sensed as a run's step 8 senses its queue.
+fn delivered_facts(inputs: &[NodeInput], origin: Pos2, dragging: bool) -> InputFacts {
+    if inputs.is_empty() { InputFacts::default() } else { input_facts(inputs, origin, dragging).0 }
+}
+
+/// Hands a delivery to a settled core: the press phase and part results of the delivered inputs (the core's input),
+/// the delivered outputs and activation, and the node's instance.
+fn take_delivery(
+    core: &mut CxCore<'_>,
+    (parts, sense, hovered): (&[KeptPart], Sense, bool),
+    (outs, activation): (Vec<Box<dyn std::any::Any>>, Option<Activation>),
+    instance: Option<crate::contract::instance::InstanceRef>,
+) {
+    if !core.run.input.is_empty() {
+        let rect = core.rect;
+        let (own, results) = part_results(parts, sense, core.run.input, (rect.min, rect), hovered);
+        core.results = results;
+        core.press = own.press;
+    }
+    core.delivered = outs;
+    core.activation = activation;
+    core.instance = instance;
+}
+
+/// A delivery visit's steps between sensing and finish: the component's and the shape's `delivered`, then the apply
+/// step. True when it wrote through the component's binding.
+fn deliver_steps<C: Component>(component: &mut C, cxx: &mut Cx<'_, C>, hooks: &mut dyn ShapeHooks<C>) -> bool {
+    component.delivered(cxx);
+    hooks.delivered(component, cxx);
+    let wrote = steps::apply_values(component, cxx).wrote();
+    hooks.apply(component, cxx) || wrote
+}
+
+/// Step 17 for a delivery: its activation fires the bound command and closes the layers it happened in, as a run's
+/// activation does; then the focus moves it asked for.
+fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut BuildCx<'_>, enabled: bool) {
+    let board = cx.provided::<CommandBoard>();
+    let activated = component.activated(cxx) && enabled;
+    let injected = cxx.core.injected.take().filter(|_| enabled);
+    let fired = activated || injected.is_some();
+    steps::before_finish(cxx.core, fired, injected, board.as_ref(), cx);
+    if fired {
+        note_activation(cx, cxx.core.keep_open);
+    }
+    // The focus moves the delivery asked for (a secondary press on a row takes focus), as a run applies its own.
+    let moves = std::mem::take(&mut *cxx.core.run.focus_requests.borrow_mut());
+    for target in moves {
+        super::ids::request_focus(cx, target);
+    }
+}
+
+/// Keeps the child node that shows the instance's own content (`Instance::paints`) where it covers the node, after
+/// the build reconciled the node's other children. A run creates it the first time; a keep or a delivery keeps it.
+fn instance_child(kept: &mut Kept, cx: &mut BuildCx<'_>, size: Vec2, run: bool) {
+    use crate::contract::instance::{INSTANCE_CHILD, InstanceNode};
+    let Some(instance) = kept.instance.clone().filter(|instance| instance.borrow().paints_any()) else {
+        kept.instance_node = None;
+        return;
+    };
+    let node = match (run, kept.instance_node) {
+        (false, Some(node)) if cx.keep_keyed(INSTANCE_CHILD) => node,
+        _ => cx.keyed(INSTANCE_CHILD, |cx| cx.inline(InstanceNode { instance }, |_, _, cx| cx.node())),
+    };
+    kept.instance_node = Some(node);
+    kept.placed.push(super::node::Placed { node, offset: Vec2::ZERO, size });
 }
 
 /// The output of a component a measuring run reached: `finish` on a settled `Cx` with no node
@@ -585,7 +670,10 @@ pub(crate) fn run_shaped<C: Component>(
 
     // 8 sense, from the queue the node's retained half filled since its last run, and what its watch took from the
     // nodes under it (a collection's presses, the context requests a reader of `Cx::context_requests` gets).
-    let mut input = std::mem::take(&mut kept.queue);
+    // What the node's instance delivered and the pass did not deliver in a visit goes first: it came first.
+    let delivery = std::mem::take(&mut kept.delivery);
+    let mut input = delivery.inputs;
+    input.append(&mut kept.queue);
     input.extend(super::node::MenuBar::take(cx));
     input.extend(super::node::LoneAltClaims::take(cx));
     input.extend(super::node::DescendantWatch::take(kept));
@@ -638,6 +726,9 @@ pub(crate) fn run_shaped<C: Component>(
     core.run.inbox = inbox;
     core.run.swept = swept;
     core.row = row.clone();
+    core.instance = kept.instance.clone();
+    core.delivered = delivery.outs;
+    core.press_on_lead = kept.press_on_lead;
     core.parted = true;
     core.node = true;
     core.faded = facts.faded && !resolved.enabled;
@@ -657,8 +748,10 @@ pub(crate) fn run_shaped<C: Component>(
 
     // 7 parts: declared in node coordinates and kept as hit shapes until the next run.
     let own = hooks.sense(&component, own_sense(&component, &resolved));
-    // A band row's own shape senses hover only: its presses reach the collection's press step.
+    // A band row's own shape holds its presses, which it hands on to its collection (`Kept::press_to`): its press
+    // look is its own interaction.
     let sense = match row {
+        Some(_) if kept.press_to.is_some() => Sense::HOVER | Sense::CLICK | Sense::DRAG,
         Some(_) if own.intersects(Sense::HOVER | Sense::CLICK | Sense::DRAG) => Sense::HOVER,
         Some(_) => Sense::empty(),
         None => own,
@@ -704,7 +797,7 @@ pub(crate) fn run_shaped<C: Component>(
         cxx.core.read_focused();
     }
     cxx.core.active = cxx.core.focus.part.filter(|part| cxx.core.results.contains_key(&(part.key, part.index)));
-    cxx.core.activation = activation_of(&resolved, cxx.core.run.input, own);
+    cxx.core.activation = delivery.activation.or_else(|| activation_of(&resolved, cxx.core.run.input, own));
     hooks.sensed(&mut component, &mut cxx);
     // 8b the editor part takes the run's input in queue order.
     crate::contract::editor::run(&mut cxx, &mut parts.text, component.keys());
@@ -744,6 +837,8 @@ pub(crate) fn run_shaped<C: Component>(
     component.update(&mut cxx);
     update_text.give_back(&mut build.borrow_mut());
     hooks.updated(&mut component, &mut cxx);
+    component.delivered(&mut cxx);
+    hooks.delivered(&mut component, &mut cxx);
     steps::record_context(cxx.core);
     if let Some(cursor) = crate::contract::cx::run_cursor(cxx.core) {
         kept.cursor = Some(cursor);
@@ -932,8 +1027,11 @@ pub(crate) fn run_shaped<C: Component>(
     // The run's context facts, taken before `finish` consumes the core's borrow.
     let (late, made) = (cxx.core.run.context_asks.take(), cxx.core.run.context_made.get());
     let layer_asks = cxx.core.run.layer_asks.take();
+    // The instance the run made or refreshed stays with the node; `finish` does not reach it.
+    kept.instance = cxx.core.instance.take();
     let out = component.finish(cxx);
     let cx = build.into_inner();
+    instance_child(kept, cx, size, true);
     // The run's layer requests, in order, then its focus moves, as `Ui` applies them in a build.
     for ask in layer_asks {
         ask.apply(cx);
@@ -1220,12 +1318,17 @@ fn settle_shaped<C: Component>(
     super::node::DescendantWatch::provide(kept, cx, hooks.watches_presses());
     let node = cx.node();
     let interact = cx.interaction(node);
-    let response = Response::new(kept.id, rect, Some(node), interact, kept.dragging, InputFacts::default());
+    let delivery = std::mem::take(&mut kept.delivery);
+    let delivering = !delivery.is_empty();
+    let in_facts = delivered_facts(&delivery.inputs, rect.min, kept.dragging);
+    let response = Response::new(kept.id, rect, Some(node), interact, kept.dragging, in_facts);
     let resolved = begun.resolved(kept.id);
     let room = kept.place.room;
-    let mut core =
-        settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, RunIo::settled(context.clone()));
+    let io = RunIo { settled: true, ..RunIo::new(&delivery.inputs, context.clone()) };
+    let mut core = settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, io);
     place_core(&mut core, &component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
+    take_delivery(&mut core, (&kept.parts, kept.sense, interact.hovered), (delivery.outs, delivery.activation), kept.instance.clone());
+    core.press_on_lead = kept.press_on_lead;
     // The content builds with the node's focus as a run's does: a collection's rows show its lead only while it holds
     // focus.
     core.focus = super::focus::facts(&kept.focus, kept.focus.stop.is_some() && interact.focused, interact.focus_visible);
@@ -1234,6 +1337,8 @@ fn settle_shaped<C: Component>(
     *core.run.drop_map.borrow_mut() = kept.drop_map.clone();
     let mut cxx =
         Cx { core: &mut core, style: &*begun.style, shown: value.value, mixed: value.mixed, events: Vec::new(), applied: 0, validity: Validity::Ok };
+    // A delivery: the outputs become edits and events before the content shows, so it shows what they changed.
+    let wrote = delivering && deliver_steps(&mut component, &mut cxx, hooks);
     let mut values = AppValues::default();
     component.content_env(&cxx, &mut values);
     let host = RunHost::new(cx, run_flow(kept.id, rect.min, room, tokens.clone(), None), context, begun.env.clone());
@@ -1244,9 +1349,16 @@ fn settle_shaped<C: Component>(
     hooks.settled(&mut component, &mut cxx);
     let mut flow = host.into_flow();
     let drawn = flow.take_drawn(rect.min);
+    if delivering {
+        fire_delivery(&component, &mut cxx, cx, resolved.enabled);
+    }
+    if wrote {
+        kept.key = component_key(&component, &begun.common);
+    }
     let out = component.finish(cxx);
     super::node::set_drawn(&mut kept.drawn, cx, drawn);
     kept.placed = flow.placed;
+    instance_child(kept, cx, rect.size(), false);
     // A request the item content made while the node was kept: the node runs in this frame to take it.
     super::node::DescendantWatch::after_build(kept, cx);
     out
