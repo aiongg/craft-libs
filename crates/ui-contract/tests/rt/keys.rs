@@ -53,7 +53,7 @@ fn window(overrides: Option<Overrides>) -> (Harness<()>, Rc<Cell<usize>>) {
     let board = CommandBoard::new(keymap);
     let runs = Rc::new(Cell::new(0));
     let seen = Rc::clone(&runs);
-    board.on_app(move |_, _| seen.set(seen.get() + 1));
+    board.on_app(move |_, _: &mut craft_ui_contract::contract::Act<'_, ()>| seen.set(seen.get() + 1));
     let mut h = Harness::builder().with_commands(board).build_ui(|ui: &mut Ui<'_, '_>| {
         IconButton::new(IconId::new("go"), "Go").focusable().show(ui);
         drop(Show::show(Field { common: Common::new() }, ui));
@@ -232,10 +232,11 @@ mod window {
     }
 
     /// Records the id of every command that reaches the app scope on `board`.
-    fn app_log(board: &CommandBoard) -> Rc<RefCell<Vec<String>>> {
+    /// `A` is the harness's state, the app it lends.
+    fn app_log<A: 'static>(board: &CommandBoard) -> Rc<RefCell<Vec<String>>> {
         let ids = Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&ids);
-        board.on_app(move |fired, _| seen.borrow_mut().push(fired.command.id.to_string()));
+        board.on_app(move |fired, _: &mut craft_ui_contract::contract::Act<'_, A>| seen.borrow_mut().push(fired.command.id.to_string()));
         ids
     }
 
@@ -337,7 +338,7 @@ mod window {
     #[test]
     fn tab_runs_the_app_command_bound_to_it_where_it_would_toggle_the_panels() {
         let board = CommandBoard::new(app_keymap("trialTab.dock", "Tab", None));
-        let ran = app_log(&board);
+        let ran = app_log::<()>(&board);
         let mut h = harness(board, true, with_canvas(&Log::default()));
         h.key_press(Key::Tab);
         assert_eq!((ran.borrow().clone(), focused(&h)), (vec!["trialTab.dock".to_owned()], None), "nothing focused: the app's command runs");
@@ -423,7 +424,7 @@ mod window {
     #[test]
     fn a_window_shortcut_runs_from_a_pane_title_and_not_from_a_modal_dialog_or_a_text_field() {
         let board = CommandBoard::new(app_keymap("trial.replace", "Q", None));
-        let ran = app_log(&board);
+        let ran = app_log::<bool>(&board);
         let seen = Log::default();
         let mut h = Harness::builder().with_commands(board).build_ui_state(
             move |ui, open: &mut bool| {
@@ -486,7 +487,7 @@ mod window {
     fn quit_asks_the_window_to_close_once_and_an_app_binding_replaces_it() {
         let quit = |overrides: Overrides| {
             let board = CommandBoard::new(linked(Some(overrides)));
-            let ran = app_log(&board);
+            let ran = app_log::<()>(&board);
             let seen = Log::default();
             let shown = Rc::clone(&seen);
             let mut h = harness(board, false, move |ui| {
@@ -516,7 +517,7 @@ mod window {
     /// chord `enabled`, under the typing rule `rule`: the commands it ran and the text the stop was given.
     fn alt_while_typing(chord: &str, key: Key, mods: Mods, text: &str, rule: Option<TypingRule>, enabled: bool) -> (usize, String) {
         let board = CommandBoard::new(app_keymap("trial.search", chord, rule));
-        let ran = app_log(&board);
+        let ran = app_log::<()>(&board);
         let seen = Log::default();
         let shown = Rc::clone(&seen);
         let mut h = harness(board, false, move |ui| Stop::new("document", field(), &shown).show(ui));
@@ -610,7 +611,7 @@ mod window {
     fn a_key_takes_one_modal_check_with_a_dialog_open_or_not() {
         use craft_ui_contract::testing::modal_checks;
         let board = CommandBoard::new(app_keymap("trial.replace", "Q", None));
-        let ran = app_log(&board);
+        let ran = app_log::<bool>(&board);
         let seen = Log::default();
         let mut h = Harness::builder().with_commands(board).build_ui_state(
             move |ui, open: &mut bool| {

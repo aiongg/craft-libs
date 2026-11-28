@@ -9,6 +9,7 @@ mod driver;
 mod env;
 mod focus;
 mod fonts;
+mod handlers;
 mod harness;
 mod id;
 mod ime;

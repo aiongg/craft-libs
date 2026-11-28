@@ -41,6 +41,9 @@ pub struct Common {
     pub(crate) ltr_axis: bool,
     /// A leaf's `Props::sizing`; a container or collection keeps it in its `ContainerProps`.
     pub(crate) sizing: Option<Sizing>,
+    /// The typed setters' handlers; every show that reaches the node moves them into it.
+    #[memo_props(skip = "a handler runs at event time with the app; it is not an input of the run")]
+    pub(crate) handlers: super::Handlers,
 }
 
 impl Common {
@@ -66,7 +69,16 @@ impl Common {
             command_scope: None,
             ltr_axis: false,
             sizing: None,
+            handlers: super::Handlers::new(),
         }
+    }
+}
+
+impl Common {
+    /// The component's handlers, for its typed setters (`TextField::on_commit`): the run or instance that resolves
+    /// the event calls the handler (`CxCore::call`, `HandleCx::call`).
+    pub fn handlers(&mut self) -> &mut super::Handlers {
+        &mut self.handlers
     }
 }
 
@@ -159,6 +171,15 @@ pub trait Props: Meta + Sized {
     /// Binds the component to a command: its label, state and activation follow the command.
     fn command(mut self, command: impl Into<CommandRef>) -> Self {
         self.common_mut(Internal::new()).command = Some(command.into());
+        self
+    }
+
+    /// Runs `handler` with the app when the component is activated (a click, Enter or Space, an AccessKit click): at
+    /// event time for a component whose instance resolves its activation, else after the build pass of the run that
+    /// resolved it. A component with a click handler does not deliver the activation to its `show()`. `A` is the app
+    /// type the host lends; another type panics when the component is first built.
+    fn on_click<A: 'static>(mut self, mut handler: impl FnMut(&mut super::Act<'_, A>) + 'static) -> Self {
+        self.common_mut(Internal::new()).handlers.set(move |act: &mut super::Act<'_, A>, _: super::Click| handler(act));
         self
     }
 

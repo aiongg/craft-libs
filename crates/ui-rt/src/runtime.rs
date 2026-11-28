@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,6 +41,9 @@ const MAX_ROUNDS: u32 = 4;
 /// it had to.
 /// The content of a frame's inline roots, with the app the host lends: `roots(app, window, cx)`.
 pub type Roots<'a> = dyn FnMut(&mut dyn Any, WindowId, &mut BuildCx<'_>) + 'a;
+
+/// A call that needs the app the host lends ([`Runtime::queue_call`]): a handler an input or a build asked for.
+pub type Call = Box<dyn FnOnce(&mut dyn Any, &mut Runtime)>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameReport {
@@ -163,7 +166,7 @@ pub struct Runtime {
     /// Layouts kept across frames for every text the frame's engine shapes.
     text_cache: TextCache,
     pub(crate) counters: Counters,
-    /// The type of the app the host lends for the frame that runs (`()` when it lends none).
+    /// The type of the app the host lends to the input or frame that runs (`()` when it lends none).
     pub(crate) lent: std::any::TypeId,
     pub(crate) version_clock: u64,
     /// The step's input time in seconds; every event of a step shares it.
@@ -208,6 +211,8 @@ pub struct Runtime {
     /// A window lost key focus since the last frame: if none has it at the next frame, the app
     /// lost it, and layer children that go when the user turns away get [`crate::DismissReason::Away`].
     pub(crate) away_check: bool,
+    /// Calls waiting for the lent app: they run after the event that queued them and before each build round.
+    calls: VecDeque<Call>,
 }
 
 impl Reads for Runtime {
@@ -264,7 +269,43 @@ impl Runtime {
             os: Os::current(),
             wheel: WheelOptions::default(),
             away_check: false,
+            calls: VecDeque::new(),
         }
+    }
+
+    /// Queues `call` for the lent app: it runs after the event being dispatched (an input's handler) or, from a
+    /// build, before the next build round, so its writes mark their readers for that round.
+    pub fn queue_call(&mut self, call: Call) {
+        self.calls.push_back(call);
+    }
+
+    /// Runs the queued calls with `app`, in order, including those they queue.
+    pub fn run_calls(&mut self, app: &mut dyn Any) {
+        self.lent = <dyn Any>::type_id(&*app);
+        while let Some(call) = self.calls.pop_front() {
+            call(&mut *app, self);
+        }
+    }
+
+    /// The nearest value of type `T` that `node` or a node above it provides ([`BuildCx::provide`]).
+    pub fn provided_at<T: Clone + 'static>(&self, node: NodeId) -> Option<T> {
+        self.tree.provided::<T>(node)
+    }
+
+    /// The input time of the step, in seconds.
+    pub fn input_time(&self) -> f64 {
+        self.time
+    }
+
+    /// Puts `text` on the clipboard of `window`'s platform.
+    pub fn set_clipboard(&mut self, window: WindowId, text: String) {
+        self.clipboard.push((window, crate::input::ClipboardRequest::Set(text)));
+    }
+
+    /// The type of the app the host lends to the input or frame that runs (`()` when it lends none). A typed handler
+    /// and a view check it when their component is first built.
+    pub fn lent_type(&self) -> std::any::TypeId {
+        self.lent
     }
 
     pub fn os(&self) -> Os {
@@ -755,6 +796,7 @@ impl Runtime {
     /// Something is dirty or some window's pixels are stale.
     pub fn needs_frame(&self) -> bool {
         self.store.has_pending()
+            || !self.calls.is_empty()
             || self.tree.has_work()
             || !self.images.changes().is_empty()
             || !self.images.touched.is_empty()
@@ -915,6 +957,7 @@ impl Runtime {
         cache.begin(text);
         let text: &mut dyn TextEngine = &mut CachedText { engine: text, cache: &mut cache };
         for _ in 0..MAX_ROUNDS {
+            self.run_calls(&mut *app);
             self.store.settle(&*app);
             self.apply_marks();
             let placing = self.windows.values().any(|w| w.relayout);

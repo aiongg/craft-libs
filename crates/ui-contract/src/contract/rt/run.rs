@@ -280,7 +280,9 @@ pub(crate) fn show_shaped<C: Component>(
     tip: Option<TipFn<'_>>,
     hooks: &mut dyn ShapeHooks<C>,
 ) -> C::Output {
-    let common = std::mem::take(component.common_mut(Internal::new()));
+    let mut common = std::mem::take(component.common_mut(Internal::new()));
+    // The handlers go to the node this show reaches (a measuring run reaches none).
+    let handlers = std::mem::take(&mut common.handlers);
     let (id, child) = ui.flow.child(type_key::<C>(), common.id.clone());
     let key = component_key(&component, &common);
     let room = ui.flow.room();
@@ -337,7 +339,7 @@ pub(crate) fn show_shaped<C: Component>(
             Some((p.node, size))
         });
         if let Some((node, size)) = thin {
-            return keep_thin(component, &common, ui, (id, child, node), (at, place), size);
+            return keep_thin(component, (&common, handlers), ui, (id, child, node), (at, place), size);
         }
     }
     let context = ui.ctx.clone();
@@ -345,6 +347,8 @@ pub(crate) fn show_shaped<C: Component>(
     let node = ComponentNode { key: key.map_or(0, fold), tag, text: element.1 };
     cx.keyed(child, |cx| {
         cx.inline(node, |kept, state, cx| {
+            handlers.check(cx.runtime());
+            kept.handlers = handlers;
             let inputs = (!shaped).then(|| steps::StepInputs::of::<C>(&place, &common, shown_in.view().command_chain(), styles));
             let mut begun = begin_node(&component, common, cx, &context, (place, shown_in.view().command_chain()));
             begun.enter_instance(id);
@@ -492,7 +496,7 @@ fn held_value<C: Component>(held: &KeptSteps) -> ValueStep<ValueOf<C>> {
 /// recorded. No env step, style lookup, memory move or value step runs.
 fn keep_thin<C: Component>(
     component: C,
-    common: &Common,
+    (common, handlers): (&Common, crate::contract::Handlers),
     ui: &mut Ui<'_, '_>,
     (id, child, node): (Id, u64, NodeId),
     (at, place): (ShowAt, Env),
@@ -506,6 +510,7 @@ fn keep_thin<C: Component>(
     let interaction = ui.cx.interaction(node);
     let parent = ui.cx.node();
     let kept = ui.cx.peek_mut::<ComponentNode>(parent, child).expect("a thin keep peeked the node");
+    kept.handlers = handlers;
     crate::layout::replay(&context, &kept.column_reports);
     let response = Response::new(kept.id, rect, Some(node), interaction, kept.dragging, InputFacts::default());
     let Kept { steps: Some(held), memory, popups, parts, .. } = kept else { unreachable!("a thin keep found the node's steps") };
@@ -686,7 +691,8 @@ pub(crate) fn settle<C: Component>(
     let in_facts = delivered_facts(&delivery.inputs, rect.min, kept.dragging);
     let response = Response::new(kept.id, rect, Some(node), interact, kept.dragging, in_facts);
     let resolved = begun.resolved(kept.id);
-    let io = RunIo { settled: true, ..RunIo::new(&delivery.inputs, context) };
+    let calls = RefCell::new(Vec::new());
+    let io = RunIo { settled: true, calls: Some(&calls), ..RunIo::new(&delivery.inputs, context) };
     let mut core = settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, io);
     place_core(&mut core, &component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
     take_delivery(
@@ -706,6 +712,7 @@ pub(crate) fn settle<C: Component>(
         fire_delivery(&component, &mut cxx, cx, (resolved.enabled, &mut kept.focus));
     }
     let out = component.finish(cxx);
+    crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     // A request the body made while the node was kept: the node runs in this frame to take it.
     super::node::DescendantWatch::after_build(kept, cx);
     out
@@ -920,6 +927,7 @@ pub(crate) fn run_shaped<C: Component>(
     let context_watch = Cell::new(false);
     let hover_point = cx.hover_point(node);
     // The run's build from here on: its hosts and the core's window reads (`RunIo::build`) borrow it per call.
+    let calls = RefCell::new(Vec::new());
     let build = RefCell::new(cx);
     let mut core = core_for(
         &begun.env,
@@ -935,6 +943,7 @@ pub(crate) fn run_shaped<C: Component>(
             hover_point,
             drag_over: kept.drag_over.clone(),
             context_watch: Some(&context_watch),
+            calls: Some(&calls),
             build: Some(&build),
             ..RunIo::new(&input, context.clone())
         },
@@ -1244,6 +1253,7 @@ pub(crate) fn run_shaped<C: Component>(
     kept.instance = cxx.core.instance.take();
     let out = component.finish(cxx);
     let cx = build.into_inner();
+    crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     instance_child(kept, cx, size, true);
     // The run's layer requests, in order, then its focus moves, as `Ui` applies them in a build.
     for ask in layer_asks {
@@ -1541,7 +1551,8 @@ fn settle_shaped<C: Component>(
     let response = Response::new(kept.id, rect, Some(node), interact, kept.dragging, in_facts);
     let resolved = begun.resolved(kept.id);
     let room = kept.place.room;
-    let io = RunIo { settled: true, ..RunIo::new(&delivery.inputs, context.clone()) };
+    let calls = RefCell::new(Vec::new());
+    let io = RunIo { settled: true, calls: Some(&calls), ..RunIo::new(&delivery.inputs, context.clone()) };
     let mut core = settled_core(&begun.env, &resolved, &mut kept.memory, (&kept.popups, &kept.parts), response, &begun.step1, io);
     place_core(&mut core, &component, &begun.style, rect, &resolved, begun.env.direction.is_rtl());
     take_delivery(
@@ -1579,6 +1590,7 @@ fn settle_shaped<C: Component>(
         kept.key = component_key(&component, &begun.common);
     }
     let out = component.finish(cxx);
+    crate::contract::instance::queue_calls(calls.take(), &kept.handlers, cx);
     super::node::set_drawn(&mut kept.drawn, cx, drawn);
     kept.placed = flow.placed;
     instance_child(kept, cx, rect.size(), false);
@@ -2005,7 +2017,8 @@ pub(crate) fn kept_part_id(part: PartRef) -> u64 {
     part_id(part)
 }
 
-/// Fires `command` from code (`Cx::fire`, `Ui::fire`): the board runs its handler at once.
+/// Fires `command` from code (`Cx::fire`, `Ui::fire`): the board runs its handler with the lent app before the next
+/// build round.
 pub(crate) fn fire(board: &CommandBoard, cx: &mut BuildCx<'_>, fired: &crate::runtime::commands::Fired) -> bool {
     board.run_from(cx, fired)
 }

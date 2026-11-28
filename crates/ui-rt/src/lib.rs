@@ -74,7 +74,7 @@ pub use platform::{
     PointerEvent, PointerPhase, SurfaceHandle, SurfaceHost, SystemTheme, Waker, WindowCommand, WindowEvent, WindowHandles, WindowLevel, WindowSpec,
 };
 pub use render::{ReadBack, ReadBackId, RenderStats, Renderer};
-pub use runtime::{FrameReport, HostedWindow, Roots, Runtime};
+pub use runtime::{Call, FrameReport, HostedWindow, Roots, Runtime};
 pub use state::{Access, MemoCell, MemoCx, Phase, Reads, State, Store, Writes};
 pub use text::{
     FaceInstall, FaceSource, FaceTweak, FallbackAsk, FontBytes, FontFace, FontSpec, FontStack, GlyphPlace, Overflow, RichText, StackFace, TextEngine,

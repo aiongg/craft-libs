@@ -48,9 +48,9 @@ pub struct Driver<P: Platform, R: Renderer> {
 /// host's job board delivers finished jobs into them ([`Driver::set_wake_handler`]).
 pub type WakeHandler = Box<dyn FnMut(&mut Store, &mut ImageStore)>;
 
-/// Sees each platform event before the runtime does, with the runtime: the app host's input hook
+/// Sees each platform event before the runtime does, with the lent app and the runtime: the app host's input hook
 /// ([`Driver::set_input_filter`]). Returning true takes the event, and the runtime never gets it.
-pub type InputFilter = Box<dyn FnMut(&PlatformEvent, &mut Runtime) -> bool>;
+pub type InputFilter = Box<dyn FnMut(&PlatformEvent, &mut dyn Any, &mut Runtime) -> bool>;
 
 impl<P: Platform, R: Renderer> Driver<P, R> {
     /// Takes every platform window's size and scale and attaches the surfaces that exist.
@@ -82,7 +82,7 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
     /// Sets what sees each platform event before the runtime, in the step that polls it: the app's
     /// input hook. An event it takes never reaches the runtime; the driver's own bookkeeping
     /// (surfaces, wakes) still runs for it.
-    pub fn set_input_filter(&mut self, filter: impl FnMut(&PlatformEvent, &mut Runtime) -> bool + 'static) {
+    pub fn set_input_filter(&mut self, filter: impl FnMut(&PlatformEvent, &mut dyn Any, &mut Runtime) -> bool + 'static) {
         self.input = Some(Box::new(filter));
     }
 
@@ -116,33 +116,35 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
     /// One turn: platform events, dispatch, then build, layout, paint and render over dirty nodes
     /// only. `time` is the platform's frame time in seconds.
     pub fn step(&mut self, time: f64) -> StepReport {
-        let events = self.input(time);
+        let events = self.input(time, &mut ());
         let mut report = self.run_frame(time, &mut (), None);
         report.events = events;
         report
     }
 
-    /// [`Driver::step`] for windows with inline roots ([`Runtime::set_inline_root`]), for a host that owns its app:
-    /// [`Driver::input`], then [`Driver::frame`] with `app` lent for the frame.
+    /// [`Driver::step`] for windows with inline roots ([`Runtime::set_inline_root`]): [`Driver::input`], then
+    /// [`Driver::frame`], with `app` lent to both.
     pub fn step_with<A: 'static>(&mut self, time: f64, app: &mut A, roots: &mut dyn FnMut(&mut A, WindowId, &mut BuildCx<'_>)) -> StepReport {
-        let events = self.input(time);
+        let events = self.input(time, app);
         let mut report = self.frame(time, app, roots);
         report.events = events;
         report
     }
 
-    /// The first half of a turn: polls the platform's events and dispatches them; the number of events. A host whose
-    /// app the event phase reaches through its own handle calls it before it lends the app to [`Driver::frame`].
-    pub fn input(&mut self, time: f64) -> u32 {
+    /// The first half of a turn, with `app` lent for it: polls the platform's events and dispatches them; the number
+    /// of events. After each event's dispatch the calls it queued run with `app` (handlers, commands), before the
+    /// next event is routed.
+    pub fn input<A: 'static>(&mut self, time: f64, app: &mut A) -> u32 {
         self.runtime.begin_input(time);
         let mut events = std::mem::take(&mut self.events);
         self.platform.poll(&mut events);
         let count = u32::try_from(events.len()).unwrap_or(u32::MAX);
         for ev in &events {
-            let taken = self.input.as_mut().is_some_and(|filter| filter(ev, &mut self.runtime));
+            let taken = self.input.as_mut().is_some_and(|filter| filter(ev, &mut *app, &mut self.runtime));
             if !taken {
                 self.runtime.handle_event(ev);
             }
+            self.runtime.run_calls(&mut *app);
             match ev {
                 PlatformEvent::Suspend => {
                     for window in std::mem::take(&mut self.attached) {

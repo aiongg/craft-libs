@@ -14,17 +14,19 @@
 //!   recording; a node that shows a command's state reads its cell (`Ui::command_state`), so a
 //!   state change runs exactly those nodes.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use craft_behavior::{EditCommand, OwnerClass};
 use craft_keymap::{Active, Chord, CommandRef, Keymap, Lookup, ModalRule};
-use craft_ui_rt::{BuildCx, EventCx, Handled, Key, KeyInput, NodeId, Reads, Runtime, State, Store, WindowId, Writes};
+use craft_ui_rt::{BuildCx, Call, EventCx, Handled, Key, KeyInput, NodeId, Reads, Runtime, State, Store, Writes};
 
 use super::node::{ComponentNode, Kept, ScopeNode};
 use super::overlay::LayerScope;
 use super::ui::Ui;
+use crate::contract::Act;
 use crate::contract::context::Context;
 use crate::primitives::Id;
 use crate::runtime::commands::{
@@ -34,9 +36,9 @@ use crate::runtime::commands::{
 use crate::runtime::env::Label;
 use crate::runtime::focus::{EditSet, KeyUse};
 
-/// What a command does when it runs: called at event time with the store, where it writes the app
-/// state the command changes.
-type Handler = Box<dyn FnMut(&Fired, &mut Store)>;
+/// What a command does when it runs: called at event time, or after the build pass that fired it, with the app the
+/// host lends (`Act`), where it writes the state the command changes.
+type Handler = Box<dyn FnMut(&Fired, &mut Act<'_, dyn Any>)>;
 
 /// Where a handler stands on a firing path: the nearest of them on the path runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,89 +169,6 @@ impl FocusedEdits {
     }
 }
 
-/// What a fire reaches besides the store: the runtime actions the board runs itself once the handlers ran. A command
-/// fired by a key, a menu pick or the palette dismisses the layer children that close on a command; Quit then asks
-/// every window to close through its close path, so the app's close guard asks about unsaved work as for a window's
-/// close button.
-pub(crate) trait FireCx {
-    fn store(&mut self) -> &mut Store;
-    /// Asks every window to close ([`Runtime::quit`]).
-    fn quit(&mut self);
-    /// Dismisses the layer children of the firing window that close on a command and do not own `from`.
-    fn dismiss_on_command(&mut self, from: Option<NodeId>);
-    /// Moves focus to the next pane of the firing window (`forward`, else the previous one).
-    fn step_pane(&mut self, forward: bool);
-}
-
-impl FireCx for EventCx<'_> {
-    fn store(&mut self) -> &mut Store {
-        self.store_mut()
-    }
-
-    fn quit(&mut self) {
-        EventCx::quit(self);
-    }
-
-    fn dismiss_on_command(&mut self, from: Option<NodeId>) {
-        EventCx::dismiss_on_command(self, from);
-    }
-
-    fn step_pane(&mut self, forward: bool) {
-        if let super::focus::PaneMove::To(node) = super::focus::pane_target(self.runtime(), self.window(), None, self.focused(), forward) {
-            self.focus_node(node);
-        }
-    }
-}
-
-impl FireCx for BuildCx<'_> {
-    fn store(&mut self) -> &mut Store {
-        self.store_mut()
-    }
-
-    fn quit(&mut self) {
-        BuildCx::quit(self);
-    }
-
-    fn dismiss_on_command(&mut self, from: Option<NodeId>) {
-        BuildCx::dismiss_on_command(self, from);
-    }
-
-    fn step_pane(&mut self, forward: bool) {
-        let window = self.window();
-        let focused = self.runtime().focused(window);
-        if let super::focus::PaneMove::To(node) = super::focus::pane_target(self.runtime(), window, None, focused, forward) {
-            self.focus_node(node);
-        }
-    }
-}
-
-/// A fire from outside the tree (the harness, automation) into `window` of the runtime.
-pub(crate) struct OutsideFire<'a> {
-    pub(crate) rt: &'a mut Runtime,
-    pub(crate) window: WindowId,
-}
-
-impl FireCx for OutsideFire<'_> {
-    fn store(&mut self) -> &mut Store {
-        self.rt.store_mut()
-    }
-
-    fn quit(&mut self) {
-        self.rt.quit();
-    }
-
-    fn dismiss_on_command(&mut self, from: Option<NodeId>) {
-        self.rt.dismiss_on_command(self.window, from);
-    }
-
-    fn step_pane(&mut self, forward: bool) {
-        let focused = self.rt.focused(self.window);
-        if let super::focus::PaneMove::To(node) = super::focus::pane_target(self.rt, self.window, None, focused, forward) {
-            self.rt.set_focus(self.window, Some(node), craft_ui_rt::FocusCause::Program);
-        }
-    }
-}
-
 struct StateEntry {
     command: CommandRef,
     instance: Option<Id>,
@@ -314,7 +233,7 @@ impl CommandBoard {
     }
 
     /// Runs `handler` when `command` fires and no node on the firing path registered one of its own.
-    pub fn on(&self, command: impl Into<CommandRef>, handler: impl FnMut(&Fired, &mut Store) + 'static) {
+    pub fn on(&self, command: impl Into<CommandRef>, handler: impl FnMut(&Fired, &mut Act<'_, dyn Any>) + 'static) {
         self.register(None, Reach::Board, command.into(), Box::new(handler));
     }
 
@@ -344,50 +263,69 @@ impl CommandBoard {
     /// goes through here: a key, `Ui::fire`, `Cx::fire`, a component's activation, the harness. The handler runs
     /// outside the board's borrow, so it may set command states or register handlers.
     /// `modal` and `focused` are where the firing node stands, worked out once per fire by the caller. After the
-    /// handler, the board's runtime actions run (`FireCx`).
-    pub(crate) fn run(&self, fire: &mut dyn FireCx, path: &[NodeId], fired: &Fired, modal: ModalAt, focused: FocusedEdits) -> bool {
-        if !self.enabled(&fired.command) || self.refused(&fired.command, self.declared(&fired.command, None, focused), modal) {
+    /// handler, the board's runtime actions run through `act`: the layers that close on a command close, Quit asks
+    /// every window to close, and the pane commands move focus.
+    pub(crate) fn run(&self, act: &mut Act<'_, dyn Any>, path: &[NodeId], fired: &Fired, modal: ModalAt, focused: FocusedEdits) -> bool {
+        if !self.passes(&fired.command, modal, focused) {
             return false;
         }
-        let ran = self.run_handler(fire.store(), path, fired);
-        if matches!(fired.source, FireSource::Key | FireSource::Menu | FireSource::Palette) {
-            fire.dismiss_on_command(path.first().copied());
+        let ran = self.run_handler(act, path, fired);
+        if matches!(fired.source, FireSource::Key | FireSource::Menu | FireSource::Palette)
+            && let Some(window) = act.window()
+        {
+            act.runtime().dismiss_on_command(window, path.first().copied());
         }
         if fired.phase != FirePhase::Repeat && QuitCommand::from_ref(&fired.command).is_some() {
-            fire.quit();
+            act.quit();
         }
         // Next and Previous Pane from a menu, the palette or code; the window root's key stage moves panes for keys.
         if !ran && fired.phase != FirePhase::Repeat && fired.source != FireSource::Key {
             match NavCommand::from_ref(&fired.command) {
-                Some(NavCommand::NextPane) => fire.step_pane(true),
-                Some(NavCommand::PreviousPane) => fire.step_pane(false),
+                Some(NavCommand::NextPane) => act.step_pane(true),
+                Some(NavCommand::PreviousPane) => act.step_pane(false),
                 _ => {}
             }
         }
         ran
     }
 
+    /// Whether `command` may fire where the firing node stands (`modal`, `focused`).
+    fn passes(&self, command: &CommandRef, modal: ModalAt, focused: FocusedEdits) -> bool {
+        self.enabled(command) && !self.refused(command, self.declared(command, None, focused), modal)
+    }
+
+    /// The handler on `path` (nearest first) that runs `command`: its index in the board's handlers.
+    fn handler_at(board: &Board, path: &[NodeId], command: &CommandRef) -> Option<usize> {
+        let rank = |reach: Reach| match reach {
+            Reach::Node(node) => path.iter().position(|n| *n == node),
+            Reach::App => Some(path.len()),
+            Reach::Board => Some(path.len() + 1),
+        };
+        board
+            .handlers
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.command == *command)
+            .filter_map(|(at, r)| rank(r.reach).map(|rank| (rank, at)))
+            .min()
+            .map(|(_, at)| at)
+    }
+
+    /// Whether a fire of `command` along `path` would run a handler (the one on the path, or the app scope's).
+    fn has_handler(&self, path: &[NodeId], command: &CommandRef) -> bool {
+        let board = self.0.borrow();
+        board.app.is_some() || Self::handler_at(&board, path, command).is_some()
+    }
+
     /// The handler part of [`CommandBoard::run`]: whether a handler ran.
-    fn run_handler(&self, store: &mut Store, path: &[NodeId], fired: &Fired) -> bool {
+    fn run_handler(&self, act: &mut Act<'_, dyn Any>, path: &[NodeId], fired: &Fired) -> bool {
         let taken = {
             let mut board = self.0.borrow_mut();
-            let rank = |reach: Reach| match reach {
-                Reach::Node(node) => path.iter().position(|n| *n == node),
-                Reach::App => Some(path.len()),
-                Reach::Board => Some(path.len() + 1),
-            };
-            let at = board
-                .handlers
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.command == fired.command)
-                .filter_map(|(at, r)| rank(r.reach).map(|rank| (rank, at)))
-                .min()
-                .map(|(_, at)| at);
+            let at = Self::handler_at(&board, path, &fired.command);
             at.map(|at| board.handlers.remove(at))
         };
         if let Some(mut taken) = taken {
-            (taken.handler)(fired, store);
+            (taken.handler)(fired, act);
             let mut board = self.0.borrow_mut();
             // One registered for the same owner and command while it ran wins.
             if !board.handlers.iter().any(|r| r.owner == taken.owner && r.command == taken.command) {
@@ -397,7 +335,7 @@ impl CommandBoard {
         }
         let app = self.0.borrow_mut().app.take();
         let Some(mut handler) = app else { return false };
-        handler(fired, store);
+        handler(fired, act);
         let mut board = self.0.borrow_mut();
         // An app handler set while this one ran replaces it.
         if board.app.is_none() {
@@ -406,12 +344,40 @@ impl CommandBoard {
         true
     }
 
-    /// [`CommandBoard::run`] from the node `cx` builds.
+    /// Queues `fired` from the node `cx` builds, to run with the lent app before the next build round; whether a
+    /// handler will run.
     pub(crate) fn run_from(&self, cx: &mut BuildCx<'_>, fired: &Fired) -> bool {
-        let path = self.path(cx.runtime(), Some(cx.node()));
-        let modal = ModalAt::of(cx.runtime(), Some(cx.node()));
+        let node = cx.node();
+        let path = self.path(cx.runtime(), Some(node));
+        let modal = ModalAt::of(cx.runtime(), Some(node));
         let focused = cx.provided::<Context>().map_or(FocusedEdits::NONE, |ctx| ctx.focused_edits());
-        self.run(cx, &path, fired, modal, focused)
+        let (will, call) = self.queued((Some(node), path), fired.clone(), modal, focused);
+        cx.queue_call(call);
+        will
+    }
+
+    /// The call that runs `fired` along `path` from `from` with the lent app, and whether a handler will run.
+    pub(crate) fn queued(&self, (from, path): (Option<NodeId>, Vec<NodeId>), fired: Fired, modal: ModalAt, focused: FocusedEdits) -> (bool, Call) {
+        let will = self.passes(&fired.command, modal, focused) && self.has_handler(&path, &fired.command);
+        let board = self.clone();
+        let call: Call = Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
+            let mut act = Act::new(app, rt, (None, from));
+            board.run(&mut act, &path, &fired, modal, focused);
+        });
+        (will, call)
+    }
+
+    /// The call that fires `command` from `node` as its activation (a button's bound command at event time): where
+    /// the node stands against the modal layers and what the focused stop declares are worked out when it runs.
+    pub(crate) fn activation_call(&self, node: NodeId, fired: Fired) -> Call {
+        let board = self.clone();
+        Box::new(move |app: &mut dyn Any, rt: &mut Runtime| {
+            let path = board.path(rt, Some(node));
+            let modal = ModalAt::of(rt, Some(node));
+            let focused = rt.provided_at::<Context>(node).map_or(FocusedEdits::NONE, |ctx| ctx.focused_edits());
+            let mut act = Act::new(app, rt, (None, Some(node)));
+            board.run(&mut act, &path, &fired, modal, focused);
+        })
     }
 
     /// The gate's key cell, made on first use.
@@ -457,8 +423,8 @@ impl CommandBoard {
 
     /// Runs `handler` for every fired command that has no handler of its own: the app scope's
     /// commands. The app host passes `App::logic` here; a later call replaces the handler.
-    pub fn on_app(&self, handler: impl FnMut(&Fired, &mut Store) + 'static) {
-        self.0.borrow_mut().app = Some(Box::new(handler));
+    pub fn on_app<A: 'static>(&self, mut handler: impl FnMut(&Fired, &mut Act<'_, A>) + 'static) {
+        self.0.borrow_mut().app = Some(Box::new(move |fired: &Fired, act: &mut Act<'_, dyn Any>| handler(fired, &mut act.typed::<A>())));
     }
 
     /// The cell of `command`'s state for `instance`, created enabled on first use.
@@ -660,9 +626,9 @@ impl CommandBoard {
 
     /// Runs `command`'s handler as fired by `source` at `time` from outside the tree into `fire`'s window (the
     /// harness), when the command is enabled; whether a handler ran.
-    pub(crate) fn fire(&self, fire: &mut OutsideFire<'_>, command: CommandRef, source: FireSource, time: f64) -> bool {
+    pub(crate) fn fire(&self, act: &mut Act<'_, dyn Any>, command: CommandRef, source: FireSource, time: f64) -> bool {
         let fired = Fired::new(command, source, FirePhase::Press, time);
-        self.run(fire, &[], &fired, ModalAt::Free, FocusedEdits::NONE)
+        self.run(act, &[], &fired, ModalAt::Free, FocusedEdits::NONE)
     }
 
     /// The command a press of `chord` runs: the enabled command the keymap binds it to that the modal rule lets
@@ -683,13 +649,17 @@ impl CommandBoard {
         }
     }
 
-    /// Runs `command` as fired by the key press `k`, along the focused node's path; whether a handler ran. `modal`
-    /// and `focused` are where the focused stop stands, as the key's command lookup found them.
+    /// Runs `command` as fired by the key press `k`, along the focused node's path, with the lent app once the key's
+    /// dispatch ends; whether a handler will run. `modal` and `focused` are where the focused stop stands, as the
+    /// key's command lookup found them.
     pub(crate) fn run_key(&self, cx: &mut EventCx<'_>, command: CommandRef, k: &KeyInput, modal: ModalAt, focused: FocusedEdits) -> bool {
         let phase = if k.repeat { FirePhase::Repeat } else { FirePhase::Press };
         let fired = Fired::new(command, FireSource::Key, phase, cx.time()).mods(k.mods);
-        let path = self.path(cx.runtime(), cx.focused());
-        self.run(cx, &path, &fired, modal, focused)
+        let from = cx.focused();
+        let path = self.path(cx.runtime(), from);
+        let (will, call) = self.queued((from.or(Some(cx.node())), path), fired, modal, focused);
+        cx.queue_call(call);
+        will
     }
 }
 
@@ -802,7 +772,7 @@ impl Ui<'_, '_> {
     /// Runs `handler` when `command` fires from this node or a node under it, for as long as this
     /// node stays. Calling it again from a later run of the node replaces the handler; it never adds
     /// a second one. Nothing happens in a measuring run or with no board.
-    pub fn on_command(&mut self, command: impl Into<CommandRef>, handler: impl FnMut(&Fired, &mut Store) + 'static) {
+    pub fn on_command(&mut self, command: impl Into<CommandRef>, handler: impl FnMut(&Fired, &mut Act<'_, dyn Any>) + 'static) {
         if self.is_measuring() {
             return;
         }
@@ -812,8 +782,9 @@ impl Ui<'_, '_> {
         }
     }
 
-    /// Fires `command` from this node now: the handler of the nearest node on its path that registered
-    /// one, else the board's, runs at once when the command is enabled. True when a handler ran.
+    /// Fires `command` from this node: the handler of the nearest node on its path that registered one, else the
+    /// board's, runs with the lent app before the next build round when the command is enabled. True when a handler
+    /// will run.
     pub fn fire(&mut self, command: impl Into<CommandRef>, source: FireSource) -> bool {
         if self.is_measuring() {
             return false;
@@ -861,7 +832,9 @@ impl Ui<'_, '_> {
         let from = self.cx.runtime().focused(self.cx.window()).unwrap_or_else(|| self.cx.node());
         let path = board.path(self.cx.runtime(), Some(from));
         let focused = self.ctx.focused_edits();
-        board.run(self.cx, &path, &fired, modal, focused)
+        let (will, call) = board.queued((Some(from), path), fired, modal, focused);
+        self.cx.queue_call(call);
+        will
     }
 
     /// Where this cursor stands against the modal layers below the modal layer `layer`, as the window is once it

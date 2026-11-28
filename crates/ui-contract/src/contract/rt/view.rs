@@ -87,7 +87,7 @@ impl<'u, 'c> Ui<'u, 'c> {
         cx.keyed(at.child, |cx| {
             cx.inline(ScopeNode { key: 0, clip: false }, |kept, state, cx| {
                 if state.new {
-                    let (wants, lent) = (TypeId::of::<A>(), cx.lent_app());
+                    let (wants, lent) = (TypeId::of::<A>(), cx.lent_type());
                     assert!(
                         wants == TypeId::of::<()>() || wants == lent,
                         "a view over `{}` is shown in a frame that lends another app",
