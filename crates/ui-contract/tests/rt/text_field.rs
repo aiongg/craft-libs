@@ -34,12 +34,14 @@ pub struct TextField<'a> {
     list: Option<Rc<Cell<Rect>>>,
     /// The collection the field drives (`CxCore::drive_list`).
     drives: Option<craft_ui_contract::primitives::Id>,
+    /// A rename field: Enter submits, and the typed text applies once, when the edit ends.
+    renames: bool,
 }
 
 impl<'a> TextField<'a> {
     /// A single-line field editing `value`.
     pub fn new(value: Bind<'a, String>) -> TextField<'a> {
-        TextField { common: Common::new(), value, multiline: false, password: false, holds: false, list: None, drives: None }
+        TextField { common: Common::new(), value, multiline: false, password: false, holds: false, list: None, drives: None, renames: false }
     }
 
     /// Enter makes a line break and Up and Down move between rows.
@@ -63,6 +65,13 @@ impl<'a> TextField<'a> {
     /// The field shows a dropdown with one row, as a completion list does, reporting the row's rect to `row`.
     pub fn list(mut self, row: Rc<Cell<Rect>>) -> Self {
         self.list = Some(row);
+        self
+    }
+
+    /// A rename field, as a collection's `rename_editor` shows: Enter submits, and the typed text applies once, when
+    /// the edit ends.
+    pub fn renames(mut self) -> Self {
+        self.renames = true;
         self
     }
 
@@ -107,7 +116,14 @@ impl Component for TextField<'_> {
 
     fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let value = cx.value().cloned().unwrap_or_default();
-        let options = TextOptions { lines: self.multiline.then_some(3), mask: self.password, holds_drafts: self.holds, ..TextOptions::default() };
+        let options = TextOptions {
+            lines: self.multiline.then_some(3),
+            mask: self.password,
+            holds_drafts: self.holds,
+            submits: self.renames,
+            applies_on_commit: self.renames,
+            ..TextOptions::default()
+        };
         cx.text(TEXT, rect, &PlainText, &value, &options);
     }
 

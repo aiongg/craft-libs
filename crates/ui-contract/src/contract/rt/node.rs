@@ -940,9 +940,11 @@ impl Element for ComponentNode {
         kept.focus.releases_focus()
     }
 
-    /// A band row's own shape hands its presses on to its collection (`Kept::press_to`), which a press focuses.
+    /// A band row's own shape hands its presses on to its collection (`Kept::press_to`), which a press focuses. A press
+    /// on one of the row's parts focuses the collection too, as a press on the row does, unless the part takes the focus
+    /// itself or keeps it where it is.
     fn press_focus(&self, kept: &Kept, part: u64) -> Option<craft_ui_rt::NodeId> {
-        kept.press_to.filter(|_| part == 0)
+        kept.press_to.filter(|_| part == 0 || !kept.sense_of(part).intersects(Sense::TAKE_FOCUS | Sense::KEEP_FOCUS))
     }
 
     fn text_input(&self) -> Option<ImePurpose> {

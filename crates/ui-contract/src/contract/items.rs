@@ -110,7 +110,7 @@ pub use model::{ListModel, RowOrder, RowUi};
 mod output;
 mod pick;
 mod press;
-mod rename;
+pub(crate) mod rename;
 mod reveal;
 pub(crate) mod toggle_press;
 

@@ -66,6 +66,8 @@ pub(crate) trait ModelPress {
     fn release(&self, end: Result<bool, CancelReason>, handlers: &Handlers, node: NodeId) -> Option<Call>;
     /// The press became a drag: a selected row it held keeps the selection whole, so the drag carries all of it.
     fn dragged(&self);
+    /// The call a focus move into (`gained`) or out of the collection makes: `CollectionEvent::Focus`.
+    fn focus(&self, gained: bool, handlers: &Handlers, node: NodeId) -> Option<Call>;
 }
 
 /// What a collection's last run left for its input on the model.
@@ -273,6 +275,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static, E: 'static> ModelPress fo
             }
             emit(events, &handlers, node, app, rt);
         }))
+    }
+
+    fn focus(&self, gained: bool, handlers: &Handlers, node: NodeId) -> Option<Call> {
+        handlers.call(CollectionEvent::<K, E>::Focus(gained), node)
     }
 
     fn claimed(&self, point: Pos2, offset: Vec2, handlers: &Handlers, node: NodeId) -> Option<Call> {

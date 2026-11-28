@@ -974,6 +974,24 @@ impl EditorInstance {
     }
 }
 
+impl EditorInstance {
+    /// How `input` ends the edit of a field that holds its typing until it ends (a rename editor): Enter without Shift,
+    /// Escape, or a focus loss that Tab did not make. `None` for any other input, and while a composition is open.
+    fn ends(facts: &EditorFacts, state: &TextState, input: &NodeInput) -> Option<crate::contract::items::rename::RenameEndBy> {
+        use crate::contract::items::rename::RenameEndBy;
+        use craft_behavior::Intent;
+        if !(facts.editable && facts.holds_typing && state.focused) || state.edit.preedit().is_some() {
+            return None;
+        }
+        match input {
+            NodeInput::Intent { intent: Intent::Submit, shift: false, .. } => Some(RenameEndBy::Enter),
+            NodeInput::Intent { intent: Intent::Cancel, .. } => Some(RenameEndBy::Escape),
+            NodeInput::Focus { gained: false, cause } if !matches!(cause, craft_ui_rt::FocusCause::Tab { .. }) => Some(RenameEndBy::Blur),
+            _ => None,
+        }
+    }
+}
+
 /// An input the editor applies alone.
 enum LocalEdit {
     /// A primary press phase on the part, at a window point.
@@ -987,6 +1005,20 @@ impl crate::contract::Instance for EditorInstance {
     fn handle(&mut self, input: &NodeInput, cx: &mut crate::contract::HandleCx<'_, '_, ()>) -> crate::contract::Took {
         let Some(facts) = &self.facts else { return crate::contract::Took::No };
         let state = self.state.get_mut();
+        // A rename editor under a collection on the model ends its edit at event time: the collection reports the end
+        // (`RenameWatch`) and its next run takes the editor away, so the editor keeps no draft for a run of its own.
+        if let Some(by) = EditorInstance::ends(facts, state, input) {
+            let typed = state.draft.as_ref().is_some_and(|draft| *draft != facts.shown);
+            let text = state.draft.clone().unwrap_or_else(|| facts.shown.clone());
+            let end = crate::contract::items::rename::RenameEnd { by, text, typed };
+            if crate::contract::items::rename::RenameWatch::end(cx.event(), &end) {
+                state.draft = None;
+                state.dirty = true;
+                self.stale.set(true);
+                cx.repaint();
+                return crate::contract::Took::Yes;
+            }
+        }
         let Some(edit) = EditorInstance::local(facts, state, input) else { return crate::contract::Took::No };
         let mut text = state.draft.clone().unwrap_or_else(|| facts.shown.clone());
         let edited = match edit {
