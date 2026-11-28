@@ -7,7 +7,7 @@
 //! and builds only the band rows on its path. Every count assertion is a relation between counts, never a time. A
 //! row's eye flips its layer from a click and from an assistive technology's click on the toggle under the row's cell.
 //! With the tree's layer revisions, a rename and a select build only the rows whose layer or list facts moved. An edit
-//! visits each band row once.
+//! visits each band row once. A footer click that edits nothing keeps the list by its key.
 
 // The derives' output names the UI library as `craft_ui`.
 extern crate craft_ui_panels as craft_ui;
@@ -290,6 +290,23 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
         runs.push(added.frame.runs);
     }
     assert_eq!(runs[0], runs[1], "a footer click runs the same nodes at 20 and 600 layers");
+}
+
+#[test]
+fn a_footer_click_that_edits_nothing_keeps_the_list_by_its_key() {
+    // Delete Layer, which this app ignores. The click's rounds reach the button through the panel's view and find the
+    // list's key unchanged (its selection is keyed by value), so the list keeps its content: it visits no band row and
+    // runs no step 5.
+    for n in [20, 600] {
+        let mut h = panel(n);
+        let target = h.get_by_label("Delete Layer");
+        take_row_counts();
+        h.click(&target);
+        let (visits, measures) = (take_row_visits(), take_collection_measures());
+        assert_eq!(h.state().tree.layers.len(), n, "N={n}: the app ignores Delete Layer");
+        assert_eq!(visits, Vec::new(), "N={n}: the list visits no band row");
+        assert_eq!(measures, Vec::new(), "N={n}: the list runs no step 5");
+    }
 }
 
 #[test]

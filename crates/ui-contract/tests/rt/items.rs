@@ -625,35 +625,67 @@ fn beside(props: &mut Beside, ui: &mut Ui) -> Rect {
     rect
 }
 
+/// One pass of the view `beside` over `rows` rows, which writes the row's rect into `row`.
+fn beside_step(rig: &mut Rig<RecordingRenderer>, rows: usize, row: &mut Rect) -> StepReport {
+    rig.step_with(&mut |_, cx| {
+        window_root_with(cx, WindowEnv::default(), |ui| {
+            if let Some(shown) = craft_ui::contract::MemoView::new("beside", Beside { rows }, beside).show(ui) {
+                *row = shown.value;
+            }
+        })
+    })
+}
+
+/// The view `beside` over `rows` rows, settled, with the pointer resting on the row: the rig and the row's rect.
+fn beside_settled(rows: usize) -> (Rig<RecordingRenderer>, Rect) {
+    let mut rig = Rig::inline(VIEW, 1.0, RecordingRenderer::default());
+    let mut row = Rect::NOTHING;
+    for _ in 0..5 {
+        let _ = beside_step(&mut rig, rows, &mut row);
+    }
+    let main = rig.main;
+    rig.inject(main, craft_ui_platform_headless::Input::mouse_move(row.center()));
+    let _ = beside_step(&mut rig, rows, &mut row);
+    (rig, row)
+}
+
+/// A click on the row above the list: the press's pass and the release's.
+fn click_beside(rig: &mut Rig<RecordingRenderer>, rows: usize, row: &mut Rect) -> (StepReport, StepReport) {
+    let (main, at) = (rig.main, row.center());
+    rig.inject(main, craft_ui_platform_headless::Input::mouse_down(at));
+    let down = beside_step(rig, rows, row);
+    rig.inject(main, craft_ui_platform_headless::Input::mouse_up(at));
+    let up = beside_step(rig, rows, row);
+    (down, up)
+}
+
 #[test]
 fn a_round_that_reaches_a_kept_list_for_a_node_beside_it_visits_no_band_row_and_measures_nothing() {
-    use craft_ui::contract::{MemoView, take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_visits};
+    use craft_ui::contract::{take_collection_measures, take_row_builds, take_row_items, take_row_measures, take_row_visits};
     for rows in [20, 600] {
-        let mut rig = Rig::inline(VIEW, 1.0, RecordingRenderer::default());
-        let mut row = Rect::NOTHING;
-        let mut step = |rig: &mut Rig<RecordingRenderer>, row: &mut Rect| {
-            rig.step_with(&mut |_, cx| {
-                window_root_with(cx, WindowEnv::default(), |ui| {
-                    if let Some(shown) = MemoView::new("beside", Beside { rows }, beside).show(ui) {
-                        *row = shown.value;
-                    }
-                })
-            })
-        };
-        for _ in 0..5 {
-            step(&mut rig, &mut row);
-        }
-        let main = rig.main;
-        rig.inject(main, craft_ui_platform_headless::Input::mouse_move(row.center()));
-        step(&mut rig, &mut row);
+        let (mut rig, mut row) = beside_settled(rows);
         let _ = (take_row_visits(), take_collection_measures(), take_row_measures(), take_row_items(), take_row_builds());
-        rig.inject(main, craft_ui_platform_headless::Input::mouse_down(row.center()));
-        let down = step(&mut rig, &mut row);
-        rig.inject(main, craft_ui_platform_headless::Input::mouse_up(row.center()));
-        let up = step(&mut rig, &mut row);
+        let (down, up) = click_beside(&mut rig, rows, &mut row);
         assert!(down.frame.scopes + up.frame.scopes > 0, "{rows} rows: the click reaches the row through the view: {down:?} {up:?}");
         assert_eq!(take_row_visits(), Vec::new(), "{rows} rows: the kept list visits no band row");
         assert_eq!(take_collection_measures(), Vec::new(), "{rows} rows: the kept list runs no step 5");
         assert_eq!((take_row_measures(), take_row_items(), take_row_builds()), (Vec::new(), Vec::new(), Vec::new()), "{rows} rows: no row is built");
     }
+}
+
+#[test]
+fn a_round_that_reaches_a_kept_list_allocates_the_same_at_any_length() {
+    use craft_ui_test_kit::rt::alloc::{installed, thread_allocations};
+    let mut allocations = Vec::new();
+    for rows in [20, 600] {
+        let (mut rig, mut row) = beside_settled(rows);
+        // A first click makes what any first click makes (lazily built state); the second is the one counted.
+        let _ = click_beside(&mut rig, rows, &mut row);
+        let before = thread_allocations();
+        let _ = click_beside(&mut rig, rows, &mut row);
+        allocations.push(thread_allocations() - before);
+    }
+    assert!(installed(), "the rt binary installs the counting allocator");
+    assert!(allocations[0] > 0, "the click's passes allocate something to count: {allocations:?}");
+    assert_eq!(allocations[0], allocations[1], "a click beside a kept list allocates the same at 20 and 600 rows: {allocations:?}");
 }
