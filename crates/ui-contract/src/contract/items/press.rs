@@ -475,11 +475,17 @@ pub(crate) struct ItemsInstance {
 
 /// Where the rows sat at the last run or delivery: their rect in the node's coordinates, whether the layout mirrors
 /// them, and the rows view's offset.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct RowsPlace {
     pub(super) rect: Rect,
     pub(super) mirrored: bool,
     pub(super) offset: Vec2,
+}
+
+impl Default for RowsPlace {
+    fn default() -> Self {
+        RowsPlace { rect: Rect::NOTHING, mirrored: false, offset: Vec2::ZERO }
+    }
 }
 
 impl RowsPlace {
@@ -501,7 +507,7 @@ impl crate::contract::Instance for ItemsInstance {
         let resolves = match gesture {
             Gesture::Down { .. } => {
                 self.dragged = false;
-                let toggle = (*button == PointerButton::Primary && !self.toggles.is_empty())
+                let toggle = (*button == craft_ui_rt::PointerButton::Primary && !self.toggles.is_empty())
                     .then(|| self.toggles.press(self.rows.content_point(*pos), *mods))
                     .flatten();
                 if let Some(toggle) = toggle {
@@ -517,7 +523,7 @@ impl crate::contract::Instance for ItemsInstance {
             Gesture::Up { .. } | Gesture::Cancel(_) if std::mem::take(&mut self.dragged) => return Took::No,
             // A secondary or middle release asks for a menu or makes a middle click; an output still undelivered goes
             // first, so the release follows it.
-            Gesture::Up { .. } | Gesture::Cancel(_) => *button != PointerButton::Primary || self.waits_for_release || cx.pending(),
+            Gesture::Up { .. } | Gesture::Cancel(_) => *button != craft_ui_rt::PointerButton::Primary || self.waits_for_release || cx.pending(),
         };
         if resolves {
             cx.deliver_input(input.clone());

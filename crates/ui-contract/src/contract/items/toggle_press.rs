@@ -40,7 +40,7 @@ impl ToggleCells {
         })
     }
 
-    /// Whether the collection has toggle columns at all: the instance skips the lookup when it has none.
+    /// No row in view has an open toggle cell: the instance skips the lookup.
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -69,6 +69,7 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
                     .collect();
                 (at, cells)
             })
+            .filter(|(_, cells): &(usize, Vec<OpenCell>)| !cells.is_empty())
             .collect();
         ToggleCells { rows }
     }

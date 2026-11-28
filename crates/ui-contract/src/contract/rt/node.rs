@@ -737,6 +737,12 @@ impl Kept {
         }
     }
 
+    /// The node's instance when it has type `I`.
+    pub(crate) fn instance_ref<I: crate::contract::Instance>(&self) -> Option<std::cell::Ref<'_, I>> {
+        let cell = self.instance.as_ref()?;
+        std::cell::Ref::filter_map(cell.borrow(), |boxed| boxed.as_any().downcast_ref::<I>()).ok()
+    }
+
     /// An input for the node: its instance takes it, or the next run does, from the queue. `marks` says whether the
     /// queued input marks the node to build (a press's `Down` and a focus change are queued without marking).
     pub(crate) fn take_input(&mut self, cx: &mut EventCx<'_>, input: NodeInput, marks: bool) {

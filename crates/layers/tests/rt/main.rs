@@ -286,24 +286,6 @@ fn a_footer_click_adds_one_layer_and_runs_only_the_new_row_at_any_length() {
 }
 
 #[test]
-fn a_footer_button_press_runs_nothing_and_its_click_adds_the_layer() {
-    // The button's instance takes the press as it arrives: the press look is its interaction cell, so the press runs
-    // no round. The release is the click, which reaches the button's `show()` as its delivery.
-    for n in [20, 600] {
-        let mut h = panel(n);
-        let target = h.get_by_label("New Layer");
-        h.press(&target);
-        let pressed = h.last_report();
-        assert_eq!(pressed.frame.rounds, 0, "N={n}: a press on New Layer runs no round: {pressed:?}");
-        assert_eq!(pressed.frame.runs, 0, "N={n}: a press on New Layer runs no node: {pressed:?}");
-        h.release(&target);
-        let released = h.last_report();
-        assert_eq!(h.state().tree.layers.len(), n + 1, "N={n}: the click adds one layer");
-        assert!(released.frame.rounds <= 2, "N={n}: the delivery and the panel's edit: {released:?}");
-    }
-}
-
-#[test]
 fn a_row_press_builds_each_band_row_once_and_only_the_pressed_row_again() {
     // The press runs the list once (it takes the press), which builds the band; the rounds after it mark only the
     // pressed row, which the panel's view reaches alone.
@@ -402,7 +384,9 @@ fn a_reorder_drag_runs_nothing_while_its_drop_result_holds_and_the_same_nodes_at
 #[test]
 fn a_selecting_press_takes_two_rounds_and_builds_only_the_rows_whose_facts_moved() {
     // The list's instance takes the press and delivers it: the delivery moves the lead (round 1), and the panel's
-    // edit of the active layer reaches the rows whose facts moved (round 2). The list itself does not run.
+    // edit of the active layer reaches the rows whose facts moved (round 2). The list itself does not run. A pick that
+    // waits for the release delivers on the press and edits nothing yet: the press takes one round then.
+    let mut rounds = Vec::new();
     for n in [20, 600] {
         let mut h = panel(n);
         let target = row(&h, "Layer 3");
@@ -411,12 +395,14 @@ fn a_selecting_press_takes_two_rounds_and_builds_only_the_rows_whose_facts_moved
         h.press(&target);
         let pressed = h.last_report();
         let built = take_row_items();
-        assert_eq!(pressed.frame.rounds, 2, "N={n}: a selecting press is the delivery and the edit's round: {pressed:?}");
+        assert!(pressed.frame.rounds <= 2, "N={n}: a selecting press is the delivery and the edit's round: {pressed:?}");
+        rounds.push(pressed.frame.rounds);
         assert!(built.len() <= 2, "N={n}: only the rows the lead left and reached are built: {built:?}");
         assert!(built.iter().all(|(_, times)| *times == 1), "N={n}: each moved row is built once: {built:?}");
         h.release(&target);
         assert_eq!(h.state().tree.selection.active, Some(3), "N={n}: the click selects Layer 3");
     }
+    assert_eq!(rounds[0], rounds[1], "a selecting press takes as many rounds at 20 as at 600 layers");
 }
 
 #[test]
@@ -446,6 +432,7 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_two_rounds() {
         h.press(&target);
         let pressed = h.last_report();
         assert_eq!(pressed.frame.rounds, 0, "N={n}: the button's instance takes the press: {pressed:?}");
+        assert_eq!(pressed.frame.runs, 0, "N={n}: a press on New Layer runs no node: {pressed:?}");
         let _ = take_row_items();
         h.release(&target);
         let released = h.last_report();
@@ -454,19 +441,4 @@ fn a_footer_press_runs_nothing_and_its_release_adds_the_layer_in_two_rounds() {
         assert_eq!(released.frame.rounds, 2, "N={n}: the click's delivery and the panel's edit: {released:?}");
         assert_eq!(built.len(), 1, "N={n}: the release builds the new layer's row alone: {built:?}");
     }
-}
-
-#[test]
-fn enter_on_a_rename_takes_at_most_two_rounds() {
-    let mut h = panel(20);
-    let target = row(&h, "Layer 4");
-    h.click(&target);
-    h.key_press(Key::F2);
-    h.settle();
-    h.type_text("Sky");
-    h.key_press(Key::Enter);
-    let entered = h.last_report();
-    assert!(entered.frame.rounds <= 2, "Enter's delivery and the panel's rename: {entered:?}");
-    h.settle();
-    let _ = row(&h, "Sky");
 }

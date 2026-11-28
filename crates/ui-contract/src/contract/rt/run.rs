@@ -528,7 +528,7 @@ pub(crate) fn settle<C: Component>(
         if deliver_steps(&mut component, &mut cxx, &mut NoShape) {
             kept.key = component_key(&component, &begun.common);
         }
-        fire_delivery(&component, &mut cxx, cx, resolved.enabled);
+        fire_delivery(&component, &mut cxx, cx, (resolved.enabled, &mut kept.focus));
     }
     let out = component.finish(cxx);
     // A request the body made while the node was kept: the node runs in this frame to take it.
@@ -570,8 +570,8 @@ fn deliver_steps<C: Component>(component: &mut C, cxx: &mut Cx<'_, C>, hooks: &m
 }
 
 /// Step 17 for a delivery: its activation fires the bound command and closes the layers it happened in, as a run's
-/// activation does; then the focus moves it asked for.
-fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut BuildCx<'_>, enabled: bool) {
+/// activation does; then the focus moves it asked for, which the node's kept focus part follows as after a run.
+fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut BuildCx<'_>, (enabled, focus): (bool, &mut super::focus::FocusKept)) {
     let board = cx.provided::<CommandBoard>();
     let activated = component.activated(cxx) && enabled;
     let injected = cxx.core.injected.take().filter(|_| enabled);
@@ -582,8 +582,23 @@ fn fire_delivery<C: Component>(component: &C, cxx: &mut Cx<'_, C>, cx: &mut Buil
     }
     // The focus moves the delivery asked for (a secondary press on a row takes focus), as a run applies its own.
     let moves = std::mem::take(&mut *cxx.core.run.focus_requests.borrow_mut());
+    follow_focus_moves(focus, cxx.core.id, &moves);
     for target in moves {
         super::ids::request_focus(cx, target);
+    }
+}
+
+/// The part the node keeps as focused follows the focus moves its own run or delivery asked for: a move to one of its
+/// parts, or to the node itself.
+fn follow_focus_moves(focus: &mut super::focus::FocusKept, id: Id, moves: &[crate::runtime::focus::FocusTarget]) {
+    for target in moves {
+        if let crate::runtime::focus::FocusTarget::Part(target, part) = target
+            && *target == id
+        {
+            focus.part = Some(*part);
+        } else if matches!(target, crate::runtime::focus::FocusTarget::Id(target) if *target == id) {
+            focus.part = None;
+        }
     }
 }
 
@@ -979,15 +994,7 @@ pub(crate) fn run_shaped<C: Component>(
     // Focus: the ring's shape for the part that holds focus (or the node's own), then the moves the
     // run asked for, applied after the run.
     let focus_moves = std::mem::take(&mut *cxx.core.run.focus_requests.borrow_mut());
-    for target in &focus_moves {
-        if let crate::runtime::focus::FocusTarget::Part(target, part) = target
-            && *target == id
-        {
-            kept.focus.part = Some(*part);
-        } else if matches!(target, crate::runtime::focus::FocusTarget::Id(target) if *target == id) {
-            kept.focus.part = None;
-        }
-    }
+    follow_focus_moves(&mut kept.focus, id, &focus_moves);
     let ring = stop
         .then(|| crate::style::StyleView::focus(style))
         .flatten()
@@ -1346,7 +1353,7 @@ fn settle_shaped<C: Component>(
     let mut flow = host.into_flow();
     let drawn = flow.take_drawn(rect.min);
     if delivering {
-        fire_delivery(&component, &mut cxx, cx, resolved.enabled);
+        fire_delivery(&component, &mut cxx, cx, (resolved.enabled, &mut kept.focus));
     }
     if wrote {
         kept.key = component_key(&component, &begun.common);

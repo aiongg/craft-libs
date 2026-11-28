@@ -889,7 +889,7 @@ impl Runtime {
         }
         self.apply_marks();
         let t = Instant::now();
-        paint_pass(self);
+        paint_pass(self, text);
         // Content that moved or appeared under a still pointer changes the hover; the nodes it
         // reaches repaint in this frame.
         for &w in &windows {
@@ -897,7 +897,7 @@ impl Runtime {
         }
         self.apply_marks();
         if !self.tree.paint_q.is_empty() {
-            paint_pass(self);
+            paint_pass(self, text);
         }
         report.paint_ms = ms(t);
         self.damage_touched_images();

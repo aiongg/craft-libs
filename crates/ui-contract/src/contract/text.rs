@@ -616,6 +616,9 @@ fn prepare(core: &mut CxCore<'_>, decl: &TextPart, state: &mut TextState, text_i
         enabled,
         underline: env.tokens.stroke.thin,
         blinks: crate::runtime::motion::blinks(&core.env.motion()),
+        scale: text_in.services.scale(),
+        fonts: text_in.services.fonts(),
+        ctx: core.context().clone(),
     };
     let out = adapter::run(
         core,
@@ -890,6 +893,10 @@ pub(crate) struct EditorFacts {
     enabled: bool,
     underline: f32,
     blinks: bool,
+    /// What the instance's paint lays the text out with: the run's scale, font stack facts and context.
+    scale: f32,
+    fonts: crate::fonts::StackFacts,
+    ctx: crate::contract::Context,
 }
 
 /// The text part's retained instance (contract-rt 4), which the text step creates for every text part. It owns the
@@ -1002,29 +1009,37 @@ impl crate::contract::Instance for EditorInstance {
         crate::contract::Took::Yes
     }
 
+    /// The editor's text, caret and selection are its child node's.
+    fn paints(&self) -> bool {
+        true
+    }
+
     /// Places the text again after an edit the instance made, then shows it.
     fn paint(&self, cx: &mut crate::contract::InstancePaint<'_, '_>) {
         let Some(facts) = &self.facts else { return };
         if self.stale.replace(false) {
             let mut state = self.state.borrow_mut();
             let base = state.draft.clone().unwrap_or_else(|| facts.shown.clone());
-            let place_in = adapter::PlaceIn {
-                services: cx.services(),
-                env: &facts.env,
-                rect: facts.rect,
-                options: &facts.options,
-                rtl: facts.rtl,
-                ink: facts.ink,
-                placeholder: facts.options.placeholder.as_ref().map(|label| label.as_str()),
-                enabled: facts.enabled,
-                focused: state.focused,
-                underline: facts.underline,
-                blinks: facts.blinks,
-                reveal: true,
-                edited: state.dirty,
-                now: cx.time(),
-            };
-            let placed = adapter::place(&mut state, &base, &facts.config, &place_in);
+            let now = cx.time();
+            let placed = cx.services((facts.scale, facts.fonts, &facts.ctx), |services| {
+                let place_in = adapter::PlaceIn {
+                    services,
+                    env: &facts.env,
+                    rect: facts.rect,
+                    options: &facts.options,
+                    rtl: facts.rtl,
+                    ink: facts.ink,
+                    placeholder: facts.options.placeholder.as_ref().map(|label| label.as_str()),
+                    enabled: facts.enabled,
+                    focused: state.focused,
+                    underline: facts.underline,
+                    blinks: facts.blinks,
+                    reveal: true,
+                    edited: state.dirty,
+                    now,
+                };
+                adapter::place(&mut state, &base, &facts.config, &place_in)
+            });
             let origin = facts.origin.to_vec2();
             let mut paint = placed.paint;
             paint.origin -= origin;
@@ -1033,7 +1048,7 @@ impl crate::contract::Instance for EditorInstance {
             self.caret.set(placed.caret.map(|caret| caret.translate(-origin)));
         }
         if let Some(edit) = self.shown.borrow().as_ref() {
-            edit.paint(cx.paint_cx());
+            edit.paint(cx.canvas());
         }
     }
 }

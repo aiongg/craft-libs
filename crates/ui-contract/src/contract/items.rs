@@ -106,8 +106,8 @@ pub use members::item_node;
 mod output;
 mod press;
 mod rename;
-pub(crate) mod toggle_press;
 mod reveal;
+pub(crate) mod toggle_press;
 
 /// The rows the item step builds in a pass and where it puts them: what `PartsCx::rect_of`, `offset` and `rows_view`
 /// read.

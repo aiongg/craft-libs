@@ -121,6 +121,23 @@ impl<'c> InstancePaint<'_, 'c> {
     pub fn canvas(&mut self) -> &mut PaintCx<'c> {
         self.cx
     }
+
+    /// The frame time. Reading it repaints the child node at every frame while its paint keeps reading it.
+    pub fn time(&mut self) -> f64 {
+        self.cx.time()
+    }
+
+    /// Text layout and images over the frame's engine, for content the instance places itself: at `scale`, with the
+    /// window's font stack facts `fonts` and the document faces of `ctx`, as the run that refreshed the instance had
+    /// them.
+    pub(crate) fn services<R>(
+        &mut self,
+        (scale, fonts, ctx): (f32, crate::fonts::StackFacts, &crate::contract::Context),
+        f: impl FnOnce(&crate::primitives::FrameServices<'_>) -> R,
+    ) -> R {
+        let (text, images) = self.cx.paint_services();
+        f(&crate::primitives::FrameServices::new(Some(text), images, scale, fonts).with_context(ctx.clone()))
+    }
 }
 
 /// What a node's instance queued for the next `show()`.
