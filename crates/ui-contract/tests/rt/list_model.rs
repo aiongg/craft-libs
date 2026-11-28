@@ -17,7 +17,7 @@ use std::sync::Arc;
 use craft_behavior::{ColumnKey, ColumnWidth, EditEvent, ItemSource, PartKey, PressPhase, Selection, SelectionChange, SpanLayout};
 use craft_ui::contract::{
     Act, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, ColumnKind, ColumnSpec, Common, Component, ContainerProps, Cx,
-    EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Response, Role, RowUi, SelectMode, Show,
+    EditResponse, ItemOutput, ListModel, NoValue, OpenChange, Outcome, PartsCx, Pointer as _, Reader, Response, Role, RowUi, SelectMode, Show,
     ShowCollection as _, Sizing, ToggleColumn, Tracked, Ui, View,
 };
 use craft_ui::style::StyleCx;
@@ -215,7 +215,7 @@ fn show_list(ui: &mut Ui<'_, '_>, app: &App, sizing: Sizing) {
     let mut list =
         ModelList { common: Common::new(), props: ContainerProps::new().sizing(sizing), items: app.props.clone(), model: ListModel::default() };
     list.model.keys(|app: &App| Arc::new(app.order.to_vec()));
-    list.model.selected(|app: &App, key: &usize| app.selected.contains(key));
+    list.model.selected(|app: &App, key: &usize, _: &mut Reader<'_>| app.selected.contains(key));
     list.model.toggled(|app: &App, key: &usize, _: &ColumnKey| app.eyes[*key]);
     list.model.row(|app: &App, row: &mut RowUi<'_, '_, '_, usize>| {
         app.built.borrow_mut().push(*row.key());

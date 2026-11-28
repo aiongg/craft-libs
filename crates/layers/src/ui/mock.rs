@@ -15,6 +15,16 @@ use super::tree::{
     SubRowGroup, SubRows, ThumbBadge,
 };
 
+thread_local! {
+    static SELECTION_BUILDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a [`FakeLayers`] built its selection (`LayerTree::selection`) since the last call: an app's selection
+/// is a set built over its document, which the Layers panel builds once per write that changes what it reads.
+pub fn take_selection_builds() -> u32 {
+    SELECTION_BUILDS.with(|builds| builds.replace(0))
+}
+
 /// One layer of a [`FakeLayers`] tree.
 #[derive(Clone, Debug, PlainData)]
 #[non_exhaustive]
@@ -459,6 +469,7 @@ impl LayerTree for FakeLayers {
     }
 
     fn selection(&self) -> LayerSelection<u32> {
+        SELECTION_BUILDS.with(|builds| builds.set(builds.get() + 1));
         self.selection.clone()
     }
 

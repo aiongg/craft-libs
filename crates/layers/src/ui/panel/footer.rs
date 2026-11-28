@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use craft_behavior::IconId;
-use craft_ui::contract::{Act, Handlers, Id, Ui, View};
+use craft_ui::contract::{Act, Handlers, Id, Reader, Ui, View};
 use craft_ui::contract::{PopupKind, Trigger};
 use craft_ui::menu::Menu;
 use craft_ui::primitives::IconSpec;
@@ -139,7 +139,7 @@ impl<A: 'static, T: LayerTree + 'static> View<A> for FooterView<A, T> {
             let fns = self.fns.borrow();
             (fns.tree_of.clone(), fns.handlers.clone())
         };
-        let state = ui.memo(app, (), move |app: &A, _: &()| tree_of(app).footer());
+        let state = ui.memo(app, (), move |app: &A, _: &(), _: &mut Reader<'_>| tree_of(app).footer());
         let words = Env::of(ui).words::<LayersPanelWords>();
         let fns = Rc::clone(&self.fns);
         let on_pick = move |act: &mut Act<'_, A>, pick: Pick| {

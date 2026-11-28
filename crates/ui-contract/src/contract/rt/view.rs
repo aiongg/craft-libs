@@ -13,7 +13,7 @@ use super::node::{Kept, ScopeNode};
 use super::scope::{ScopeAt, ScopeRun, ScopeShow, hide_scope, keep_scope, measure_scope, run_scope, settle_scope};
 use super::sweep::Sweep;
 use super::ui::Ui;
-use crate::contract::{Id, IdSource, View};
+use crate::contract::{Id, IdSource, Memo, Reader, View};
 use crate::runtime::env::Env;
 
 /// A view's props with its app type erased: what the node keeps to compare the next props and to restart the body.
@@ -287,18 +287,20 @@ impl Ui<'_, '_> {
 
 impl Ui<'_, '_> {
     /// A value derived from the app (Compose's `derivedStateOf` under `remember(deps)`): `f` runs now with `deps`, and
-    /// again at a settle when a value it read changed; the node that runs this call reruns only when the result differs
-    /// (`PartialEq`). The memo belongs to that node (a view's) and goes with it; it is identified by its call site and
-    /// its ordinal there, as `Auto` ids are counted. `f` captures nothing: what it needs from the view's props comes as
-    /// `deps`, and a run of the node with other `deps` evaluates it again with them.
+    /// again at a settle when a value it read changed (a `Tracked` field of the app, a [`Memo`] it read through its
+    /// [`Reader`]); the node that runs this call reruns only when the result differs (`PartialEq`). The memo belongs to
+    /// that node (a view's) and goes with it; it is identified by its call site and its ordinal there, as `Auto` ids are
+    /// counted. `f` captures nothing that changes: what it needs from the view's props comes as `deps`, and a run of the
+    /// node with other `deps` evaluates it again with them.
     #[track_caller]
     pub fn memo<A: 'static, D: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static>(
         &mut self,
         app: &A,
         deps: D,
-        f: impl Fn(&A, &D) -> T + 'static,
+        f: impl Fn(&A, &D, &mut Reader<'_>) -> T + 'static,
     ) -> T {
-        self.memo_in(app, deps, move |app, deps, _| f(app, deps))
+        let memo = self.memo_cell(app, deps, f);
+        self.read(memo)
     }
 
     /// A cell of the node that runs this call (Compose's `remember { mutableStateOf(init()) }`): made with `init` at its
@@ -329,48 +331,64 @@ impl Ui<'_, '_> {
         state.get(&mut *self.cx)
     }
 
-    /// [`Ui::memo`] whose `f` also reads runtime cells through the memo's context: a collection's band row reads its
-    /// collection's lead cell beside the app.
+    /// [`Ui::memo`] as a handle, which the running node does not read: other memos read it (a panel's selection, read
+    /// by each band row's memo), a collection's `selected` and `lead` closures read it, and an event-time pick peeks it,
+    /// each through its [`Reader`]; the node reads it with [`Ui::read`] where its run needs the value. Identified as
+    /// [`Ui::memo`] is.
     #[track_caller]
-    pub(crate) fn memo_in<A: 'static, D: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static>(
+    pub fn memo_cell<A: 'static, D: Clone + PartialEq + 'static, T: PartialEq + 'static>(
         &mut self,
         app: &A,
         deps: D,
-        f: impl Fn(&A, &D, &mut craft_ui_rt::MemoCx<'_>) -> T + 'static,
-    ) -> T {
+        f: impl Fn(&A, &D, &mut Reader<'_>) -> T + 'static,
+    ) -> Memo<T> {
         let site = std::panic::Location::caller();
         let (_, child) = self.flow.child(craft_ui_rt::hash_key(&("craft-memo", site.file(), site.line(), site.column())), IdSource::Auto);
-        // A measuring run makes no memo on the node it runs in and reads none: it peeks the measured node's memo when
-        // it holds these deps, else evaluates `f` once with no reader.
+        let evaluate = move |deps: D| move |app: &A, mcx: &mut craft_ui_rt::MemoCx<'_>| f(app, &deps, &mut Reader::tracking(mcx));
+        // A measuring run makes no memo on the node it runs in: it takes the measured node's memo when it holds these
+        // deps, else a memo that lives until the end of the build pass, which nothing reads past it.
         if let Some(under) = self.flow.measuring {
-            let cx = &*self.cx;
+            let cx = &mut *self.cx;
             let held = under
                 .and_then(|node| cx.find_slot_of::<Option<(D, craft_ui_rt::MemoCell<T>)>>(node, ("craft-memo", child)))
                 .and_then(|holder| cx.peek_state(holder).as_ref().filter(|(held, _)| *held == deps).map(|(_, cell)| *cell));
-            return match held {
-                Some(cell) => cx.peek_state(cell.state()).clone(),
-                None => self.cx.evaluate_once(app, move |app, mcx| f(app, &deps, mcx)),
+            if let Some(cell) = held {
+                return Memo(cell);
+            }
+            let holder = cx.pass_cell(("craft-memo", child), || None::<(D, craft_ui_rt::MemoCell<T>)>);
+            let held = cx.peek_state(holder).as_ref().map(|(held, cell)| (*held == deps, *cell));
+            let cell = match held {
+                Some((true, cell)) => return Memo(cell),
+                Some((false, cell)) => {
+                    cx.rememo(cell, app, evaluate(deps.clone()));
+                    cell
+                }
+                None => cx.pass_memo(app, evaluate(deps.clone())),
             };
+            holder.set(&mut *cx, Some((deps, cell)));
+            return Memo(cell);
         }
         let cx = &mut *self.cx;
         let holder = cx.slot(("craft-memo", child), || None::<(D, craft_ui_rt::MemoCell<T>)>);
         let held = cx.peek_state(holder).as_ref().map(|(held, cell)| (*held == deps, *cell));
         let cell = match held {
-            Some((true, cell)) => cell,
+            Some((true, cell)) => return Memo(cell),
             Some((false, cell)) => {
-                let given = deps.clone();
-                cx.rememo(cell, app, move |app, mcx| f(app, &given, mcx));
-                holder.set(&mut *cx, Some((deps, cell)));
+                cx.rememo(cell, app, evaluate(deps.clone()));
                 cell
             }
-            None => {
-                let given = deps.clone();
-                let cell = cx.memo_cell(app, move |app, mcx| f(app, &given, mcx));
-                holder.set(&mut *cx, Some((deps, cell)));
-                cell
-            }
+            None => cx.memo_cell(app, evaluate(deps.clone())),
         };
-        cell.get(&mut *cx)
+        holder.set(&mut *cx, Some((deps, cell)));
+        Memo(cell)
+    }
+
+    /// The value of `memo`, read by the running node: a change of it runs the node again. A measuring run peeks it.
+    pub fn read<T: Clone + 'static>(&mut self, memo: Memo<T>) -> T {
+        if self.is_measuring() {
+            return self.cx.peek_state(memo.0.state()).clone();
+        }
+        memo.0.get(&mut *self.cx)
     }
 }
 

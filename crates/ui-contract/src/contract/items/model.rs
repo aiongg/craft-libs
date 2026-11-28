@@ -11,13 +11,13 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnKey, DisplayOrder, ItemSource, TypeAhead};
 use craft_keymap::Mods;
-use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, MemoCx, NodeId, Rect, Runtime, State};
+use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rect, Runtime, State};
 
 use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
 use crate::contract::collection::{CollectionEvent, ContextMenuRequest, OpenChange, RowState};
 use crate::contract::run::RunAt;
-use crate::contract::{Handlers, ItemOutput, Outcome as _, Props, Response, Show, Ui, View};
+use crate::contract::{Handlers, ItemOutput, Outcome as _, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
 use crate::runtime::env::ItemFacts;
 use crate::style::Flags;
@@ -327,9 +327,9 @@ impl<T: PartialEq + 'static> RowInput for T {
 }
 
 type KeysFn<K> = Rc<dyn Fn(&dyn Any) -> Arc<dyn RowOrder<K>>>;
-type SelectedFn<K> = Rc<dyn Fn(&dyn Any, &K) -> bool>;
+type SelectedFn<K> = Rc<dyn Fn(&dyn Any, &K, &mut Reader<'_>) -> bool>;
 type RowFn<K> = Rc<dyn for<'u, 'a, 'c> Fn(&dyn Any, &mut RowUi<'u, 'a, 'c, K>)>;
-type LeadFn<K> = Rc<dyn Fn(&dyn Any) -> Option<K>>;
+type LeadFn<K> = Rc<dyn Fn(&dyn Any, &mut Reader<'_>) -> Option<K>>;
 type ToggleFn<K> = Rc<dyn Fn(&dyn Any, &K, &ColumnKey) -> bool>;
 
 /// The closures of a collection on the model, over the app behind `dyn Any`; the typed setters check the app's type.
@@ -433,10 +433,13 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
         self.fns.keys = Some(Rc::new(move |app: &dyn Any| -> Arc<dyn RowOrder<K>> { keys(lent::<A>(app)) }));
     }
 
-    /// Whether the row of a key is selected: read by each band row, and at a press to resolve the pick.
-    pub fn selected<A: 'static>(&mut self, selected: impl Fn(&A, &K) -> bool + 'static) {
+    /// Whether the row of a key is selected: read by each band row's memo, and at a press to resolve the pick. It reads
+    /// the app and the memos it is given through its [`Reader`]: a selection the app builds is one memo of the view that
+    /// shows the collection ([`Ui::memo_cell`]), so a write builds it once, a write that leaves it equal evaluates no
+    /// row's memo, and a pick tests each row against it.
+    pub fn selected<A: 'static>(&mut self, selected: impl Fn(&A, &K, &mut Reader<'_>) -> bool + 'static) {
         self.lend::<A>();
-        self.fns.selected = Some(Rc::new(move |app: &dyn Any, key: &K| selected(lent::<A>(app), key)));
+        self.fns.selected = Some(Rc::new(move |app: &dyn Any, key: &K, reader: &mut Reader<'_>| selected(lent::<A>(app), key, reader)));
     }
 
     /// Shows a band row: called when the row is new, its selected or lead fact flips, or a value it read changed.
@@ -447,10 +450,11 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
 
     /// The app's active item (Layers' active layer): the collection's lead until its input moves the lead, and again
     /// once the row the input moved it to leaves the order. Read in a memo of the collection's node, as the keys are,
-    /// so a change flips the old and the new lead row alone. A key that moves the lead reports `LeadMoved`.
-    pub fn lead<A: 'static>(&mut self, lead: impl Fn(&A) -> Option<K> + 'static) {
+    /// so a change flips the old and the new lead row alone. A key that moves the lead reports `LeadMoved`. It reads
+    /// memos through its [`Reader`] as `selected` does.
+    pub fn lead<A: 'static>(&mut self, lead: impl Fn(&A, &mut Reader<'_>) -> Option<K> + 'static) {
         self.lend::<A>();
-        self.fns.lead = Some(Rc::new(move |app: &dyn Any| lead(lent::<A>(app))));
+        self.fns.lead = Some(Rc::new(move |app: &dyn Any, reader: &mut Reader<'_>| lead(lent::<A>(app), reader)));
     }
 
     /// Whether the cell of a key's row in the toggle column `column` is on: read by each band row (its cells' access
@@ -544,13 +548,13 @@ impl<K: Clone + 'static> ListState<K> {
 
     /// Whether `key` is the lead, read in a memo: it runs again when the list's own lead moves, and while the input has
     /// moved none, when the app's lead moves.
-    fn is_lead(&self, cx: &mut MemoCx<'_>, key: &K) -> bool
+    fn is_lead(&self, reader: &mut Reader<'_>, key: &K) -> bool
     where
         K: PartialEq,
     {
-        match self.lead.get(cx) {
-            Some(own) => own == *key,
-            None => self.follow.get().is_some_and(|follow| follow.get(cx).as_ref() == Some(key)),
+        match reader.with_state(self.lead, |own| own.as_ref().map(|own| own == key)) {
+            Some(own) => own,
+            None => self.follow.get().is_some_and(|follow| reader.with_state(follow.state(), |lead| lead.as_ref() == Some(key))),
         }
     }
 }
@@ -812,7 +816,7 @@ fn lead_memo<A: 'static, K: Clone + PartialEq + 'static>(
     held: Option<MemoCell<Option<K>>>,
     lead: LeadFn<K>,
 ) -> MemoCell<Option<K>> {
-    let evaluate = move |app: &A, _: &mut craft_ui_rt::MemoCx<'_>| lead(app);
+    let evaluate = move |app: &A, mcx: &mut craft_ui_rt::MemoCx<'_>| lead(app, &mut Reader::tracking(mcx));
     match held {
         Some(cell) => {
             cx.rememo(cell, lent::<A>(app), evaluate);
@@ -870,55 +874,81 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
     }
 }
 
-/// The selected and lead facts of a band row and its toggle cells' state: the value of its memo.
-#[derive(Clone, PartialEq)]
+/// The selected and lead facts of a band row: the value of its selection memo.
+#[derive(Clone, Copy, PartialEq)]
 struct RowSel {
     selected: bool,
     lead: bool,
-    /// Each toggle column's cell in the row (`BandRow::toggles`), as `(on, open)`.
-    toggles: Vec<(bool, bool)>,
 }
 
-/// What a band row's memo depends on besides the app: its key, its toggle columns and its collection's state.
+/// What a band row's selection memo depends on besides the app: its key and its collection's state. The memo reads
+/// only what `selected` and `lead` read (memos of the showing view, as a panel's selection) and the list's lead and
+/// focus cells, so a document write that leaves those equal evaluates it not at all.
 struct SelDeps<K> {
     key: K,
-    toggles: Arc<Vec<ColumnKey>>,
+    item: Id,
     shared: Rc<ModelShared<K>>,
     reads_focus: bool,
 }
 
 impl<K: Clone> Clone for SelDeps<K> {
     fn clone(&self) -> Self {
-        SelDeps { key: self.key.clone(), toggles: Arc::clone(&self.toggles), shared: Rc::clone(&self.shared), reads_focus: self.reads_focus }
+        SelDeps { key: self.key.clone(), item: self.item, shared: Rc::clone(&self.shared), reads_focus: self.reads_focus }
     }
 }
 
 impl<K: PartialEq> PartialEq for SelDeps<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.toggles == other.toggles && Rc::ptr_eq(&self.shared, &other.shared) && self.reads_focus == other.reads_focus
+        self.key == other.key && self.item == other.item && Rc::ptr_eq(&self.shared, &other.shared) && self.reads_focus == other.reads_focus
     }
 }
 
 impl<K: Clone + PartialEq + 'static> SelDeps<K> {
-    fn read(&self, app: &dyn Any, cx: &mut MemoCx<'_>) -> RowSel {
+    fn read(&self, app: &dyn Any, reader: &mut Reader<'_>) -> RowSel {
+        #[cfg(feature = "testing")]
+        super::measure::counts::count(&super::measure::counts::ROW_SELECTIONS, self.item);
+        let selected = self.shared.fns.borrow().selected.clone();
+        let selected = selected.is_some_and(|selected| selected(app, &self.key, reader));
+        let state = &self.shared.state;
+        // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
+        // popup list: the host forwards its keys) shows it always.
+        let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| reader.with_state(focused, |on| *on));
+        let lead = focused && state.is_lead(reader, &self.key);
+        RowSel { selected, lead }
+    }
+}
+
+/// What a band row's toggle memo depends on besides the app: its key and toggle columns, and its collection's state.
+struct ToggleDeps<K> {
+    key: K,
+    toggles: Arc<Vec<ColumnKey>>,
+    shared: Rc<ModelShared<K>>,
+}
+
+impl<K: Clone> Clone for ToggleDeps<K> {
+    fn clone(&self) -> Self {
+        ToggleDeps { key: self.key.clone(), toggles: Arc::clone(&self.toggles), shared: Rc::clone(&self.shared) }
+    }
+}
+
+impl<K: PartialEq> PartialEq for ToggleDeps<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.toggles == other.toggles && Rc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+impl<K: Clone + PartialEq + 'static> ToggleDeps<K> {
+    /// Each toggle column's cell in the row (`BandRow::toggles`), as `(on, open)`.
+    fn read(&self, app: &dyn Any) -> Vec<(bool, bool)> {
         let fns = self.shared.fns.borrow();
-        let selected = fns.selected.as_ref().is_some_and(|selected| selected(app, &self.key));
-        let toggles = self
-            .toggles
+        self.toggles
             .iter()
             .map(|column| {
                 let on = fns.toggled.as_ref().is_some_and(|toggled| toggled(app, &self.key, column));
                 let open = fns.toggle_enabled.as_ref().is_none_or(|enabled| enabled(app, &self.key, column));
                 (on, open)
             })
-            .collect();
-        drop(fns);
-        let state = &self.shared.state;
-        // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
-        // popup list: the host forwards its keys) shows it always.
-        let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| focused.get(cx));
-        let lead = focused && state.is_lead(cx, &self.key);
-        RowSel { selected, lead, toggles }
+            .collect()
     }
 }
 
@@ -937,12 +967,16 @@ impl<A, K: PartialEq> PartialEq for Typed<A, K> {
 impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for Typed<A, K> {
     fn body(&self, app: &A, ui: &mut Ui) {
         let row = &self.row;
-        let deps = SelDeps { key: row.key.clone(), toggles: Arc::clone(&row.toggles), shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
-        let sel = ui.memo_in(app, deps, |app: &A, deps: &SelDeps<K>, cx: &mut MemoCx<'_>| deps.read(app, cx));
+        // Two memos: a pick flips the selection memo of the rows it changes, and a document write evaluates only the
+        // toggle memos, whose cells read the document.
+        let deps = SelDeps { key: row.key.clone(), item: row.item, shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
+        let sel = ui.memo(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
+        let deps = ToggleDeps { key: row.key.clone(), toggles: Arc::clone(&row.toggles), shared: Rc::clone(&row.shared) };
+        let toggles = ui.memo(app, deps, |app: &A, deps: &ToggleDeps<K>, _: &mut Reader<'_>| deps.read(app));
         let mut facts = (*row.base).clone();
         facts.flags.set(Flags::SELECTED, sel.selected);
         facts.flags.set(Flags::LEAD, sel.lead);
-        for (column, &(on, open)) in row.toggles.iter().zip(&sel.toggles) {
+        for (column, &(on, open)) in row.toggles.iter().zip(&toggles) {
             if !open {
                 facts.closed_toggles.push(column.clone());
             }

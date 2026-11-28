@@ -9,8 +9,8 @@ pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweep
 
 use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
-use craft_ui::contract::Ui;
 use craft_ui::contract::{ColumnSpec, DropAt, DropKind, DropPlace, ListDrag, PendingDrop, Props as _, ReorderRule, RowUi, ToggleColumn};
+use craft_ui::contract::{Memo, Reader, Ui};
 use craft_ui::list::{List, ListRowUi as _, RowEvent};
 use craft_ui::runtime::env::Label;
 use std::any::Any;
@@ -46,6 +46,8 @@ pub(super) type SourceOf<A, Id> = Rc<dyn Fn(&A) -> &dyn ThumbSource<LayerThumb<I
 /// replaced at each panel run.
 pub(super) struct ModelParts<A, T: LayerTree + 'static> {
     pub(super) tree: TreeOf<A, T>,
+    /// The panel's memo of the tree's selection.
+    pub(super) selection: Memo<LayerSelection<T::Id>>,
     pub(super) source: Option<SourceOf<A, T::Id>>,
     pub(super) trailing: Option<Rc<dyn TrailingCell<T::Id>>>,
     pub(super) filter: LayerFilter,
@@ -107,11 +109,9 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let list_id = cx.list;
     let host_place = |at: &DropAt<LayerRowKey<T::Id>>| host_drop_place(rows.get().keys(), &parent_of, at);
 
-    let ModelParts { tree, source, trailing, filter, opened, row_input, mut on_event } = parts;
+    let ModelParts { tree, selection, source, trailing, filter, opened, row_input, mut on_event } = parts;
     let thumbs = rows.thumbs;
     let keys_tree = tree.clone();
-    let selected_tree = tree.clone();
-    let lead_tree = tree.clone();
     let toggled_tree = tree.clone();
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
@@ -123,11 +123,13 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
         .rename_column(NAME)
         .columns(columns)
         .keys(move |app: &A| Arc::new(RowsModel::walk(keys_tree(app), &filter, &opened, thumbs)))
-        .selected(move |app: &A, key: &LayerRowKey<T::Id>| selected_in(&selected_tree(app).selection(), key))
-        .lead(move |app: &A| lead_in(&lead_tree(app).selection()))
+        .selected(move |_: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| reader.with(selection, |selection| selected_in(selection, key)))
+        .lead(move |_: &A, reader: &mut Reader<'_>| reader.with(selection, lead_in))
         .toggled(move |app: &A, key: &LayerRowKey<T::Id>, column: &craft_behavior::ColumnKey| toggled(toggled_tree(app), key, column))
         .row_input(row_input)
-        .row(move |app: &A, row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>| show_row(app, row, &tree, source.as_ref(), trailing.as_deref()))
+        .row(move |app: &A, row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>| {
+            show_row(app, row, (&tree, selection), source.as_ref(), trailing.as_deref());
+        })
         .on_event(move |act, event| on_event(act, event))
         .can_rename(|key| matches!(key, LayerRowKey::Layer(id) if cx.tree().info(id).renamable))
         // The held modifiers are read while a drag is judged, so a drop's copy or move follows them.
@@ -170,12 +172,13 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     BodyOutput { events, response: out.response, drop_preview }
 }
 
-/// A band row: its tree facts in one memo, so the row runs again only when they move (or its selected or lead fact
-/// flips, or the row input changes); then the row the panel builds from them.
+/// A band row: its tree facts in one memo, which reads the panel's selection memo for the row's active and target
+/// facts, so the row runs again only when they move (or its selected or lead fact flips, or the row input changes);
+/// then the row the panel builds from them.
 fn show_row<A: 'static, T: LayerTree + 'static>(
     app: &A,
     row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>,
-    tree: &TreeOf<A, T>,
+    (tree, selection): (&TreeOf<A, T>, Memo<LayerSelection<T::Id>>),
     source: Option<&SourceOf<A, T::Id>>,
     trailing: Option<&dyn TrailingCell<T::Id>>,
 ) {
@@ -183,8 +186,9 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
     let key = row.key().clone();
     let facts = {
         let (tree, source) = (tree.clone(), source.cloned());
-        row.ui().memo(app, (key.clone(), input.options.thumbnail_contents), move |app: &A, (key, contents): &(LayerRowKey<T::Id>, ThumbContents)| {
-            row_facts(tree(app), source.as_ref().map(|source| source(app)), *contents, key)
+        let deps = (key.clone(), input.options.thumbnail_contents, selection);
+        row.ui().memo(app, deps, move |app: &A, (key, contents, selection): &FactDeps<T::Id>, reader: &mut Reader<'_>| {
+            reader.with(*selection, |selection| row_facts(tree(app), source.as_ref().map(|source| source(app)), *contents, key, selection))
         })
     };
     #[cfg(feature = "screen-testing")]
@@ -212,15 +216,20 @@ fn show_row<A: 'static, T: LayerTree + 'static>(
     let _ = row.show_list_row(built);
 }
 
-/// The facts of the row `key` in `tree`: what [`build_row`] reads of the tree, with the revisions of its pictures.
+/// What a band row's facts memo depends on besides the app: its key, the thumbnails' contents and the panel's selection
+/// memo.
+type FactDeps<Id> = (LayerRowKey<Id>, ThumbContents, Memo<LayerSelection<Id>>);
+
+/// The facts of the row `key` in `tree` under `selection`: what [`build_row`] reads of the tree, with the revisions of
+/// its pictures.
 fn row_facts<T: LayerTree>(
     tree: &T,
     source: Option<&dyn ThumbSource<LayerThumb<T::Id>>>,
     contents: ThumbContents,
     key: &LayerRowKey<T::Id>,
+    selection: &LayerSelection<T::Id>,
 ) -> RowFacts {
     let id = key.layer();
-    let selection = tree.selection();
     let active = selection.active.as_ref() == Some(id);
     let sub = match key {
         LayerRowKey::Effects(_, index) | LayerRowKey::Filters(_, index) => {

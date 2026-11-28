@@ -179,7 +179,7 @@ pub struct Store {
     unread: Vec<Unread>,
     /// A node left the tree since the watches were last checked.
     gone: bool,
-    /// Cells of [`Store::pass_cell`] by key, freed at the end of the build pass.
+    /// Cells of [`Store::pass_cell`] by key and memos of [`Store::pass_memo`], freed at the end of the build pass.
     pass: Vec<(u64, (u32, u32))>,
 }
 
@@ -271,6 +271,13 @@ pub trait Writes {
     fn store_mut(&mut self) -> &mut Store;
 }
 
+/// A borrowed reader reads as the reader it borrows: code that holds a context as `&mut dyn Reads` reads cells through it.
+impl<R: Reads + ?Sized> Reads for &mut R {
+    fn access(&mut self) -> Access<'_> {
+        (**self).access()
+    }
+}
+
 /// Reads through the store directly record nothing: the app between frames, event handlers that only look.
 impl Reads for Store {
     fn access(&mut self) -> Access<'_> {
@@ -339,24 +346,20 @@ impl Store {
         self.pass.iter().find(|(held, _)| *held == key).map(|(_, at)| State::from_slot(*at))
     }
 
-    /// Frees the cells [`Store::pass_cell`] made: the build pass ended.
+    /// Frees the cells [`Store::pass_cell`] and the memos [`Store::pass_memo`] made: the build pass ended.
     pub(crate) fn end_pass(&mut self) {
         for (_, (index, generation)) in std::mem::take(&mut self.pass) {
             self.free_slot(index, generation);
         }
     }
 
-    /// `f`'s value with `app`, evaluated once as a memo that goes at once, its reads with it: nothing reads it and
-    /// nothing it read keeps it as a reader. A measuring run takes a value this way ahead of the node that will own its
-    /// memo.
-    pub fn evaluate_once<A: 'static, T: PartialEq + 'static>(&mut self, app: &A, f: impl Fn(&A, &mut MemoCx<'_>) -> T + 'static) -> T {
-        let State { index, generation, .. } = self.memo(app, f).0;
-        let value = self.slot_mut(index, generation).value.take();
-        self.free_slot(index, generation);
-        match value.map(|value| value.downcast::<T>()) {
-            Some(Ok(value)) => *value,
-            _ => unreachable!("a memo holds its value of its own type once evaluated"),
-        }
+    /// A memo with no owner, evaluated now with `app` and freed at the end of the build pass, its reads with it: what a
+    /// measuring run reads ahead of the node that will own the memo. Nothing may keep it past the pass.
+    pub fn pass_memo<A: 'static, T: PartialEq + 'static>(&mut self, app: &A, f: impl Fn(&A, &mut MemoCx<'_>) -> T + 'static) -> MemoCell<T> {
+        let memo = self.memo(app, f);
+        let at = memo.0.slot_ref();
+        self.pass.push((crate::id::hash_key(&("craft-pass-memo", at)), at));
+        memo
     }
 
     /// Gives the memo `cell` the closure `f` and evaluates it now with `app`; true when the value changed. It marks no

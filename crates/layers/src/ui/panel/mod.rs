@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use craft_ui::contract::{
     Act, Bind, CollectionEvent, CommandSet as _, Commands as _, Entry, Handlers, MemoProps, MemoView, Outbox, ShowContainer as _,
 };
-use craft_ui::contract::{Response, Ui};
+use craft_ui::contract::{Reader, Response, Ui};
 use craft_ui::layout_components::Stack;
 use craft_ui::list::{ListWords, RowEvent};
 use craft_ui::menu::MenuRow;
@@ -363,7 +363,9 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
     }
 
     /// The host's footer, in the panel's footer slot in place of the panel's own buttons: the panel then reports no
-    /// `Footer` or `FooterDrop` and never calls `LayerTree::footer`.
+    /// `Footer` or `FooterDrop` and never calls `LayerTree::footer`. Its buttons take their clicks through
+    /// [`FooterBar::on_pick`](craft_ui::sections::FooterBar::on_pick), which runs the host's handler with the app at the
+    /// click, as the panel's own buttons do, so a pick's edit builds in the frame's one round.
     pub fn footer(mut self, footer: impl FnMut(&mut Ui) + 'a) -> Self {
         self.footer = Some(Box::new(footer));
         self
@@ -470,6 +472,12 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
             deletable,
             drops: drops.as_deref(),
         };
+        // The selection the app builds over its tree, once per write that changes what it reads: each band row's
+        // selection and facts memos, the list's lead and its event-time picks read this memo, never the tree's selection.
+        let selection = ui.memo_cell(app, (), {
+            let tree_of = tree_of.clone();
+            move |app: &A, _: &(), _: &mut Reader<'_>| tree_of(app).selection()
+        });
         // The footer's view reads the accessor and handlers of the panel's latest run from one cell of the panel's node.
         let footer_fns = host_footer.is_none().then(|| {
             let fresh = || FooterFns { tree_of: tree_of.clone(), handlers: handlers.clone() };
@@ -586,6 +594,7 @@ impl<'a, A: 'static, T: LayerTree + 'static> LayersPanel<'a, A, T> {
                 );
                 let parts = ModelParts {
                     tree: tree_of.clone(),
+                    selection,
                     source: thumbnails.as_ref().map(|(_, source)| source.clone()),
                     trailing: trailing.clone(),
                     filter: filter.clone(),
