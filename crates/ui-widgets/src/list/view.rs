@@ -281,6 +281,22 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + crate::contract::MemoProps + 'stat
         self
     }
 
+    /// Whether the app's active item is a key's row: `lead` asked of one row, for an app that keeps each item's active
+    /// fact in a tracked value of its own, so a change of the app's lead evaluates only the rows it flips.
+    #[must_use]
+    pub fn row_lead<A: 'static>(mut self, lead: impl Fn(&A, &K, &mut crate::contract::Reader<'_>) -> bool + 'static) -> Self {
+        self.model.get_or_insert_default().row_lead(lead);
+        self
+    }
+
+    /// The text of a key's row, asked when it is needed (type-ahead, a rename's draft) and never by the keys, so the
+    /// order holds no names.
+    #[must_use]
+    pub fn text<A: 'static>(mut self, text: impl Fn(&A, &K) -> Option<String> + 'static) -> Self {
+        self.model.get_or_insert_default().text(text);
+        self
+    }
+
     /// Whether a key's cell in a toggle column is on: read by each band row, so a write restarts that row alone, and
     /// by a toggle press, Space and a sweep.
     #[must_use]

@@ -110,6 +110,10 @@ pub(crate) struct Node {
     pub(crate) owned: Vec<(u32, u32)>,
     /// Cells created by key ([`crate::BuildCx::slot`]), owned like `owned`.
     pub(crate) slots: Vec<(u64, (u32, u32))>,
+    /// Cells and memos kept by key while its builds ask for them ([`crate::BuildCx::keyed_state`],
+    /// [`crate::BuildCx::keyed_memo`]): a build that leaves its children as it made them frees the ones it did not ask
+    /// for, so each lives as long as the keyed child it serves.
+    pub(crate) keyed: Vec<KeyedCell>,
     /// Values this node provides to itself and what it owns ([`crate::BuildCx::provide`]).
     pub(crate) provided: Vec<(std::any::TypeId, std::rc::Rc<dyn Any>)>,
     pub(crate) outbox: Option<Box<dyn Any>>,
@@ -128,6 +132,16 @@ pub(crate) struct Node {
     /// ([`crate::PaintCx::cursor_with`]).
     pub(crate) held_cursors: Vec<(craft_behavior::ModClaims, crate::cursor::ShapeCursor)>,
     pub(crate) access: AccessData,
+}
+
+/// One cell of [`Node::keyed`].
+pub(crate) struct KeyedCell {
+    pub(crate) key: u64,
+    pub(crate) at: (u32, u32),
+    /// What a memo's closure captured, compared at each ask: the closure is replaced only when they differ.
+    pub(crate) deps: Option<Box<dyn Any>>,
+    /// Asked for in the build that runs now.
+    pub(crate) asked: bool,
 }
 
 impl Node {
@@ -165,6 +179,7 @@ impl Node {
             media: SmallVec::new(),
             owned: Vec::new(),
             slots: Vec::new(),
+            keyed: Vec::new(),
             provided: Vec::new(),
             outbox: None,
             slot_lists: Vec::new(),

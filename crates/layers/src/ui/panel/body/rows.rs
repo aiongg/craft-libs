@@ -4,7 +4,6 @@ use craft_behavior::{ColumnKey, DisplayOrder, ItemSource};
 use craft_keymap::Mods;
 use craft_ui::contract::{OpenChange, SweepApply};
 use craft_ui::list::{ListRowKind, ThumbSize, ThumbTarget, tree_steps};
-use std::borrow::Cow;
 
 use super::super::events::LayerColumn;
 use super::super::row::{EYE, LOCK};
@@ -12,9 +11,10 @@ use super::super::{Groups, LayerRowLook};
 use crate::ui::filter::LayerFilter;
 use crate::ui::tree::{LayerInfo, LayerPart, LayerRowKey, LayerTree, SubRowGroup};
 
-/// One row of the display order, with what the list reads of it besides its key (its name for type-ahead and rename):
-/// taken in the walk, so the order holds no tree and is compared by value. Toggle states are not in it: the list reads
-/// them per row through `toggled`, so an eye or lock write runs only that row.
+/// One row of the display order, with what the list reads of it besides its key: taken in the walk, so the order holds
+/// no tree and is compared by value. Names and toggle states are not in it: the list asks a row's name when it needs it
+/// (`text`: type-ahead, a rename's draft), and reads toggle states per row through `toggled`, so a rename walks nothing
+/// and an eye or lock write runs only that row.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) key: LayerRowKey<Id>,
@@ -24,7 +24,6 @@ pub(in crate::ui::panel) struct DisplayRow<Id> {
     pub(in crate::ui::panel) has_children: bool,
     pub(in crate::ui::panel) open: bool,
     thumbnail: bool,
-    text: Option<String>,
     /// The next row is this layer's next sibling in its parent's stack: the line between them clips this layer to it.
     /// Not across an open group's contents or sub-rows, under a group's last layer, or across a sibling the filter left
     /// out.
@@ -48,9 +47,6 @@ impl<Id: Clone + PartialEq> RowsModel<Id> {
             Walk { tree, filter, active, open_all: active && filter.lists_closed_contents(), holds: filter.keeps_holders(), opened, left_out: false };
         let mut rows = Vec::new();
         push_level(&mut walk, tree.children(None), Level { shown: 0, true_depth: 0 }, &mut rows);
-        for row in rows.iter_mut().filter(|row| row.text.is_none()) {
-            row.text = row_text(tree, &row.key);
-        }
         let keys = rows.iter().map(|row| row.key.clone()).collect();
         RowsModel { rows, keys, filtered: walk.left_out, thumbs }
     }
@@ -84,10 +80,6 @@ impl<Id: Clone + PartialEq> DisplayOrder<LayerRowKey<Id>> for RowsModel<Id> {
     fn open(&self, at: usize) -> bool {
         self.rows[at].open
     }
-
-    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.rows[at].text.as_deref().map(Cow::Borrowed)
-    }
 }
 
 impl<Id: Clone + PartialEq> ItemSource<LayerRowKey<Id>> for RowsModel<Id> {
@@ -118,7 +110,8 @@ impl<T: LayerTree> LazyRows<'_, T> {
     }
 }
 
-fn row_text<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>) -> Option<String> {
+/// The name of the row `key`: the list's `text`, asked at event time.
+pub(in crate::ui::panel) fn row_text<T: LayerTree>(tree: &T, key: &LayerRowKey<T::Id>) -> Option<String> {
     match key {
         LayerRowKey::Layer(id) | LayerRowKey::Mask(id, _) => Some(tree.name(id)),
         LayerRowKey::Effects(id, index) => sub_label(tree, id, SubRowGroup::Effects, *index),
@@ -169,7 +162,6 @@ fn leaf<Id>(key: LayerRowKey<Id>, level: Level) -> DisplayRow<Id> {
         has_children: false,
         open: false,
         thumbnail: false,
-        text: None,
         stacked: false,
     }
 }
@@ -225,7 +217,6 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
         if shown {
             let mut row = leaf(LayerRowKey::Layer(id.clone()), level);
             row.thumbnail = tree.shows_thumbnail(&id);
-            row.text = Some(tree.name(&id));
             row.has_children = !below.is_empty();
             let row_has_children = row.has_children;
             row.open = row.has_children && open;

@@ -6,6 +6,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,10 +18,11 @@ use craft_ui_rt::{BuildCx, Call, EventCx, InteractFact, MemoCell, NodeId, Rect, 
 use super::edge::{EdgeBand, EdgeRule};
 use super::model_input::SweepStart;
 use super::rename::{OpenRename, RenameEnd, RenameEndBy, RenameTarget, RenameWatch};
-use crate::contract::collection::{CollectionEvent, ContextMenuRequest, OpenChange, RowState};
+use crate::contract::collection::{CollectionEvent, ColumnAlign, ContextMenuRequest, OpenChange, RowCells, RowState};
 use crate::contract::run::RunAt;
 use crate::contract::{Handlers, ItemOutput, Memo, Outcome as _, PaintFact, Props, Reader, Response, Show, Ui, View};
 use crate::primitives::Id;
+use crate::runtime::access::{Name, Role, SubNode};
 use crate::runtime::env::ItemFacts;
 use crate::style::Flags;
 
@@ -65,6 +67,7 @@ pub(crate) struct ModelSource<'s, K> {
     app: &'s dyn Any,
     toggled: Option<ToggleFn<K>>,
     toggle_enabled: Option<ToggleFn<K>>,
+    text: Option<TextFn<K>>,
 }
 
 impl<'s, K> ModelSource<'s, K> {
@@ -73,7 +76,7 @@ impl<'s, K> ModelSource<'s, K> {
     }
 
     pub(crate) fn of(order: Arc<dyn RowOrder<K>>, app: &'s dyn Any, fns: &ModelFns<K>) -> Self {
-        ModelSource { order, app, toggled: fns.toggled.clone(), toggle_enabled: fns.toggle_enabled.clone() }
+        ModelSource { order, app, toggled: fns.toggled.clone(), toggle_enabled: fns.toggle_enabled.clone(), text: fns.text.clone() }
     }
 }
 
@@ -130,7 +133,10 @@ impl<K> DisplayOrder<K> for ModelSource<'_, K> {
     }
 
     fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
-        self.order.text(at)
+        match &self.text {
+            Some(text) => text(self.app, &self.order.key(at)).map(std::borrow::Cow::Owned),
+            None => self.order.text(at),
+        }
     }
 
     fn revision(&self) -> Option<u64> {
@@ -390,15 +396,18 @@ type SelectedFn<K> = Rc<dyn Fn(&dyn Any, &K, &mut Reader<'_>) -> bool>;
 type RowFn<K> = Rc<dyn for<'u, 'a, 'c> Fn(&dyn Any, &mut RowUi<'u, 'a, 'c, K>)>;
 type LeadFn<K> = Rc<dyn Fn(&dyn Any, &mut Reader<'_>) -> Option<K>>;
 type ToggleFn<K> = Rc<dyn Fn(&dyn Any, &K, &ColumnKey) -> bool>;
+pub(crate) type TextFn<K> = Rc<dyn Fn(&dyn Any, &K) -> Option<String>>;
 /// The closures of a collection on the model, over the app behind `dyn Any`; the typed setters check the app's type.
 pub(crate) struct ModelFns<K> {
     pub(crate) keys: Option<KeysFn<K>>,
     pub(crate) selected: Option<SelectedFn<K>>,
     pub(crate) row: Option<RowFn<K>>,
     pub(crate) lead: Option<LeadFn<K>>,
+    pub(crate) row_lead: Option<SelectedFn<K>>,
     pub(crate) toggled: Option<ToggleFn<K>>,
     pub(crate) toggle_enabled: Option<ToggleFn<K>>,
     pub(crate) edge: Option<EdgeRule<K>>,
+    pub(crate) text: Option<TextFn<K>>,
 }
 
 impl<K> Clone for ModelFns<K> {
@@ -408,16 +417,18 @@ impl<K> Clone for ModelFns<K> {
             selected: self.selected.clone(),
             row: self.row.clone(),
             lead: self.lead.clone(),
+            row_lead: self.row_lead.clone(),
             toggled: self.toggled.clone(),
             toggle_enabled: self.toggle_enabled.clone(),
             edge: self.edge.clone(),
+            text: self.text.clone(),
         }
     }
 }
 
 impl<K> Default for ModelFns<K> {
     fn default() -> Self {
-        ModelFns { keys: None, selected: None, row: None, lead: None, toggled: None, toggle_enabled: None, edge: None }
+        ModelFns { keys: None, selected: None, row: None, lead: None, row_lead: None, toggled: None, toggle_enabled: None, edge: None, text: None }
     }
 }
 
@@ -426,11 +437,12 @@ struct Lent<K> {
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
     order: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Order<K>>>, OrderFn<K>) -> MemoCell<Order<K>>,
     follow: fn(&mut BuildCx<'_>, &dyn Any, Option<MemoCell<Option<K>>>, LeadFn<K>) -> MemoCell<Option<K>>,
+    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<EdgeBand>>,
 }
 
 impl<K> Clone for Lent<K> {
     fn clone(&self) -> Self {
-        Lent { place: self.place, order: self.order, follow: self.follow }
+        Lent { place: self.place, order: self.order, follow: self.follow, edge: self.edge }
     }
 }
 
@@ -483,7 +495,7 @@ fn lent<A: 'static>(app: &dyn Any) -> &A {
 
 impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     fn lend<A: 'static>(&mut self) {
-        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K>, follow: lead_memo::<A, K> });
+        self.lent = Some(Lent { place: place_row::<A, K>, order: order_memo::<A, K>, follow: lead_memo::<A, K>, edge: edge_memo::<A, K> });
     }
 
     /// The rows' keys in display order (an `ItemSource`, compared by value): the collection reconciles its rows when
@@ -524,6 +536,22 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     pub fn lead<A: 'static>(&mut self, lead: impl Fn(&A, &mut Reader<'_>) -> Option<K> + 'static) {
         self.lend::<A>();
         self.fns.lead = Some(Rc::new(move |app: &dyn Any, reader: &mut Reader<'_>| lead(lent::<A>(app), reader)));
+    }
+
+    /// Whether the app's active item is the row of a key: `lead` asked of one row, for an app that keeps each item's
+    /// active fact in a tracked value of its own. With it, each band row's memo reads its own row's answer instead of
+    /// `lead`'s memo, so a change of the app's lead evaluates only the rows whose answer flips. `lead` still gives the
+    /// lead the input starts from.
+    pub fn row_lead<A: 'static>(&mut self, lead: impl Fn(&A, &K, &mut Reader<'_>) -> bool + 'static) {
+        self.lend::<A>();
+        self.fns.row_lead = Some(Rc::new(move |app: &dyn Any, key: &K, reader: &mut Reader<'_>| lead(lent::<A>(app), key, reader)));
+    }
+
+    /// The text of a key's row, asked when it is needed (type-ahead, a rename's draft, a drag's badge) and never by the
+    /// keys, so the order holds no names and a rename walks nothing. Without it the order's own text is used.
+    pub fn text<A: 'static>(&mut self, text: impl Fn(&A, &K) -> Option<String> + 'static) {
+        self.lend::<A>();
+        self.fns.text = Some(Rc::new(move |app: &dyn Any, key: &K| text(lent::<A>(app), key)));
     }
 
     /// Whether the cell of a key's row in the toggle column `column` is on: read by each band row (its cells' access
@@ -578,13 +606,20 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ListModel<K> {
     }
 }
 
-/// The interaction state of a collection on the model: the lead, in cells of its node that the band rows' memos read
-/// (a lead move flips the old and the new lead row alone), and the anchor of range picks, which no row reads.
+/// The interaction state of a collection on the model: the lead, in cells the band rows' memos read (a lead move
+/// flips the old and the new lead row alone), and the anchor of range picks, which no row reads.
 pub(crate) struct ListState<K> {
     /// The lead the list's input moved. It stays where the input put it while its row is in the order, whatever the app
     /// selects (a Cmd click that leaves the active item where it is, a duplicate that makes the copy active), as the
-    /// bridge's lead does.
+    /// bridge's lead does. No row reads it: each band row reads its own cell of `lead_cells`.
     pub(crate) lead: State<Option<K>>,
+    /// Each band row's cell of the list's own lead, by key hash: on for the row `lead` names. The placement makes the
+    /// cell (a keyed cell of the rows' content node, freed when the row leaves the band) and the input writes only the
+    /// cells of the old and the new lead.
+    pub(crate) lead_cells: RefCell<HashMap<u64, State<bool>>>,
+    /// `lead` is none, so the app's lead shows. Read only by the rows the app's lead names, after their own answer: the
+    /// input's first move flips those rows and no other.
+    pub(crate) follows: State<bool>,
     /// The memo of the app's lead (`ListModel::lead`): the lead while the input has moved none, or after the row it
     /// moved left the order.
     pub(crate) follow: Cell<Option<MemoCell<Option<K>>>>,
@@ -632,23 +667,45 @@ impl<K: Clone + 'static> ListState<K> {
         self.rename_asks.update(store, |count| *count += 1);
     }
 
-    /// The list's input moves the lead to `key`.
+    /// The list's input moves the lead to `key`: the old and the new lead row's cells flip, and the rows of the app's
+    /// lead stop following it.
     pub(crate) fn move_lead(&self, store: &mut craft_ui_rt::Store, key: K)
     where
-        K: PartialEq,
+        K: PartialEq + std::hash::Hash,
     {
-        self.lead.set_if_changed(store, Some(key));
+        let old = store.peek(self.lead).clone();
+        if old.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(old) = &old {
+            self.own_cell(store, old, false);
+        }
+        self.own_cell(store, &key, true);
+        self.lead.set(store, Some(key));
+        self.follows.set_if_changed(store, false);
     }
 
-    /// Whether `key` is the lead, read in a memo: it runs again when the list's own lead moves, and while the input has
-    /// moved none, when the app's lead moves.
-    fn is_lead(&self, reader: &mut Reader<'_>, key: &K) -> bool
+    /// The row the input moved the lead to left the order: the app's lead shows again.
+    pub(crate) fn drop_lead(&self, store: &mut craft_ui_rt::Store)
     where
-        K: PartialEq,
+        K: std::hash::Hash,
     {
-        match reader.with_state(self.lead, |own| own.as_ref().map(|own| own == key)) {
-            Some(own) => own,
-            None => self.follow.get().is_some_and(|follow| reader.with_state(follow.state(), |lead| lead.as_ref() == Some(key))),
+        if let Some(old) = store.peek(self.lead).clone() {
+            self.own_cell(store, &old, false);
+        }
+        self.lead.set(store, None);
+        self.follows.set_if_changed(store, true);
+    }
+
+    /// Sets the own-lead cell of `key`'s band row, if the row has one: a row out of the band makes its cell on
+    /// placement, from `lead`.
+    fn own_cell(&self, store: &mut craft_ui_rt::Store, key: &K, on: bool)
+    where
+        K: std::hash::Hash,
+    {
+        let cell = self.lead_cells.borrow().get(&super::key_hash(key)).copied();
+        if let Some(cell) = cell.filter(|cell| store.holds(*cell)) {
+            cell.set_if_changed(store, on);
         }
     }
 }
@@ -732,6 +789,7 @@ pub(crate) struct ModelRun<K> {
     pub(crate) shared: Option<Rc<ModelShared<K>>>,
     pub(crate) order: Arc<dyn RowOrder<K>>,
     place: fn(&mut Ui<'_, '_>, &dyn Any, Rect, u64, BandRow<K>),
+    edge: fn(&mut BuildCx<'_>, &dyn Any, u64, EdgeDeps<K>) -> MemoCell<Option<EdgeBand>>,
     inputs: RowInputs,
     /// The lead as the input calls left it, for the run's own steps (the rename key, a reveal).
     pub(crate) lead: Option<K>,
@@ -762,12 +820,15 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         let (shared, order) = match at {
             RunAt::Node(cx, handlers) => {
                 let lead = cx.slot("craft-list-lead", || None::<K>);
+                let follows = cx.slot("craft-list-follows", || true);
                 let reveal_count = cx.slot("craft-list-reveal", || 0_u64);
                 let renames_ended = cx.slot("craft-list-renames-ended", || 0_u64);
                 let rename_asks = cx.slot("craft-list-rename-asks", || 0_u64);
                 let slot = cx.slot("craft-list-model", || {
                     let state = ListState {
                         lead,
+                        lead_cells: RefCell::new(HashMap::new()),
+                        follows,
                         follow: Cell::new(None),
                         anchor: RefCell::new(None),
                         focused: Cell::new(None),
@@ -835,8 +896,10 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 // The row the input moved the lead to left the order: the app's lead takes over, as the bridge's lead
                 // moves to the host's current item.
                 if cx.peek_state(lead).as_ref().is_some_and(|own| order.index_of(own).is_none()) {
-                    lead.set(&mut *cx, None);
+                    shared.state.drop_lead(craft_ui_rt::Writes::store_mut(&mut *cx));
                 }
+                // The placement gives each band row its cell again: the map holds the cells of this run's rows alone.
+                shared.state.lead_cells.borrow_mut().clear();
                 lead_now = shared.state.lead_now(cx.runtime().store());
                 (Some(shared), order)
             }
@@ -852,7 +915,18 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
                 }
             }
         };
-        ModelRun { shared, order, place: lent.place, inputs: model.inputs.clone(), lead: lead_now, reveal, rename_ended, rename_ask, reads_focus }
+        ModelRun {
+            shared,
+            order,
+            place: lent.place,
+            edge: lent.edge,
+            inputs: model.inputs.clone(),
+            lead: lead_now,
+            reveal,
+            rename_ended,
+            rename_ask,
+            reads_focus,
+        }
     }
 
     /// The sweep a press on a toggle cell began at event time, for the run that takes its drag.
@@ -867,39 +941,106 @@ impl<K: Clone + PartialEq + std::hash::Hash + 'static> ModelRun<K> {
         label.map_or(row, |(_, label)| label.translate(row.min.to_vec2()))
     }
 
-    /// Shows the band row `key` at `rect` as a view keyed by `key`: kept, it moves without a run.
-    #[allow(clippy::too_many_arguments)]
+    /// Shows the band row `key` at `place.rect` as a view keyed by `key`: kept, it moves without a run. The row's
+    /// props hold what the placement knows of it, inline, and the facts every band row shares (`common`), so placing a
+    /// kept row allocates nothing. Its own-lead cell and the cursor memo of the edge line above it (`above`: the key of
+    /// the row above that line) are keyed cells of the rows' content node, which the row's props hold by handle: a new
+    /// row above with an equal cursor leaves the row's props equal.
     pub(crate) fn place_row(
         &self,
         ui: &mut Ui<'_, '_>,
         app: &dyn Any,
-        (key, hash, item): (K, u64, Id),
-        rect: Rect,
-        mut base: ItemFacts,
-        state: RowState,
-        cells: &[(ColumnKey, Rect)],
-        (depth, has_children, section): (usize, bool, bool),
-        edge: Option<K>,
+        (key, hash): (K, u64),
+        place: RowPlace<'_>,
+        common: &Arc<RowCommon>,
+        above: Option<K>,
     ) {
-        base.flags.remove(Flags::SELECTED | Flags::LEAD);
-        // A section row has no toggles; another row's cells take their state from the row's memo.
-        let toggles = if section { Arc::default() } else { Arc::new(base.toggles.clone()) };
-        let cells = cells.iter().map(|(column, cell)| (column.clone(), cell.translate(-rect.min.to_vec2()))).collect();
+        let shared = self.shared.as_ref().expect("band rows are placed on the collection's node");
+        let cx = ui.build_cx();
+        let own = cx.peek_state(shared.state.lead).as_ref() == Some(&key);
+        let lead = cx.keyed_state(("craft-list-lead", hash), || own);
+        shared.state.lead_cells.borrow_mut().insert(hash, lead);
+        let edge = above.map(|above| (self.edge)(cx, app, hash, EdgeDeps { above, shared: Rc::clone(shared) }));
+        let RowPlace { item, rect, mut flags, state, cells, depth, has_children, section, enabled } = place;
+        flags.remove(Flags::SELECTED | Flags::LEAD);
         let row = BandRow {
             key,
             item,
-            base: Arc::new(base),
+            common: Arc::clone(common),
+            flags,
             state: RowState { selected: false, lead: false, ..state },
-            cells: Arc::new(cells),
+            cells: cells.iter().map(|(column, cell)| (column.clone(), cell.translate(-rect.min.to_vec2()))).collect(),
             depth,
             has_children,
-            toggles,
+            section,
+            enabled,
+            lead,
             edge,
-            shared: Rc::clone(self.shared.as_ref().expect("band rows are placed on the collection's node")),
+            shared: Rc::clone(shared),
             inputs: self.inputs.clone(),
             reads_focus: self.reads_focus,
         };
         (self.place)(ui, app, rect, hash, row);
+    }
+}
+
+/// What the collection's placement knows of one band row besides its key: its item id, rect and flags, its state, its
+/// cells in the rows' content coordinates, its place in a tree, and whether its toggle cells take presses.
+pub(crate) struct RowPlace<'c> {
+    pub(crate) item: Id,
+    pub(crate) rect: Rect,
+    pub(crate) flags: Flags,
+    pub(crate) state: RowState,
+    pub(crate) cells: &'c [(ColumnKey, Rect)],
+    pub(crate) depth: usize,
+    pub(crate) has_children: bool,
+    /// A section row: no toggle cells.
+    pub(crate) section: bool,
+    /// The collection and the row are enabled.
+    pub(crate) enabled: bool,
+}
+
+/// What every band row of a collection's run shares, built once per run: the collection's toggle columns and their
+/// keys, its columns' alignments, and the access node of each toggle column's cells as the header names them. A band
+/// row builds its item facts from it when it runs.
+#[derive(PartialEq)]
+pub(crate) struct RowCommon {
+    /// The collection, which serves the toggle cells' access requests.
+    pub(crate) owner: Id,
+    pub(crate) toggles: Vec<ColumnKey>,
+    pub(crate) toggle_keys: Vec<(ColumnKey, craft_keymap::Chord)>,
+    pub(crate) aligns: Vec<(ColumnKey, ColumnAlign, bool)>,
+    pub(crate) toggle_cells: Vec<ToggleCell>,
+}
+
+/// The access node of a toggle column's cells, as the column's header names it.
+#[derive(PartialEq)]
+pub(crate) struct ToggleCell {
+    pub(crate) column: ColumnKey,
+    pub(crate) role: Role,
+    pub(crate) name: String,
+    pub(crate) shortcut: Option<String>,
+}
+
+impl RowCommon {
+    /// The access nodes of the toggle cells of the row `key` with `cells`, served by the collection: a band row is a
+    /// node of its own, so it reports them under its cells (`Access::adopt`). `open`: the row's cells take presses.
+    fn toggle_nodes<K: std::hash::Hash>(&self, key: &K, cells: &[(ColumnKey, Rect)], open: bool) -> Vec<(ColumnKey, SubNode)> {
+        self.toggle_cells
+            .iter()
+            .filter(|cell| cells.iter().any(|(held, _)| *held == cell.column))
+            .map(|cell| {
+                let part = super::TOGGLE_CELL.at(super::key_hash(&(key, &cell.column)));
+                let mut node = SubNode::new(part, cell.role);
+                node.name = Name::Text(cell.name.clone());
+                node.disabled = !open;
+                if let Some(shortcut) = &cell.shortcut {
+                    node.shortcut(shortcut.clone());
+                }
+                node.served_by(self.owner, part);
+                (cell.column.clone(), node)
+            })
+            .collect()
     }
 }
 
@@ -940,25 +1081,44 @@ fn order_memo<A: 'static, K: 'static>(cx: &mut BuildCx<'_>, app: &dyn Any, held:
     }
 }
 
+/// The cursor memo of the edge line above the band row `hash`: a keyed memo of the rows' content node, given the key of
+/// the row above at each placement. A new key above evaluates it then, and the row runs only when the cursor changed.
+fn edge_memo<A: 'static, K: Clone + PartialEq + 'static>(
+    cx: &mut BuildCx<'_>,
+    app: &dyn Any,
+    hash: u64,
+    deps: EdgeDeps<K>,
+) -> MemoCell<Option<EdgeBand>> {
+    cx.keyed_memo(("craft-list-edge", hash), lent::<A>(app), deps, |deps: &EdgeDeps<K>| {
+        let deps = deps.clone();
+        move |app: &A, _: &mut craft_ui_rt::MemoCx<'_>| deps.read(app)
+    })
+}
+
 /// A band row's props: what the collection hands it besides the app's data. Its selected and lead facts and its toggle
 /// cells' state are not among them: the row's memos read them, so a pick repaints only the rows that flip and a toggle
 /// write restarts only the rows whose cells flip.
 pub(crate) struct BandRow<K> {
     key: K,
     item: Id,
-    /// The row's facts without `SELECTED` and `LEAD`, its toggle cells neither checked nor closed.
-    base: Arc<ItemFacts>,
+    common: Arc<RowCommon>,
+    /// The row's flags without `SELECTED` and `LEAD`.
+    flags: Flags,
     /// The row's state without `selected` and `lead`.
     state: RowState,
     /// The row's cells relative to its rect, so a row that moves keeps equal props.
-    cells: Arc<Vec<(ColumnKey, Rect)>>,
+    cells: RowCells,
     depth: usize,
     has_children: bool,
-    /// The collection's toggle columns, whose cells in this row the row's memo reads (none for a section row).
-    toggles: Arc<Vec<ColumnKey>>,
-    /// The key of the row above when the line between them is an edge line (`EdgeRule::line`): the row declares
-    /// that line's band at its top, with the cursor its memo reads.
-    edge: Option<K>,
+    /// A section row: no toggle cells.
+    section: bool,
+    /// The collection and the row are enabled: its toggle cells take presses.
+    enabled: bool,
+    /// The row's cell of the list's own lead (`ListState::lead_cells`).
+    lead: State<bool>,
+    /// The cursor memo of the edge line at the row's top, where one lies there (`EdgeRule::line`): the row declares
+    /// that line's band with the memo's cursor.
+    edge: Option<MemoCell<Option<EdgeBand>>>,
     shared: Rc<ModelShared<K>>,
     inputs: RowInputs,
     reads_focus: bool,
@@ -968,16 +1128,26 @@ impl<K: PartialEq> PartialEq for BandRow<K> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.item == other.item
-            && self.base == other.base
+            && (Arc::ptr_eq(&self.common, &other.common) || self.common == other.common)
+            && self.flags == other.flags
             && self.state == other.state
             && self.cells == other.cells
             && self.depth == other.depth
             && self.has_children == other.has_children
-            && self.toggles == other.toggles
-            && self.edge == other.edge
+            && self.section == other.section
+            && self.enabled == other.enabled
+            && self.lead == other.lead
+            && self.edge.map(MemoCell::state) == other.edge.map(MemoCell::state)
             && Rc::ptr_eq(&self.shared, &other.shared)
             && self.inputs == other.inputs
             && self.reads_focus == other.reads_focus
+    }
+}
+
+impl<K> BandRow<K> {
+    /// The toggle columns whose cells in this row its toggle memo reads: none for a section row.
+    fn toggles(&self) -> &[ColumnKey] {
+        if self.section { &[] } else { &self.common.toggles }
     }
 }
 
@@ -988,25 +1158,32 @@ pub(crate) struct RowSel {
     lead: bool,
 }
 
-/// What a band row's selection memo depends on besides the app: its key and its collection's state. The memo reads
-/// only what `selected` and `lead` read (memos of the showing view, as a panel's selection) and the list's lead and
-/// focus cells, so a document write that leaves those equal evaluates it not at all.
+/// What a band row's selection memo depends on besides the app: its key, its own-lead cell and its collection's state.
+/// The memo reads only what `selected` reads (memos of the showing view, as a panel's selection), the row's own-lead
+/// cell, and, while the row is not the list's own lead, what `row_lead` reads for the row (else the app's lead memo);
+/// the list's `follows` cell and focus only while the row leads. So a document write that leaves those equal
+/// evaluates it not at all, and a lead move evaluates the rows it flips.
 struct SelDeps<K> {
     key: K,
     item: Id,
+    lead: State<bool>,
     shared: Rc<ModelShared<K>>,
     reads_focus: bool,
 }
 
 impl<K: Clone> Clone for SelDeps<K> {
     fn clone(&self) -> Self {
-        SelDeps { key: self.key.clone(), item: self.item, shared: Rc::clone(&self.shared), reads_focus: self.reads_focus }
+        SelDeps { key: self.key.clone(), item: self.item, lead: self.lead, shared: Rc::clone(&self.shared), reads_focus: self.reads_focus }
     }
 }
 
 impl<K: PartialEq> PartialEq for SelDeps<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.item == other.item && Rc::ptr_eq(&self.shared, &other.shared) && self.reads_focus == other.reads_focus
+        self.key == other.key
+            && self.item == other.item
+            && self.lead == other.lead
+            && Rc::ptr_eq(&self.shared, &other.shared)
+            && self.reads_focus == other.reads_focus
     }
 }
 
@@ -1014,41 +1191,62 @@ impl<K: Clone + PartialEq + 'static> SelDeps<K> {
     fn read(&self, app: &dyn Any, reader: &mut Reader<'_>) -> RowSel {
         #[cfg(feature = "testing")]
         super::measure::counts::count(&super::measure::counts::ROW_SELECTIONS, self.item);
-        let selected = self.shared.fns.borrow().selected.clone();
+        let (selected, row_lead) = {
+            let fns = self.shared.fns.borrow();
+            (fns.selected.clone(), fns.row_lead.clone())
+        };
         let selected = selected.is_some_and(|selected| selected(app, &self.key, reader));
         let state = &self.shared.state;
+        // The list's own lead, else the app's while the list has none: the app's lead is asked of this row first, so
+        // only the rows it names read `follows`.
+        let own = reader.with_state(self.lead, |on| *on);
+        let lead = own || {
+            let app_lead = match row_lead {
+                Some(row_lead) => row_lead(app, &self.key, reader),
+                None => state.follow.get().is_some_and(|follow| reader.with_state(follow.state(), |lead| lead.as_ref() == Some(&self.key))),
+            };
+            app_lead && reader.with_state(state.follows, |follows| *follows)
+        };
         // A collection that takes focus on press shows its lead only while it has focus; one that never takes it (a
-        // popup list: the host forwards its keys) shows it always.
-        let focused = !self.reads_focus || state.focused.get().is_some_and(|focused| reader.with_state(focused, |on| *on));
-        let lead = focused && state.is_lead(reader, &self.key);
+        // popup list: the host forwards its keys) shows it always. Only a lead row reads the focus.
+        let lead = lead && (!self.reads_focus || state.focused.get().is_some_and(|focused| reader.with_state(focused, |on| *on)));
         RowSel { selected, lead }
     }
 }
 
-/// What a band row's toggle memo depends on besides the app: its key and toggle columns, and its collection's state.
+/// What a band row's toggle memo depends on besides the app: its key, the collection's toggle columns (none for a
+/// section row), and its collection's state.
 struct ToggleDeps<K> {
     key: K,
-    toggles: Arc<Vec<ColumnKey>>,
+    common: Arc<RowCommon>,
+    section: bool,
     shared: Rc<ModelShared<K>>,
 }
 
 impl<K: Clone> Clone for ToggleDeps<K> {
     fn clone(&self) -> Self {
-        ToggleDeps { key: self.key.clone(), toggles: Arc::clone(&self.toggles), shared: Rc::clone(&self.shared) }
+        ToggleDeps { key: self.key.clone(), common: Arc::clone(&self.common), section: self.section, shared: Rc::clone(&self.shared) }
     }
 }
 
 impl<K: PartialEq> PartialEq for ToggleDeps<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.toggles == other.toggles && Rc::ptr_eq(&self.shared, &other.shared)
+        self.key == other.key
+            && self.section == other.section
+            && (Arc::ptr_eq(&self.common, &other.common) || self.common.toggles == other.common.toggles)
+            && Rc::ptr_eq(&self.shared, &other.shared)
     }
 }
 
 impl<K: Clone + PartialEq + 'static> ToggleDeps<K> {
-    /// Each toggle column's cell in the row (`BandRow::toggles`), as `(on, open)`.
+    /// Each toggle column's cell in the row, as `(on, open)`.
     fn read(&self, app: &dyn Any) -> Vec<(bool, bool)> {
+        if self.section {
+            return Vec::new();
+        }
         let fns = self.shared.fns.borrow();
-        self.toggles
+        self.common
+            .toggles
             .iter()
             .map(|column| {
                 let on = fns.toggled.as_ref().is_some_and(|toggled| toggled(app, &self.key, column));
@@ -1061,7 +1259,7 @@ impl<K: Clone + PartialEq + 'static> ToggleDeps<K> {
 
 /// What a band row's edge memo depends on besides the app: the key of the row above its edge line and its collection's
 /// model, whose rule gives the cursor.
-struct EdgeDeps<K> {
+pub(crate) struct EdgeDeps<K> {
     above: K,
     shared: Rc<ModelShared<K>>,
 }
@@ -1104,23 +1302,32 @@ impl<A: 'static, K: Clone + PartialEq + std::hash::Hash + 'static> View<A> for T
         // Two memos: a pick flips the selection memo of the rows it changes, and a document write evaluates only the
         // toggle memos, whose cells read the document. The run does not read the selection memo: the row's paint reads
         // its selected and lead facts, so a pick repaints the rows that flip and runs none (contract-rt 8).
-        let deps = SelDeps { key: row.key.clone(), item: row.item, shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
+        let deps = SelDeps { key: row.key.clone(), item: row.item, lead: row.lead, shared: Rc::clone(&row.shared), reads_focus: row.reads_focus };
         let selection = ui.memo_cell(app, deps, |app: &A, deps: &SelDeps<K>, reader: &mut Reader<'_>| deps.read(app, reader));
-        let deps = ToggleDeps { key: row.key.clone(), toggles: Arc::clone(&row.toggles), shared: Rc::clone(&row.shared) };
+        let deps = ToggleDeps { key: row.key.clone(), common: Arc::clone(&row.common), section: row.section, shared: Rc::clone(&row.shared) };
         let toggles = ui.memo(app, deps, |app: &A, deps: &ToggleDeps<K>, _: &mut Reader<'_>| deps.read(app));
-        // The edge memo reads what the rule's cursor reads: a write that leaves the cursor equal runs no row.
-        let edge = row.edge.clone().and_then(|above| {
-            let deps = EdgeDeps { above, shared: Rc::clone(&row.shared) };
-            ui.memo(app, deps, |app: &A, deps: &EdgeDeps<K>, _: &mut Reader<'_>| deps.read(app))
-        });
-        let mut facts = (*row.base).clone();
+        // The edge memo is the collection's, given the key above at placement: the row reads its cursor.
+        let edge = row.edge.and_then(|cell| ui.read(Memo(cell)));
+        let common = &row.common;
+        let mut facts = ItemFacts {
+            item: row.item,
+            flags: row.flags,
+            columns: row.cells.iter().map(|(column, _)| column.clone()).collect(),
+            toggles: common.toggles.clone(),
+            toggle_keys: common.toggle_keys.clone(),
+            closed_toggles: if row.section { common.toggles.clone() } else { Vec::new() },
+            aligns: common.aligns.clone(),
+            menu_open: row.state.menu_open,
+            toggle_nodes: common.toggle_nodes(&row.key, &row.cells, row.enabled && !row.section),
+            paint_flags: Vec::new(),
+            edge,
+        };
         let cell = selection.0.state();
         facts.paint_flags = vec![
             (Flags::SELECTED, PaintFact::project(cell, 0, |sel: &RowSel| sel.selected)),
             (Flags::LEAD, PaintFact::project(cell, 1, |sel: &RowSel| sel.lead)),
         ];
-        facts.edge = edge;
-        for (column, &(on, open)) in row.toggles.iter().zip(&toggles) {
+        for (column, &(on, open)) in row.toggles().iter().zip(&toggles) {
             if !open {
                 facts.closed_toggles.push(column.clone());
             }

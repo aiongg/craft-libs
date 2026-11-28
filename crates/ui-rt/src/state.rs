@@ -376,9 +376,36 @@ impl Store {
         self.evaluate(index, generation, app)
     }
 
+    /// [`Store::rememo`] for a memo that other nodes read: when the new closure's value differs, its readers are marked
+    /// as a settle marks them (a collection's memo of a band row's fact, which the row reads). True when it changed.
+    pub(crate) fn rememo_marking<A: 'static, T: PartialEq + 'static>(
+        &mut self,
+        cell: MemoCell<T>,
+        app: &A,
+        f: impl Fn(&A, &mut MemoCx<'_>) -> T + 'static,
+    ) -> bool {
+        let State { index, generation, .. } = cell.0;
+        let changed = self.rememo(cell, app, f);
+        if changed {
+            self.touch(index, generation);
+        }
+        changed
+    }
+
+    /// Frees the cell at `at` at the end of the build pass, as [`Store::pass_cell`]'s cells are.
+    pub(crate) fn free_at_pass_end(&mut self, at: (u32, u32)) {
+        self.pass.push((crate::id::hash_key(&("craft-pass-keyed", at)), at));
+    }
+
     /// The cell's value without recording a read.
     pub fn peek<T: 'static>(&self, state: State<T>) -> &T {
         self.value(state.index, state.generation)
+    }
+
+    /// Whether the cell is still there: its owner has not freed it. Code that keeps handles to cells another owner frees
+    /// (a collection's map of its band rows' keyed cells) writes only the ones that are.
+    pub fn holds<T>(&self, state: State<T>) -> bool {
+        self.slot(state.index, state.generation).is_some()
     }
 
     /// Whether anything reads the cell now. The run loop uses it for the frame clock: only frames that something
@@ -719,6 +746,10 @@ impl<T: 'static> State<T> {
 }
 
 impl<T: 'static> MemoCell<T> {
+    pub(crate) fn from_slot(at: (u32, u32)) -> MemoCell<T> {
+        MemoCell(State::from_slot(at))
+    }
+
     /// The memo as a [`State`] handle to read through: a code path that takes cells of both kinds reads a memo like any
     /// other. Writing it is a mistake: the next evaluation replaces the value.
     pub fn state(self) -> State<T> {

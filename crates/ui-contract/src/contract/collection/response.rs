@@ -7,6 +7,9 @@ use crate::contract::Response;
 use craft_behavior::ColumnKey;
 use std::ops::Range;
 
+/// The cells of a row by column key, held inline for the few columns a row has, so placing a row allocates nothing.
+pub type RowCells = smallvec::SmallVec<[(ColumnKey, craft_ui_rt::Rect); 4]>;
+
 /// The output of a collection.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -108,14 +111,14 @@ pub struct ShownRow<K> {
     /// The row's rect.
     pub rect: craft_ui_rt::Rect,
     /// The rect of each cell, by column key; empty for a collection with no columns.
-    pub cells: Vec<(ColumnKey, craft_ui_rt::Rect)>,
+    pub cells: RowCells,
     /// The openers the row's item asked for (`ItemCx::part_opener`), each with the part's response this pass.
     pub openers: Vec<(crate::contract::ItemOpener, Response)>,
 }
 
 impl<K> ShownRow<K> {
-    pub(crate) fn new(key: K, id: crate::primitives::Id, rect: craft_ui_rt::Rect, cells: Vec<(ColumnKey, craft_ui_rt::Rect)>) -> Self {
-        ShownRow { key, id, rect, cells, openers: Vec::new() }
+    pub(crate) fn new(key: K, id: crate::primitives::Id, rect: craft_ui_rt::Rect, cells: impl Into<RowCells>) -> Self {
+        ShownRow { key, id, rect, cells: cells.into(), openers: Vec::new() }
     }
 }
 

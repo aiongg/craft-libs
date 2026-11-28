@@ -457,6 +457,12 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
         let mut next_kept = HashMap::new();
         let keep_place = self.keep_place;
         let (on_model, mut offset_cell) = (self.model.is_some(), None);
+        // On the model what every band row shares is built once: a kept row's placement then allocates nothing.
+        let common = (on_model && !ui.is_measuring()).then(|| Arc::new(self.row_common(&ctx, id, &cx.core.env)));
+        let toggle_count = self.header.toggle_columns().count();
+        self.sub_nodes.reserve(order.len() * toggle_count);
+        // The cells of the row being placed, one buffer for the run.
+        let mut row_cells: Vec<(craft_behavior::ColumnKey, Rect)> = Vec::new();
         let mut place_rows = |ui: &mut Ui, facts: Option<&RowFacts>| {
             for at in order {
                 if self.source.section_stop(at) {
@@ -485,16 +491,54 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                 // A list that never takes key focus (a popup list: the host forwards its keys) shows its lead always.
                 flags.set(crate::style::Flags::LEAD, state.lead && (focused || !comp.items().focus_on_press));
                 flags.set(crate::style::Flags::DRAGGING, state.dragging);
-                let mut cells = Vec::new();
-                layout.cells(at, ScrollPos::default(), &mut cells);
-                for (_, cell) in &mut cells {
+                row_cells.clear();
+                layout.cells(at, ScrollPos::default(), &mut row_cells);
+                for (_, cell) in &mut row_cells {
                     *cell = cell.translate(view.content_origin().to_vec2());
                 }
-                let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells).versioned());
                 let position = self.row_position(at, columns.len(), tree);
                 if sheet && let Some(facts) = facts {
                     facts.put_cells(ui.build_cx(), item_id, self.cell_flag_list(&placed, at, &columns, focused));
                 }
+                // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
+                // memo of its selected and lead facts is a paint fact of its item, so a flip repaints it and runs nothing.
+                if let (Some(model), Some(facts), Some(app), Some(common)) = (&self.model, facts, self.app, &common) {
+                    facts.hold(item_id);
+                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
+                    // The collection claims the parts of the row's toggle cells, which the row reports under its cells.
+                    for (column, _) in self.header.toggle_columns() {
+                        if row_cells.iter().any(|(held, _)| *held == column) {
+                            let part = super::TOGGLE_CELL.at(key_hash(&(&key, &column)));
+                            self.sub_nodes.push(crate::runtime::access::SubNode::new(part, Role::None));
+                        }
+                    }
+                    let (section, renaming) = (self.source.is_section(at), state.renaming);
+                    let place = super::model::RowPlace {
+                        item: item_id,
+                        rect: row,
+                        flags,
+                        state,
+                        cells: &row_cells,
+                        depth: self.source.paint_depth(at),
+                        has_children: self.source.has_children(at),
+                        section,
+                        enabled: cx.core.resolved.enabled && self.source.enabled(at),
+                    };
+                    // The row declares the band of the edge line at its top: the run reads the order for it, never the
+                    // modifiers or the cursor.
+                    let above = self.edge_above(&*layout, at);
+                    model.place_row(ui, app, (key.clone(), hash), place, common, above);
+                    // The rename editor is the collection's, over the label the row's closure told: its end is the
+                    // run's event.
+                    if renaming {
+                        let label = model.label(item_id, row);
+                        self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
+                    }
+                    shown_rows.push(ShownRow::new(key, item_id, row, row_cells.iter().cloned().collect::<crate::contract::collection::RowCells>()));
+                    continue;
+                }
+                let cells = std::mem::take(&mut row_cells);
+                let measure_inputs = measuring.and_then(|(known, known_flags)| self.row_inputs(comp, at, (&known, known_flags), &cells).versioned());
                 let column_keys: Vec<craft_behavior::ColumnKey> = cells.iter().map(|(key, _)| key.clone()).collect();
                 let toggle_keys: Vec<craft_behavior::ColumnKey> = self.header.toggle_columns().map(|(key, _)| key).collect();
                 // On the model the toggle cells' state is the band row's memo's: the run reads none of it.
@@ -519,26 +563,6 @@ impl<C: Collection> ShapeHooks<C> for ItemsHooks<'_, '_, C> {
                     paint_flags: Vec::new(),
                     edge: None,
                 };
-                // On the model the row is a view keyed by its key: kept, it moves to its rect without a run; its own
-                // memo of its selected and lead facts is a paint fact of its item, so a flip repaints it and runs nothing.
-                if let (Some(model), Some(facts), Some(app)) = (&self.model, facts, self.app) {
-                    facts.hold(item_id);
-                    crate::contract::rt::ids::set_place(ui.build_cx(), item_id, position);
-                    let tree = (self.source.paint_depth(at), self.source.has_children(at), self.source.is_section(at));
-                    let renaming = state.renaming;
-                    // The row declares the band of the edge line at its top: the run reads the order for it, never the
-                    // modifiers or the cursor.
-                    let edge = self.edge_above(&*layout, at);
-                    model.place_row(ui, app, (key.clone(), hash, item_id), row, row_facts, state, &cells, tree, edge);
-                    // The rename editor is the collection's, over the label the row's closure told: its end is the
-                    // run's event.
-                    if renaming {
-                        let label = model.label(item_id, row);
-                        self.rename_row(comp, ui, (&ctx, id, &cx.core), (at, &key), label);
-                    }
-                    shown_rows.push(ShownRow::new(key, item_id, row, cells));
-                    continue;
-                }
                 let shown_cells = cells.clone();
                 // The row's facts reach it before it is built: a change marks the row, and a marked row is built. Its
                 // place in the set goes to its access node alone, kept or built: an insertion above it runs nothing in it.

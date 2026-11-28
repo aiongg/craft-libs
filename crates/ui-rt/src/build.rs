@@ -342,6 +342,67 @@ impl BuildCx<'_> {
         self.rt.store.rememo(cell, app, f)
     }
 
+    /// A cell this node keeps under `key` while its builds ask for it (Compose's `remember` inside a keyed item): made
+    /// with `init` at the first ask, the same cell at every later one, and freed at the end of a build of this node
+    /// that leaves its children as it made them without asking for it, or with the node. A collection keeps a fact of
+    /// each band row this way, which lives as long as the row's node does.
+    pub fn keyed_state<T: 'static>(&mut self, key: impl Hash, init: impl FnOnce() -> T) -> State<T> {
+        let key = hash_key(&(std::any::TypeId::of::<T>(), key));
+        if let Some(cell) = self.ask_keyed(key) {
+            return State::from_slot(cell.at);
+        }
+        let state = self.rt.store.create(init());
+        self.push_keyed(key, state.slot_ref(), None);
+        state
+    }
+
+    /// A memo this node keeps under `key` while its builds ask for it, freed as [`BuildCx::keyed_state`]'s cell is
+    /// (Compose's `derivedStateOf` per item): `make(&deps)` gives its closure at the first ask, and again at an ask
+    /// with other `deps`, which evaluates it now with `app` and, when its value changed, marks its readers at once, so
+    /// a reader the same build reaches next runs in it. An ask with equal `deps` evaluates nothing.
+    pub fn keyed_memo<A: 'static, D: PartialEq + 'static, T: PartialEq + 'static, F: Fn(&A, &mut crate::state::MemoCx<'_>) -> T + 'static>(
+        &mut self,
+        key: impl Hash,
+        app: &A,
+        deps: D,
+        make: impl FnOnce(&D) -> F,
+    ) -> crate::state::MemoCell<T> {
+        let key = hash_key(&(std::any::TypeId::of::<crate::state::MemoCell<T>>(), key));
+        let node = self.node;
+        if let Some(cell) = self.ask_keyed(key) {
+            let memo = crate::state::MemoCell::from_slot(cell.at);
+            if cell.deps.as_ref().and_then(|held| held.downcast_ref::<D>()) == Some(&deps) {
+                return memo;
+            }
+            let f = make(&deps);
+            if let Some(cell) = self.rt.tree.nodes.get_mut(&node).and_then(|n| n.keyed.iter_mut().find(|cell| cell.key == key)) {
+                cell.deps = Some(Box::new(deps));
+            }
+            if self.rt.store.rememo_marking(memo, app, f) {
+                self.rt.apply_marks();
+            }
+            return memo;
+        }
+        let memo = self.rt.store.memo(app, make(&deps));
+        self.push_keyed(key, memo.state().slot_ref(), Some(Box::new(deps)));
+        memo
+    }
+
+    /// The keyed cell of this node under `key`, marked as asked for in this build.
+    fn ask_keyed(&mut self, key: u64) -> Option<&crate::tree::KeyedCell> {
+        let cell = self.rt.tree.nodes.get_mut(&self.node)?.keyed.iter_mut().find(|cell| cell.key == key)?;
+        cell.asked = true;
+        Some(cell)
+    }
+
+    fn push_keyed(&mut self, key: u64, at: (u32, u32), deps: Option<Box<dyn std::any::Any>>) {
+        match self.rt.tree.nodes.get_mut(&self.node) {
+            Some(n) => n.keyed.push(crate::tree::KeyedCell { key, at, deps, asked: true }),
+            // A node that is not in the tree keeps nothing: the cell goes at the end of the pass.
+            None => self.rt.store.free_at_pass_end(at),
+        }
+    }
+
     /// Provides `value` to this node and everything it owns: [`BuildCx::provided`] and
     /// [`crate::PaintCx::provided`] on those nodes find it. The nearest provider wins. Providing
     /// again replaces the value.
@@ -1233,6 +1294,18 @@ fn build_root<R>(
     Some(out)
 }
 
+/// Ends a build's asks of its node's keyed cells: one that made its children anew (`free`) frees the cells it did not
+/// ask for, as it drops the children it did not reach; one that kept them keeps every cell.
+fn sweep_keyed(store: &mut crate::state::Store, keyed: &mut Vec<crate::tree::KeyedCell>, free: bool) {
+    keyed.retain_mut(|cell| {
+        let keep = std::mem::replace(&mut cell.asked, false) || !free;
+        if !keep {
+            store.free_slot(cell.at.0, cell.at.1);
+        }
+        keep
+    });
+}
+
 /// Stores a build's children on `id` and drops the old ones it did not reach; with `KeepAll`, the old
 /// lists stay; with `KeepUnreached`, the old ones stay in their places and the new ones it reached
 /// follow them.
@@ -1267,6 +1340,9 @@ fn finish_children(
         }
     };
     let Some(node) = rt.tree.nodes.get_mut(&id) else { return };
+    if !node.keyed.is_empty() {
+        sweep_keyed(&mut rt.store, &mut node.keyed, leave == Leave::Go);
+    }
     let reordered = node.children != new;
     node.children = new;
     node.layered = new_layered;

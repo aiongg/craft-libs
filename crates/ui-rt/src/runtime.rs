@@ -1264,7 +1264,8 @@ impl Runtime {
                     users.retain(|&mut u| u != id);
                 }
             }
-            for (index, generation) in node.owned.into_iter().chain(node.slots.into_iter().map(|(_, at)| at)) {
+            let keyed = node.keyed.into_iter().map(|cell| cell.at);
+            for (index, generation) in node.owned.into_iter().chain(node.slots.into_iter().map(|(_, at)| at)).chain(keyed) {
                 self.store.free_slot(index, generation);
             }
             if let Some(w) = self.windows.get_mut(&node.window) {

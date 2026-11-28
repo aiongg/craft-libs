@@ -5,7 +5,7 @@ mod map;
 mod rows;
 
 pub(in crate::ui::panel) use map::{MapState, map_events, start_rename};
-pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweeps, reveal_plan, thumb_click_replaces_select, toggled};
+pub(in crate::ui::panel) use rows::{LazyRows, RevealPlan, RowsModel, ToggleSweeps, reveal_plan, row_text, thumb_click_replaces_select, toggled};
 
 use craft_behavior::{ColumnWidth, CopyKeys, IconId};
 use craft_keymap::Mods;
@@ -113,6 +113,8 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
     let toggled_tree = tree.clone();
     let edge_tree = tree.clone();
     let selected_tree = tree.clone();
+    let text_tree = tree.clone();
+    let lead_tree = tree.clone();
     let mut list = List::new(cx.words.list.clone())
         .id(cx.list)
         .tree(true)
@@ -130,6 +132,8 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
             _ => reader.with(selection, |selection| selected_in(selection, key)),
         })
         .lead(move |_: &A, reader: &mut Reader<'_>| reader.with(selection, lead_in))
+        // A row's name is asked when the list needs it (type-ahead, a rename's draft): the walk reads no name.
+        .text(move |app: &A, key: &LayerRowKey<T::Id>| row_text(text_tree(app), key))
         .toggled(move |app: &A, key: &LayerRowKey<T::Id>, column: &craft_behavior::ColumnKey| toggled(toggled_tree(app), key, column))
         .row_input(row_input)
         .row(move |app: &A, row: &mut RowUi<'_, '_, '_, LayerRowKey<T::Id>>| {
@@ -153,6 +157,15 @@ pub(super) fn show_body<A: 'static, T: LayerTree + 'static>(
             |rows: &RowsModel<T::Id>, above: usize| clip_line(rows, above),
             move |app: &A, upper: &LayerRowKey<T::Id>| clip_cursor(edge_tree(app), upper),
         );
+    if T::SELECTION_PER_LAYER {
+        // Each row asks its own layer whether it is active, so a select evaluates only the rows whose lead flips. The
+        // active layer leads unless a sub-row is selected on its own (`lead_in`): only that layer's row reads the
+        // panel's selection for it.
+        list = list.row_lead(move |app: &A, key: &LayerRowKey<T::Id>, reader: &mut Reader<'_>| match key {
+            LayerRowKey::Layer(id) => lead_tree(app).is_active(id) && reader.with(selection, |selection| selection.sub_row.is_none()),
+            _ => reader.with(selection, |selection| selection.sub_row.as_ref() == Some(key)),
+        });
+    }
     if let Some(drops) = cx.drops {
         list = drops.kinds(list, &host_place);
     }
