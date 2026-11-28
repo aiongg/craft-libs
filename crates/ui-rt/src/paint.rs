@@ -469,5 +469,9 @@ pub(crate) fn paint_pass(rt: &mut Runtime) {
             }
             w.changes.repainted.push(id);
         }
+        // A clip change can bring nodes under it into view or take them out.
+        if restyled {
+            rt.access_deep(id);
+        }
     }
 }

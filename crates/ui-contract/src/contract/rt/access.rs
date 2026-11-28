@@ -272,6 +272,28 @@ pub(crate) fn position(node: &mut Node, p: &SetPosition) {
     }
 }
 
+/// Writes `place` into a kept node, clearing what it does not carry; returns whether the node changed.
+pub(crate) fn patch_position(node: &mut Node, place: Option<&SetPosition>) -> bool {
+    let before = (node.position_in_set(), node.size_of_set(), node.level());
+    let after = (place.map(|p| p.index), place.and_then(|p| p.size), place.and_then(|p| p.level));
+    if before == after {
+        return false;
+    }
+    match after.0 {
+        Some(index) => node.set_position_in_set(index),
+        None => node.clear_position_in_set(),
+    }
+    match after.1 {
+        Some(size) => node.set_size_of_set(size),
+        None => node.clear_size_of_set(),
+    }
+    match after.2 {
+        Some(level) => node.set_level(level),
+        None => node.clear_level(),
+    }
+    true
+}
+
 fn grid(node: &mut Node, g: &GridPlace) {
     if let Some(v) = g.row_index {
         node.set_row_index(v);

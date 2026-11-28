@@ -10,7 +10,10 @@ use crate::text::TextEngine;
 /// What one render did, for the bench's prepare column and count checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RenderStats {
-    /// Display lists in the frame.
+    /// Nodes the frame's walk entered: the paths to the damage and the children along them
+    /// ([`FrameTree::walk`]).
+    pub visited: u32,
+    /// Display lists that reach the damage.
     pub draws: u32,
     /// Display lists drawn and converted this frame (meshes tessellated, pictures recorded).
     pub prepared: u32,

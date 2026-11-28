@@ -375,7 +375,9 @@ impl EpaintRenderer {
     }
 
     /// The kept primitives that reach into a damage rect, moved to window coordinates and
-    /// scissored to that rect. Lists that paint outside every rect are not tessellated.
+    /// scissored to that rect. The walk enters only the subtrees that reach the damage, so lists
+    /// that paint outside every rect are neither visited nor tessellated; the kept primitives of
+    /// lists whose version holds are reused, and those of removed nodes go.
     fn primitives(
         &mut self,
         state: &mut WindowState,
@@ -405,11 +407,8 @@ impl EpaintRenderer {
         let text = &mut self.text;
         let scratch = &mut self.scratch;
         let hooks = &self.hooks;
-        frame.walk(|draw| {
+        stats.visited = frame.walk(&damage, |draw| {
             stats.draws += 1;
-            if !damage.iter().any(|d| d.intersects(draw.ink)) {
-                return;
-            }
             let frac = |v: f32| {
                 let px = f64::from(v) * scale;
                 ((px - px.floor()) / scale) as f32

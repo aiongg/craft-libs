@@ -453,6 +453,7 @@ impl BuildCx<'_> {
                 // The runtime places layer children itself, so their size never reaches the layer.
                 node.boundary |= on_layer;
                 self.rt.tree.nodes.insert(id, node);
+                self.rt.access_dirty(id);
                 state.new = true;
                 Box::new(ElementBox::new(el))
             }
@@ -662,6 +663,12 @@ impl BuildCx<'_> {
         self.rt.access_dirty(node);
     }
 
+    /// `node`'s element patches its kept access node in this frame ([`crate::Element::patch_access`]):
+    /// a fact its access node shows changed outside its run (its place in its set), and nothing runs.
+    pub fn patch_access_of(&mut self, node: NodeId) {
+        self.rt.access_patch(node);
+    }
+
     /// Starts a drag session from this node's open press, as `EventCx::start_drag` does from an
     /// event: for a build that decided to drag (a run's `update` asking for it). Returns false (and
     /// starts nothing) when no press of the node's window runs or a drag already runs.
@@ -831,6 +838,7 @@ impl BuildCx<'_> {
         if let Some(n) = self.rt.tree.nodes.get_mut(&layer) {
             n.children = raised;
         }
+        self.rt.access_path(layer);
         self.rt.tree.mark_layout(layer);
         self.rt.tree.mark_paint(layer);
         if let Some(w) = self.rt.windows.get_mut(&self.window) {
@@ -1027,8 +1035,11 @@ fn finish_children(
             (new, new_layered)
         }
     };
-    if let Some(node) = rt.tree.nodes.get_mut(&id) {
-        node.children = new;
-        node.layered = new_layered;
+    let Some(node) = rt.tree.nodes.get_mut(&id) else { return };
+    let reordered = node.children != new;
+    node.children = new;
+    node.layered = new_layered;
+    if reordered {
+        rt.access_path(id);
     }
 }

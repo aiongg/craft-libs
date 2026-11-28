@@ -72,10 +72,20 @@ pub trait Element: 'static {
     }
 
     /// The node's access node; `None` makes it a generic container. The runtime sets bounds
-    /// (the node's rect), transform (its offset) and children. Called when the node built,
-    /// moved or resized, or asked for it.
+    /// (the node's rect), transform (its offset) and children. Called when the node built or
+    /// resized, came into view, or asked for it; a move only patches the transform.
     fn access(&self, local: &Self::Local, cx: &mut AccessCx<'_>) -> Option<accesskit::Node> {
         let _ = (local, cx);
+        None
+    }
+
+    /// Updates the node's kept access node in place after its owner asked for a patch
+    /// ([`crate::BuildCx::patch_access_of`]: a collection item's place in its set moved). `node`
+    /// is the node [`Element::access`] last returned, with the runtime's bounds and transform.
+    /// Returns whether it changed, or `None` when the element cannot patch it, which builds it
+    /// again through [`Element::access`].
+    fn patch_access(&self, local: &Self::Local, node: &mut accesskit::Node) -> Option<bool> {
+        let _ = (local, node);
         None
     }
 
@@ -147,6 +157,7 @@ pub(crate) trait AnyElement {
     fn relayout_boundary(&self) -> bool;
     fn event(&mut self, cx: &mut EventCx<'_>, ev: &Event) -> Handled;
     fn access(&self, cx: &mut AccessCx<'_>) -> Option<accesskit::Node>;
+    fn patch_access(&self, node: &mut accesskit::Node) -> Option<bool>;
     fn focusable(&self) -> bool;
     fn holds_drafts(&self) -> bool;
     fn releases_focus(&self) -> bool;
@@ -210,6 +221,10 @@ impl<E: Element> AnyElement for ElementBox<E> {
 
     fn access(&self, cx: &mut AccessCx<'_>) -> Option<accesskit::Node> {
         self.local.as_ref().and_then(|local| self.el.access(local, cx))
+    }
+
+    fn patch_access(&self, node: &mut accesskit::Node) -> Option<bool> {
+        self.local.as_ref().and_then(|local| self.el.patch_access(local, node))
     }
 
     fn focusable(&self) -> bool {

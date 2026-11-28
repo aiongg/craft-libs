@@ -346,11 +346,8 @@ impl Renderer for SkiaRenderer {
         let mut plays: Vec<Play> = Vec::new();
         let scale = target.scale;
         let (kept, images, surfaces) = (&mut self.kept, &self.images, &self.surfaces);
-        frame.walk(|d| {
+        stats.visited = frame.walk(&logical, |d| {
             stats.draws += 1;
-            if !logical.iter().any(|r| r.intersects(d.ink)) {
-                return;
-            }
             let bits = d.opacity.to_bits();
             let stale = |k: &Kept| k.version != d.version || k.opacity_bits != bits || (k.rec.scale_sensitive && k.scale_bits != scale.to_bits());
             if kept.get(&(d.node, d.part)).is_none_or(stale) {

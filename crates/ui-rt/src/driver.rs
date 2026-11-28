@@ -193,6 +193,7 @@ impl<P: Platform, R: Renderer> Driver<P, R> {
                         continue;
                     }
                     let stats = self.renderer.render(window, &self.runtime.frame_tree(window), self.runtime.damage(window));
+                    report.render.visited += stats.visited;
                     report.render.draws += stats.draws;
                     report.render.prepared += stats.prepared;
                     report.render.reused += stats.reused;

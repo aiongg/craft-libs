@@ -1,6 +1,8 @@
 //! The frame tree: per node an offset, a clip, an opacity and two kept display lists. It is a view
 //! over the retained nodes of one window, so producing it costs nothing; renderers cache their
-//! converted output by (node, version) and evict on `removed`.
+//! converted output by (node, version) and evict on `removed`. Each node keeps the ink of its
+//! whole subtree, brought up to date along the changed paths after paint, so a renderer's walk
+//! enters only the subtrees that reach the frame's damage.
 
 use std::sync::Arc;
 
@@ -159,17 +161,28 @@ impl<'a> FrameTree<'a> {
         self.scale
     }
 
-    /// Calls `f` for every display list that paints inside its clip, in paint order: a node's
-    /// content, then its children, then its overlay. Subtrees whose clip is empty are skipped.
-    pub fn walk(&self, mut f: impl FnMut(Draw<'_>)) {
+    /// Calls `f` for every display list whose ink, cut by its clip, reaches a rect of `damage` (window coordinates,
+    /// logical points), in paint order: a node's content, then its children, then its overlay. A subtree whose ink
+    /// reaches no damage rect is not entered, so a frame visits the paths to its damage and the children along them,
+    /// whatever else the window holds. Returns the number of nodes entered. Pass the whole viewport to visit every
+    /// list that paints.
+    pub fn walk(&self, damage: &[Rect], mut f: impl FnMut(Draw<'_>)) -> u32 {
+        let reaches = |r: Rect| damage.iter().any(|d| d.intersects(r));
+        let viewport = Rect::from_min_size(emath::Pos2::ZERO, self.viewport);
+        let Some(root) = self.tree.nodes.get(&self.root) else { return 0 };
+        if !root.subtree_ink.map(|i| i.translate(root.frame.offset).intersect(viewport)).is_some_and(|i| !is_empty(i) && reaches(i)) {
+            return 0;
+        }
+        let mut entered = 0;
         let mut rounded: Vec<Clip> = Vec::new();
-        let mut stack: Vec<Step> = vec![Step::Enter(self.root, Vec2::ZERO, Rect::from_min_size(emath::Pos2::ZERO, self.viewport), 1.0, 0)];
+        let mut stack: Vec<Step> = vec![Step::Enter(self.root, Vec2::ZERO, viewport, 1.0, 0)];
         while let Some(step) = stack.pop() {
             match step {
                 Step::Enter(id, parent_origin, parent_clip, parent_opacity, depth) => {
                     let Some(node) = self.tree.nodes.get(&id) else {
                         continue;
                     };
+                    entered += 1;
                     rounded.truncate(depth);
                     let fr = &node.frame;
                     let origin = parent_origin + fr.offset;
@@ -188,7 +201,7 @@ impl<'a> FrameTree<'a> {
                     let opacity = parent_opacity * fr.opacity;
                     let resolve = |ink: Option<Rect>| {
                         let ink = ink?.translate(origin).intersect(clip);
-                        (!is_empty(ink)).then_some(ink)
+                        (!is_empty(ink) && reaches(ink)).then_some(ink)
                     };
                     if let Some(ink) = resolve(fr.content_ink) {
                         f(Draw {
@@ -207,7 +220,14 @@ impl<'a> FrameTree<'a> {
                         stack.push(Step::Overlay(id, origin, clip, ink, opacity, rounded.len()));
                     }
                     for &child in node.children.iter().rev() {
-                        stack.push(Step::Enter(child, origin, clip, opacity, rounded.len()));
+                        if self
+                            .tree
+                            .nodes
+                            .get(&child)
+                            .is_some_and(|c| c.subtree_ink.and_then(|i| resolve(Some(i.translate(c.frame.offset)))).is_some())
+                        {
+                            stack.push(Step::Enter(child, origin, clip, opacity, rounded.len()));
+                        }
                     }
                 }
                 Step::Overlay(id, origin, clip, ink, opacity, depth) => {
@@ -229,6 +249,7 @@ impl<'a> FrameTree<'a> {
                 }
             }
         }
+        entered
     }
 }
 
@@ -256,6 +277,44 @@ pub(crate) fn parent_space(tree: &Tree, id: NodeId, viewport: Vec2) -> (Vec2, Re
         }
     }
     (origin, clip)
+}
+
+/// Marks `id`'s subtree ink and that of every node above it out of date. Stops at a node already marked: the nodes
+/// above it are marked too.
+pub(crate) fn mark_ink(tree: &mut Tree, id: NodeId) {
+    let mut cur = Some(id);
+    while let Some(id) = cur {
+        let Some(n) = tree.nodes.get_mut(&id) else { return };
+        if n.ink_stale {
+            return;
+        }
+        n.ink_stale = true;
+        cur = n.parent;
+    }
+}
+
+/// Brings `id`'s subtree ink up to date and returns it: only stale nodes are recomputed, so the cost is the stale
+/// paths and the children along them. With `all`, every node under `id` is recomputed (a full frame).
+pub(crate) fn update_ink(tree: &mut Tree, id: NodeId, all: bool) -> Option<Rect> {
+    let n = tree.nodes.get(&id)?;
+    if !all && !n.ink_stale {
+        return n.subtree_ink;
+    }
+    let children: SmallVec<[NodeId; 16]> = n.children.iter().copied().collect();
+    let mut ink = n.frame.ink();
+    for child in children {
+        let Some(below) = update_ink(tree, child, all) else { continue };
+        let Some(c) = tree.nodes.get(&child) else { continue };
+        let below = below.translate(c.frame.offset);
+        ink = Some(ink.map_or(below, |i| i.union(below)));
+    }
+    let n = tree.nodes.get_mut(&id)?;
+    if let Some(clip) = n.frame.clip_rect() {
+        ink = ink.map(|i| i.intersect(clip)).filter(|i| !is_empty(*i));
+    }
+    n.subtree_ink = ink;
+    n.ink_stale = false;
+    ink
 }
 
 /// Damage for `id` (and, with `deep`, everything under it): the window-space ink it had at its
