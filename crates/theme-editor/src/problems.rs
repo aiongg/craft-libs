@@ -4,7 +4,8 @@
 //! in the shown layer.
 
 use super::chip::pair;
-use super::editing::{ReadOnly, Refusal, refusal_help};
+use super::editing::{ReadOnly, Refusal};
+use super::panel_editing::refusal_help;
 use super::fix_contrast::{self, fix_edit};
 use super::selection::{ContrastPair, Selection as Picked};
 use super::session::SessionEdit;

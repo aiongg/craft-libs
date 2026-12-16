@@ -27,6 +27,7 @@ pub(crate) mod layer;
 mod library;
 mod listing;
 mod new_theme;
+pub(crate) mod panel_editing;
 mod panels;
 pub(crate) mod problems;
 mod role_menu;

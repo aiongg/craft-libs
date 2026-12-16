@@ -3,7 +3,7 @@
 use super::{Editing, InspectorOutput, blocked_sources, srgba};
 use crate::chip::Badge;
 use crate::code::Mark;
-use crate::editing::{HeldColor, color_edits, session_edits};
+use crate::panel_editing::{HeldColor, color_edits, session_edits};
 use crate::selection::{ContrastPair, Selected, Selection};
 use crate::session::SessionEdit;
 use crate::subject::{ModeExplained, explained_modes};

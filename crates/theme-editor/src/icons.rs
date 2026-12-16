@@ -6,7 +6,8 @@
 //! pack edit, or keeps the reason it was refused, which the panel shows at the icon.
 
 use crate::code::{Coded, Mark};
-use crate::editing::{ReadOnly, read_only_notice};
+use crate::editing::ReadOnly;
+use crate::panel_editing::read_only_notice;
 use crate::session::{SessionEdit, SessionKey};
 use crate::subject::ThemeWorkspace;
 use craft_behavior::IconId;

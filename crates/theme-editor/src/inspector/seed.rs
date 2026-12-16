@@ -3,7 +3,7 @@
 
 use super::{Editing, InspectorOutput, srgba};
 use crate::code::Mark;
-use crate::editing::{HeldColor, color_edits};
+use crate::panel_editing::{HeldColor, color_edits};
 use crate::selection::Selection;
 use crate::subject::{ModeExplained, ThemeSubject};
 use craft_behavior::{ColumnWidth, EditEvents, IconId};
@@ -143,7 +143,7 @@ pub(super) fn seed_view(ui: &mut Ui, seed: Seed, modes: &[Arc<ModeExplained>], e
     if let (Some(editing), Some(())) = (editing, drive_all.pop())
         && let Some(first) = modes.first()
     {
-        let edit = crate::editing::drive_all(editing.theme, &editing.scope.slot(), Modes::of(editing.link, first.mode), seed, &drives.by_hand);
+        let edit = crate::panel_editing::drive_all(editing.theme, &editing.scope.slot(), Modes::of(editing.link, first.mode), seed, &drives.by_hand);
         out.edits.extend(edit);
     }
     if let Some(selection) = select.pop() {

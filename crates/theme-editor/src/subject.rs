@@ -335,7 +335,7 @@ impl ThemeWorkspace {
                     match (pack, icons) {
                         (Some(icon), _) => *self.icon_refusal = Some(IconRefusal { icon, reason }),
                         (None, Some(app)) => *self.app_icon_refusal = Some(AppIconRefusal { app, reason }),
-                        (None, None) => session.set_refused(keys.map(|keys| Refusal { keys, errors })),
+                        (None, None) => session.set_refused(keys.map(|keys| Refusal::new(keys, errors))),
                     }
                 }
                 // A refusal without a reason to show (read-only, no companion) leaves the rest of the batch to be judged.

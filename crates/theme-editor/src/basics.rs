@@ -1,7 +1,8 @@
 //! The Basics panel: the theme's six seeds with their scales, its shape, the read-only sizes and its icon sets, each
 //! edited as the session's edits. Name, variants and contrast intent belong to Theme Info.
 
-use crate::editing::{HeldColor, LayerHeader, ReadOnly, Refusal, color_edits, drive_all, refusal_message, session_edits};
+use crate::editing::{ReadOnly, Refusal};
+use crate::panel_editing::{HeldColor, LayerHeader, color_edits, drive_all, refusal_message, session_edits};
 use crate::selection::{Selection, ShapeKey};
 use crate::session::SessionEdit;
 use crate::shape_glyph::ShapeGlyph;

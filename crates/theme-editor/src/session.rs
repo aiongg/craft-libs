@@ -417,7 +417,7 @@ impl ThemeSession {
     }
 
     /// Records `refusal` as the last refused edit, or clears it; the tracked value is written only when it changes.
-    pub(crate) fn set_refused(&mut self, refusal: Option<Refusal>) {
+    pub fn set_refused(&mut self, refusal: Option<Refusal>) {
         if *self.refused != refusal {
             *self.refused = refusal;
         }

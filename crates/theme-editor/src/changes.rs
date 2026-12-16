@@ -23,7 +23,8 @@ use egui::{Context, Id, Ui};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::editing::{ReadOnly, Refusal, refusal_help};
+use super::editing::{ReadOnly, Refusal};
+use super::panel_editing::refusal_help;
 use super::selection::{Selection, ShapeKey};
 use super::session::SessionEdit;
 

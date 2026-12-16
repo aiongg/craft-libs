@@ -7,7 +7,8 @@
 //! panel shows at the app.
 
 use crate::code::{Coded, Mark};
-use crate::editing::{ReadOnly, read_only_notice};
+use crate::editing::ReadOnly;
+use crate::panel_editing::read_only_notice;
 use crate::icons::{Picks, dropped};
 use crate::selection::IconSlot;
 use crate::session::{SessionEdit, SessionKey};

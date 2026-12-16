@@ -4,7 +4,7 @@ use super::{
     AppLayerEditor, Basics, Changes, Editing, Inspector, Problems, ReadOnly, RolesPanel, Selected, Selection, SessionEdit, Since, ThemeSubject,
     mode_views,
 };
-use crate::editing::LayerHeader;
+use crate::panel_editing::LayerHeader;
 use craft_theme::edit::{Change, Edit, ModeLink, Modes, PinSlot, Scope, Seed, apply, apply_all, diff};
 use craft_theme::{AppId, AppSizes, Appearance, ColorToken, Contrast, Explained, Mode, Size, TextSize, ThemeDef, builtins, explain_sized};
 use craft_ui::contract::Tracked;
