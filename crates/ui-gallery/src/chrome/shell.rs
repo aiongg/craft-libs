@@ -19,7 +19,7 @@ use craft_settings::Settings;
 use craft_theme::{AppDefaults, AppId, AppSizes, ColorToken, ComponentSet, ModeChoice, Size, ThemeId, ThemePair};
 use craft_theme_editor::{
     AppIconsHost, DialogOutcome, DocumentCx, DocumentsOutput, Held, IconsHost, LibraryHost, PanelsOutput, RoleUses, SavesInFlight, Selection,
-    SessionKey, SessionStatus, SuiteApp, ThemeCommands, ThemeDocuments, ThemeLibrary, ThemePanels, ThemeSession, ThemeStatus, ThemeWorkspace,
+    SessionKey, SessionStatus, SuiteApp, ThemeDocuments, ThemeFileCommands, ThemeLibrary, ThemePanels, ThemeSession, ThemeStatus, ThemeWorkspace,
     Unsaved, UseGroup, WorkspaceCommands, parse_sizes,
 };
 use craft_theme_store::{SuiteClient, SuiteDir, SuiteWatch};
@@ -361,8 +361,8 @@ impl Gallery {
                 .into_iter()
                 .flat_map(|type_name| browser.catalog.stories_of(type_name).iter().map(|&at| &browser.catalog.entries[at].registration.story));
             let mut states = craft_ui::testing::Story::command_states(stories);
-            for command in ThemeCommands::ALL {
-                states.set(command, CommandState::new().enabled(documents.is_enabled(command, sessions, shown, host.files())));
+            for command in ThemeFileCommands::ALL {
+                states.set(command, CommandState::new().enabled(documents.is_enabled(command.into(), sessions, shown, host.files())));
             }
             let session = sessions.get(shown);
             states.set(EditCommands::Undo, CommandState::new().enabled(session.is_some_and(ThemeSession::can_undo)));
@@ -893,11 +893,11 @@ impl Gallery {
         if let Some(command) = GalleryCommands::from_ref(command) {
             self.command_ran = true;
             self.viewer.run(command);
-        } else if let Some(theme_command) = ThemeCommands::from_ref(command) {
+        } else if let Some(theme_command) = ThemeFileCommands::from_ref(command) {
             // `logic`, later in the same frame, acts on what it gave and opens the dialogs it asks for.
-            let out = match ThemeCommands::document(command).filter(|_| theme_command == ThemeCommands::Close) {
+            let out = match ThemeFileCommands::document(command).filter(|_| theme_command == ThemeFileCommands::Close) {
                 Some(key) => self.documents_step(|documents, cx| documents.close(key, cx)),
-                None => self.documents_step(|documents, cx| documents.run(theme_command, cx)),
+                None => self.documents_step(|documents, cx| documents.run(theme_command.into(), cx)),
             };
             self.ran_documents.push(out);
         } else if let Some(scope @ (WorkspaceCommands::Scope | WorkspaceCommands::ScopeAll)) = WorkspaceCommands::from_ref(command) {
@@ -1105,7 +1105,7 @@ impl ShellApp for Gallery {
             ctx.request_repaint();
         }
         if outcome.save_as {
-            self.run_command(&ThemeCommands::SaveAs.into());
+            self.run_command(&ThemeFileCommands::SaveAs.into());
         }
         if std::mem::take(&mut self.copy_value) {
             let (shown, mode) = (self.viewer.shown().clone(), self.viewer.env.appearance(ctx).mode);

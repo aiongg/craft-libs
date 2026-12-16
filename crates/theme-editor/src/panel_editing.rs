@@ -2,8 +2,8 @@
 //! of a refused edit, and the notice of a session that takes no edits.
 
 use crate::code::{modes_marks, scope_code};
-use crate::document::ThemeCommands;
 use crate::editing::{ReadOnly, Refusal};
+use crate::file_commands::ThemeFileCommands;
 use crate::session::{Compound, SessionEdit};
 use craft_behavior::{EditEvent, EditEvents};
 use craft_color_ui::ui::PickedColor;
@@ -106,7 +106,7 @@ pub(crate) fn drive_all(theme: &ThemeDef, slot: &PinSlot, modes: Modes, seed: Se
 pub(crate) fn read_only_notice(ui: &mut Ui, read_only: Option<ReadOnly>) {
     match read_only {
         Some(ReadOnly::Builtin) => {
-            Notice::new(Tone::Info, ReadOnly::Builtin.notice()).action(NoticeAction::command(ThemeCommands::SaveCopy)).show(ui);
+            Notice::new(Tone::Info, ReadOnly::Builtin.notice()).action(NoticeAction::command(ThemeFileCommands::SaveCopy)).show(ui);
         }
         Some(read_only) => {
             Notice::new(Tone::Info, read_only.notice()).show(ui);

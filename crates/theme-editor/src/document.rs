@@ -29,7 +29,7 @@ use craft_theme::{AppIconSetId, IconPackId, ThemeDef, ThemeId, app_icons, icon_p
 use craft_theme_store::{FileStamp, Op, OpOutput, StoreError, SuiteClient, embed};
 use craft_tracked::Tracked;
 use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, CommandSet, Entry, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft_ui::dialog::{
     CloseAnswer, CloseScope, DialogHost, DialogId, DialogResult, DialogStack, HostedUnsavedChangesDialog, Prompt, StackDialog, UnsavedChangesDialog,
     dialog_id,
@@ -37,7 +37,6 @@ use craft_ui::dialog::{
 use craft_ui::form::{Field, Help};
 use craft_ui::patterns::form_dialogs::{DialogFields, FormDialog, HostedNewDocument, HostedPropertiesDialog};
 use craft_ui::patterns::preferences::appearance::ThemeThumbnails;
-use craft_ui::runtime::commands::CommandRef;
 use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::text::TextField;
 use craft_ui_macros::PlainData;
@@ -52,52 +51,38 @@ pub const THEME_EXTENSIONS: [&str; 2] = [THEME_EXTENSION, "json"];
 
 /// The document commands of the theme editor: the File menu. The host routes them to [`ThemeDocuments::run`];
 /// [`ThemeDocuments::is_enabled`] says which apply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, CommandSet)]
-#[command(prefix = "theme")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ThemeCommands {
     /// A new library theme copied from a theme the user picks, which becomes its base.
-    #[command(label = "New Theme…", default = "Cmd+N")]
     New,
     /// Opens a theme file: one in the library folder as a library theme, any other as a file of its own.
-    #[command(label = "Open…", default = "Cmd+O")]
     Open,
-    /// Closes a document, asking to save its changes: the one its parameters name ([`ThemeCommands::close`]), else the
-    /// shown one. The host chooses what shows next ([`DocumentsOutput::closed`]).
-    #[command(label = "Close", default = "Cmd+W")]
+    /// Closes the shown document, asking to save its changes; [`ThemeDocuments::close`] closes any other. The host
+    /// chooses what shows next ([`DocumentsOutput::closed`]).
     Close,
     /// Writes the shown theme's draft with the next version.
-    #[command(label = "Save", default = "Cmd+S")]
     Save,
     /// Writes the draft as a new theme, in the library or a file, which becomes the shown document; the theme it came
     /// from goes back to its saved state.
-    #[command(label = "Save As…", default = "Cmd+Shift+S")]
     SaveAs,
     /// Writes the shown theme as saved as a new theme, in the library or a file. The theme it came from keeps its draft
     /// and stays shown, and a note names the copy; the copy of a read-only theme is shown instead.
-    #[command(label = "Save a Copy…", default = "Cmd+Alt+S")]
     SaveCopy,
     /// Drops the draft's changes, as one step Undo takes back.
-    #[command(label = "Revert to Saved")]
     RevertToSaved,
     /// Adds the shown theme file's draft to the library; a taken id gets a new one.
-    #[command(label = "Add to Library")]
     AddToLibrary,
     /// Writes the draft as one shareable file with the icon and app-icon sets it names embedded; the document stays as
     /// it is.
-    #[command(label = "Theme File…", default = "Cmd+E")]
     ExportTheme,
     /// Writes the draft of the library icon pack the theme names as a pack file.
-    #[command(label = "Icon Set…")]
     ExportIconSet,
     /// Writes the draft of the library app-icon set the theme names as a set file.
-    #[command(label = "App-Icon Set…")]
     ExportAppIcons,
     /// The theme's name, author, description, variants and contrast intent.
-    #[command(label = "Theme Info…", default = "Cmd+I")]
     ThemeInfo,
     /// The stroke width of the icon pack the theme draws from.
-    #[command(label = "Stroke Width…")]
     StrokeWidth,
 }
 
@@ -118,16 +103,6 @@ impl ThemeCommands {
         ThemeCommands::ThemeInfo,
         ThemeCommands::StrokeWidth,
     ];
-
-    /// Close of the document `key`, shown or not: a document tab's close button fires it.
-    pub fn close(key: &SessionKey) -> CommandRef {
-        CommandRef::with_params(ThemeCommands::Close.id(), key.params())
-    }
-
-    /// The document a fired command names in its parameters; `None` for a command on the shown document.
-    pub fn document(command: &CommandRef) -> Option<SessionKey> {
-        SessionKey::from_params(&command.params)
-    }
 }
 
 /// Writes the companion `file` as `text` over its library file, against `stamp`; false while a save of its kind runs.

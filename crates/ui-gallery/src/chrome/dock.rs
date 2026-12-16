@@ -8,7 +8,7 @@ use super::variants::{VariantsEvent, VariantsIn};
 use crate::viewer::{Browser, GalleryCommands, PanelId, Preview, PreviewState, Row};
 use craft_behavior::dock::Permissions;
 use craft_theme::{AppId, ColorToken, ThemeId};
-use craft_theme_editor::{PickedPart, SessionKey, ThemeCommands, ThemeList, ThemePanels, WorkspaceCommands};
+use craft_theme_editor::{PickedPart, SessionKey, ThemeFileCommands, ThemeList, ThemePanels, WorkspaceCommands};
 use craft_ui::contract::{BodyCx, Outbox, ShowContainer as _, SizeLimits, ThemeScope, Tracked};
 use craft_ui::display::InspectLayers;
 use craft_ui::docking::{DockHeights, DockPanels, PanelSpec, PanelSpecs};
@@ -179,8 +179,8 @@ impl DockPanels<PanelId> for GalleryDock<'_> {
             PanelId::Properties | PanelId::Inspect => {
                 vec![PanelRow::Command(GalleryCommands::ResetStories.into()), PanelRow::Command(GalleryCommands::ResetLayout.into())]
             }
-            PanelId::Library => vec![PanelRow::Command(ThemeCommands::New.into()), PanelRow::Command(ThemeCommands::Open.into())],
-            PanelId::Icons => vec![PanelRow::Command(ThemeCommands::StrokeWidth.into())],
+            PanelId::Library => vec![PanelRow::Command(ThemeFileCommands::New.into()), PanelRow::Command(ThemeFileCommands::Open.into())],
+            PanelId::Icons => vec![PanelRow::Command(ThemeFileCommands::StrokeWidth.into())],
             PanelId::Problems => {
                 vec![PanelRow::Command(WorkspaceCommands::FixContrast.into()), PanelRow::Command(WorkspaceCommands::CopyReport.into())]
             }

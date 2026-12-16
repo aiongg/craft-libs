@@ -14,7 +14,7 @@ use crate::viewer::{Preview, PreviewState, Side};
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{Axis, CanvasTransform, Cursor, IconId, PaintedCursor};
 use craft_theme::ColorToken;
-use craft_theme_editor::{PickedPart, RoleFacts, RoleMenu, SessionKey, ThemeCommands, UseGroup, copy_role, role_rows_with, show_menu};
+use craft_theme_editor::{PickedPart, RoleFacts, RoleMenu, SessionKey, ThemeFileCommands, UseGroup, copy_role, role_rows_with, show_menu};
 use craft_ui::contract::{Bind, MemoProps, MemoView, Outbox, Props as _, ShowContainer as _, SizeLimits};
 use craft_ui::display::{Mark, MarkLine, PlaceMarks, TargetMark};
 use craft_ui::docking::tree::FrameRules;
@@ -74,7 +74,7 @@ pub fn document_tabs(ui: &mut Ui, tabs: &[DocumentTab<SessionKey>], shown: &Sess
         .into_iter()
         .filter(|event| match event {
             DocumentTabsEvent::CloseRequested(document) => {
-                let _ = commands::fire(ui.ctx(), ThemeCommands::close(document), FireSource::Pointer);
+                let _ = commands::fire(ui.ctx(), ThemeFileCommands::close(document), FireSource::Pointer);
                 false
             }
             _ => true,

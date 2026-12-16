@@ -6,7 +6,7 @@
 use crate::viewer::{GalleryCommands, PanelCommands, RecentCommands, ViewCommands};
 use craft_menu::{HelpLabels, HelpMenu, Item, ItemRole, ItemState, LayoutOptions, Menu, MenuBar, MenuBarUi, MenuRole, NativeMenu, Node, Target};
 use craft_theme::AppId;
-use craft_theme_editor::{ThemeCommands, WorkspaceCommands};
+use craft_theme_editor::{ThemeFileCommands, WorkspaceCommands};
 use craft_ui::contract::{CommandSet, MemoProps, Tracked};
 use craft_ui::patterns::form_dialogs::{AboutInfo, AboutLink};
 use craft_ui::runtime::commands::{CommandRef, CommandStates, EditCommands, QuitCommand};
@@ -166,19 +166,22 @@ fn model(lists: &MenuLists) -> MenuBar {
     let file = Menu::new(
         "File",
         vec![
-            item(ThemeCommands::New),
-            item(ThemeCommands::Open),
+            item(ThemeFileCommands::New),
+            item(ThemeFileCommands::Open),
             Node::submenu("Open Recent", recent).enabled(!lists.recent.is_empty()),
             Node::Separator,
-            item(ThemeCommands::Close),
-            item(ThemeCommands::Save),
-            item(ThemeCommands::SaveAs),
-            item(ThemeCommands::SaveCopy),
-            item(ThemeCommands::RevertToSaved),
+            item(ThemeFileCommands::Close),
+            item(ThemeFileCommands::Save),
+            item(ThemeFileCommands::SaveAs),
+            item(ThemeFileCommands::SaveCopy),
+            item(ThemeFileCommands::RevertToSaved),
             Node::Separator,
-            item(ThemeCommands::AddToLibrary),
-            Node::submenu("Export", vec![item(ThemeCommands::ExportTheme), item(ThemeCommands::ExportIconSet), item(ThemeCommands::ExportAppIcons)]),
-            item(ThemeCommands::ThemeInfo),
+            item(ThemeFileCommands::AddToLibrary),
+            Node::submenu(
+                "Export",
+                vec![item(ThemeFileCommands::ExportTheme), item(ThemeFileCommands::ExportIconSet), item(ThemeFileCommands::ExportAppIcons)],
+            ),
+            item(ThemeFileCommands::ThemeInfo),
             Node::Separator,
             Item::new(QuitCommand::Quit, "Quit").role(ItemRole::Quit).into(),
         ],

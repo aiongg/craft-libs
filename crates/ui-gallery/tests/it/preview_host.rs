@@ -831,7 +831,7 @@ fn marking_changed_roles_traces_the_regions_without_highlight_uses() {
 #[trial]
 fn a_document_tab_s_click_goes_to_the_shell_and_its_close_fires_close_on_its_document() {
     use craft_theme::ThemeId;
-    use craft_theme_editor::{SessionKey, ThemeCommands};
+    use craft_theme_editor::{SessionKey, ThemeFileCommands};
     use craft_ui::tabs::{DocumentTab, DocumentTabsEvent};
     let (mine, spare) = (SessionKey::Theme(ThemeId::parse_user("mine").unwrap()), SessionKey::Theme(ThemeId::parse_user("spare").unwrap()));
     let tabs = vec![DocumentTab::new(mine.clone(), "Mine"), DocumentTab::new(spare.clone(), "Spare")];
@@ -853,9 +853,9 @@ fn a_document_tab_s_click_goes_to_the_shell_and_its_close_fires_close_on_its_doc
         let button = fixture.by_label(close).expect("each tab has a close button");
         fixture.click(&button);
         let fired: Vec<_> = take_output(fixture.ctx()).fired.into_iter().map(|fired| fired.command).collect();
-        let closes: Vec<_> = fired.iter().filter(|command| ThemeCommands::from_ref(command) == Some(ThemeCommands::Close)).collect();
+        let closes: Vec<_> = fired.iter().filter(|command| ThemeFileCommands::from_ref(command) == Some(ThemeFileCommands::Close)).collect();
         assert_eq!(closes.len(), 1, "{close} fires Close once: {fired:?}");
-        assert_eq!(ThemeCommands::document(closes[0]).as_ref(), Some(document), "on its tab's document");
+        assert_eq!(ThemeFileCommands::document(closes[0]).as_ref(), Some(document), "on its tab's document");
         fixture.settle();
     }
 }

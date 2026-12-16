@@ -18,6 +18,7 @@ pub mod control;
 mod document;
 pub mod drafts;
 pub(crate) mod editing;
+mod file_commands;
 mod fix_contrast;
 mod icon_sheet;
 mod icons;
@@ -58,6 +59,7 @@ pub use document::{
 };
 pub use drafts::Drafts;
 pub use editing::{ReadOnly, Refusal};
+pub use file_commands::ThemeFileCommands;
 pub use icons::{IconRefusal, IconsAction, IconsHost};
 pub use inspector::{Before, Editing, IconsContext, Inspector, InspectorOutput, Resolved, Step, blocked_sources, resolve, roles_of};
 pub use layer::{AppLayerEditor, parse_sizes};

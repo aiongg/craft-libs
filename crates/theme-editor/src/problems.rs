@@ -5,8 +5,8 @@
 
 use super::chip::pair;
 use super::editing::{ReadOnly, Refusal};
-use super::panel_editing::refusal_help;
 use super::fix_contrast::{self, fix_edit};
+use super::panel_editing::refusal_help;
 use super::selection::{ContrastPair, Selection as Picked};
 use super::session::SessionEdit;
 use super::subject::{ModeExplained, ThemeSubject, explained_modes};

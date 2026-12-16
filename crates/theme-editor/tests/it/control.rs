@@ -9,8 +9,8 @@ use craft_mcp::roots::Roots;
 use craft_theme::ThemeId;
 use craft_theme_automation::{COMMANDS, Files};
 use craft_theme_editor::{
-    AgentControl, DeleteDialog, DocumentCx, DocumentsOutput, Held, LibraryHost, SessionKey, Sessions, ThemeCommands, ThemeDocuments, ThemeLibrary,
-    ThemeList, WindowCx, WorkspaceCommands,
+    AgentControl, DeleteDialog, DocumentCx, DocumentsOutput, Held, LibraryHost, SessionKey, Sessions, ThemeDocuments, ThemeFileCommands,
+    ThemeLibrary, ThemeList, WindowCx, WorkspaceCommands,
 };
 use craft_theme_store::{FileId, Store, StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::contract::CommandSet as _;
@@ -167,7 +167,7 @@ fn an_agent_edit_is_one_undo_step_and_one_save() {
 #[trial]
 fn shared_command_ids_run_the_gui_action() {
     let gui: BTreeSet<String> =
-        ThemeCommands::defs().unwrap().into_iter().chain(WorkspaceCommands::defs().unwrap()).map(|def| def.command.id.to_string()).collect();
+        ThemeFileCommands::defs().unwrap().into_iter().chain(WorkspaceCommands::defs().unwrap()).map(|def| def.command.id.to_string()).collect();
     let shared: BTreeSet<&str> = COMMANDS.iter().map(|spec| spec.id).filter(|id| gui.contains(*id)).collect();
     assert_eq!(shared, BTreeSet::from(["theme.new"]), "a new shared id needs its GUI action covered here");
     let dir = tempfile::tempdir().unwrap();

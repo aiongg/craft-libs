@@ -8,8 +8,8 @@
 
 use crate::code::{Coded, Mark};
 use crate::editing::ReadOnly;
-use crate::panel_editing::read_only_notice;
 use crate::icons::{Picks, dropped};
+use crate::panel_editing::read_only_notice;
 use crate::selection::IconSlot;
 use crate::session::{SessionEdit, SessionKey};
 use crate::subject::{SuiteApp, ThemeWorkspace};
