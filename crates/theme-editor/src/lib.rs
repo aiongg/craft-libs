@@ -40,6 +40,7 @@ mod status;
 pub(crate) mod stories;
 mod stroke;
 mod subject;
+mod theme_select;
 mod uses;
 #[cfg(not(target_arch = "wasm32"))]
 mod window_host;
@@ -75,6 +76,7 @@ pub use session::{
 pub use status::{StatusSummary, ThemeStatus};
 pub use stroke::DEFAULT_STROKE_WIDTH;
 pub use subject::{DraftLibrary, ModeExplained, SuiteApp, ThemeSubject, ThemeWorkspace, draft_library, explained, mode_views, mode_views_of};
+pub use theme_select::ThemeSelect;
 pub use uses::{PlaceCounts, RoleUses, ShowUses, Use, UseGroup, UsedBy, UsesSummary, highlighted_roles, traces_for};
 #[cfg(not(target_arch = "wasm32"))]
 pub use window_host::{Wake, WindowCx};

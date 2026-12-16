@@ -6,7 +6,7 @@ use craft_behavior::Mixed;
 use craft_host::target::Os;
 use craft_settings::{Location, OpenOptions, SettingsStore};
 use craft_theme::{AppSizes, Radius, ThemeId};
-use craft_theme_editor::{RoleUses, SessionKey};
+use craft_theme_editor::{RoleUses, SessionKey, ThemeSelect};
 use craft_theme_store::{Store, StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::runtime::access::Role;
 use craft_ui::runtime::pending::finish_jobs;
