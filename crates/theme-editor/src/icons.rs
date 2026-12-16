@@ -27,9 +27,6 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
-/// The stroke width "Rescale strokes" starts from: the view-box stroke of 24-unit drawings like the default set's.
-pub(crate) const STROKE_WIDTH: f32 = 2.0;
-
 /// The rows of cells the grid shows before it scrolls its own rows, under its search field, inside the panel's
 /// scrolling body: the panel's header and the picked icon stay one scroll away in a short dock group.
 const GRID_ROWS: u16 = 8;
