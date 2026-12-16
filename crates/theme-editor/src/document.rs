@@ -1,6 +1,6 @@
 //! The theme as a document: the File menu's commands (New Theme, Open, Close, Save, Save As, Save a Copy, Revert to
 //! Saved, Add to Library, Export, Theme Info) over the suite library and theme files outside it, with the dialogs they
-//! ask.
+//! ask as data.
 //!
 //! A document is the theme and the library icon pack and app-icon set it names (its companions). Save of a library
 //! theme writes each companion with changes first, in order, then the theme, each against its stamp; a failed
@@ -11,39 +11,33 @@
 //! - a fired [`ThemeCommands`] goes to [`ThemeDocuments::run`];
 //! - each frame, after [`ThemeLibrary::sync`], [`ThemeDocuments::poll`] takes the answers of the pickers and the store
 //!   operations it started;
-//! - [`ThemeDocuments::on_dialog_host`] opens the dialogs it asks for on the shell's dialog host and takes their
-//!   answers.
+//! - [`ThemeDocuments::take_dialogs`] hands over the questions it asks ([`DocumentDialog`]), and the answers go back
+//!   through [`ThemeDocuments::named`], [`resolved`](ThemeDocuments::resolved), [`created`](ThemeDocuments::created),
+//!   [`info_answered`](ThemeDocuments::info_answered), [`stroke_answered`](ThemeDocuments::stroke_answered) and
+//!   [`close_answered`](ThemeDocuments::close_answered).
 //!
 //! Each returns a [`DocumentsOutput`]: the document to show, notes for the user, and the documents whose draft records
-//! the host discards ([`Drafts::discard`](crate::Drafts::discard)).
+//! the host discards.
 
+use crate::info::{self, InfoAnswer};
 use crate::listing::{ThemeLibrary, ThemeList};
-use crate::new_theme::{self, NewTheme};
+use crate::new_theme::NewTheme;
 use crate::session::SessionEdit;
 use crate::session::{Companion, CompanionFile, CompanionSource, SessionKey, Sessions, ThemeSession, ThemeSource};
-use crate::{info, stroke};
+use crate::stroke::{self, StrokeAnswer};
 use craft_host::{Files, PickId, PickRequest, Picked, WriteIntent};
+use craft_quit::CloseAnswer;
 use craft_theme::edit::copy_of;
 use craft_theme::format::{self, ThemeFile};
+use craft_theme::icon_pack::IconPackDef;
 use craft_theme::{AppIconSetId, IconPackId, ThemeDef, ThemeId, app_icons, icon_pack};
 use craft_theme_store::{FileStamp, Op, OpOutput, StoreError, SuiteClient, embed};
 use craft_tracked::Tracked;
-use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
-use craft_ui::dialog::{
-    CloseAnswer, CloseScope, DialogHost, DialogId, DialogResult, DialogStack, HostedUnsavedChangesDialog, Prompt, StackDialog, UnsavedChangesDialog,
-    dialog_id,
-};
-use craft_ui::form::{Field, Help};
-use craft_ui::patterns::form_dialogs::{DialogFields, FormDialog, HostedNewDocument, HostedPropertiesDialog};
-use craft_ui::patterns::preferences::appearance::ThemeThumbnails;
-use craft_ui::sections::{DialogRole, FooterButton};
-use craft_ui::text::TextField;
 use craft_ui_macros::PlainData;
-use egui::Ui;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
 
 pub use craft_theme::format::THEME_EXTENSION;
 /// The extensions a theme file is opened or imported with; `.json` is what earlier exports wrote.
@@ -193,145 +187,59 @@ enum Naming {
     SaveCopy(SessionKey),
 }
 
-/// The name of a new theme, with where it goes for Save As and Save a Copy: a form dialog with a name field and the
-/// place. OK is refused while the name gives no id.
+/// The question for the name of a new theme, with where it goes for Save As and Save a Copy. The host answers with
+/// [`ThemeDocuments::named`]; a name that gives no id ([`ThemeId::slug`]) is no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameDialog {
-    id: DialogId,
     title: &'static str,
     offers_place: bool,
-    value: NameAnswer,
-    open: bool,
+    name: String,
 }
 
 impl NameDialog {
     fn new(title: &'static str, offers_place: bool, name: String) -> Self {
-        NameDialog { id: dialog_id("theme.name"), title, offers_place, value: NameAnswer { name, place: Place::Library }, open: true }
+        NameDialog { title, offers_place, name }
+    }
+
+    /// The dialog's title.
+    pub fn title(&self) -> &'static str {
+        self.title
+    }
+
+    /// Whether the answer chooses its [`Place`]; New always goes into the library.
+    pub fn offers_place(&self) -> bool {
+        self.offers_place
+    }
+
+    /// The name the dialog opens with.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 
-impl StackDialog for NameDialog {
-    type Result = NameAnswer;
-
-    fn id(&self) -> DialogId {
-        self.id
-    }
-
-    fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<NameAnswer>> {
-        let offers_place = self.offers_place;
-        let places = [Entry::new(Place::Library, "In the library"), Entry::new(Place::Elsewhere, "Another folder…")];
-        let shown = FormDialog::new(self.title, Bind::bound(&mut self.value)).opened(Bind::bound(&mut self.open)).show(ui, |ui, _, value| {
-            let id = ThemeId::slug(&value.name);
-            let help = match &id {
-                Some(id) => Help::Text(format!("Id: {}", id.as_str()).into()),
-                None => Help::Text("The name needs a letter or a digit".into()),
-            };
-            Field::new("Name").help(help).show(ui, |ui, _| {
-                TextField::new("Name", Bind::bound(&mut value.name)).show(ui);
-            });
-            if offers_place {
-                Field::new("Place").show(ui, |ui, _| {
-                    Segmented::new("Place", Bind::bound(&mut value.place), &places).show(ui);
-                });
-            }
-            id.is_some()
-        });
-        match (shown.accepted, shown.closed) {
-            (Some(value), _) => Some(DialogResult::Ok(value)),
-            (None, Some(_)) => Some(DialogResult::Cancel),
-            (None, None) => None,
-        }
-    }
-
-    fn key(&self) -> Option<&str> {
-        Some("theme.name")
-    }
-
-    fn confirm(&mut self, _: &egui::Context) -> Option<NameAnswer> {
-        ThemeId::slug(&self.value.name).is_some().then(|| self.value.clone())
-    }
-
-    fn json_fields(&self) -> Option<serde_json::Value> {
-        let place = match self.value.place {
-            Place::Library => "library",
-            Place::Elsewhere => "elsewhere",
-        };
-        Some(serde_json::json!({ "name": self.value.name, "place": place }))
-    }
-
-    fn set_json_field(&mut self, _: &egui::Context, field: &str, value: serde_json::Value) -> Result<(), String> {
-        use craft_ui::dialog::FieldRefusal;
-        match (field, value.as_str()) {
-            ("name", Some(name)) => self.value.name = name.to_owned(),
-            ("place", Some("library")) if self.offers_place => self.value.place = Place::Library,
-            ("place", Some("elsewhere")) if self.offers_place => self.value.place = Place::Elsewhere,
-            ("name" | "place", _) => return Err(FieldRefusal::Rejects(&value).message(field)),
-            _ => return Err(FieldRefusal::Unknown.message(field)),
-        }
-        Ok(())
-    }
-}
-
-/// The question a save asks when another app changed the file it writes, in the platform's order: for a theme Reload,
-/// Overwrite, Save As… or Cancel; for a companion the theme names, Overwrite or Cancel (taking the companion's file as
-/// it is now would drop its edits from the history the theme edits share).
+/// The question a save asks when another app changed the file it writes. For a theme the answers are Reload, Overwrite,
+/// Save As… or Cancel; for a companion the theme names, Overwrite or Cancel (taking the companion's file as it is now
+/// would drop its edits from the history the theme edits share). The host answers with [`ThemeDocuments::resolved`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDialog {
-    id: DialogId,
     name: String,
     companion: Option<Companion>,
-    open: bool,
 }
 
-/// An answer of the conflict dialog: the choice (none for Cancel), its label and its role.
-type ConflictAnswer = (Option<ConflictChoice>, &'static str, DialogRole);
-
-/// The answers to a theme's conflict, in the order given to the prompt.
-const CONFLICT_ANSWERS: [ConflictAnswer; 4] = [
-    (Some(ConflictChoice::Reload), "Reload", DialogRole::Alternate),
-    (Some(ConflictChoice::Overwrite), "Overwrite", DialogRole::Destructive),
-    (None, "Cancel", DialogRole::Cancel),
-    (Some(ConflictChoice::SaveAs), "Save As…", DialogRole::Alternative),
-];
-
-/// The answers to a companion's conflict, in the order given to the prompt.
-const COMPANION_CONFLICT_ANSWERS: [ConflictAnswer; 2] =
-    [(Some(ConflictChoice::Overwrite), "Overwrite", DialogRole::Destructive), (None, "Cancel", DialogRole::Cancel)];
-
-impl StackDialog for ConflictDialog {
-    type Result = ConflictChoice;
-
-    fn id(&self) -> DialogId {
-        self.id
+impl ConflictDialog {
+    /// The name of the theme or companion whose file changed.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    fn show(&mut self, ui: &mut Ui, _: &DialogStack) -> Option<DialogResult<ConflictChoice>> {
-        let message = format!("Another app changed “{}” since it was opened or saved.", self.name);
-        let (table, title, paragraph): (&[ConflictAnswer], _, _) = match self.companion {
-            Some(companion) => (
-                &COMPANION_CONFLICT_ANSWERS,
-                format!("The {} changed on disk", companion.noun()),
-                "Overwrite replaces it with your version. Cancel leaves both as they are.",
-            ),
-            None => (
-                &CONFLICT_ANSWERS,
-                "The theme changed on disk".to_owned(),
-                "Reload shows the file as it is now and drops your changes. Overwrite replaces it with your version. Save As keeps both.",
-            ),
-        };
-        let answers: Vec<FooterButton> = table.iter().map(|(_, label, role)| FooterButton::new(*label, *role)).collect();
-        let shown = Prompt::new(title, message).paragraph(paragraph).answers(answers).opened(Bind::bound(&mut self.open)).show(ui);
-        match (shown.picked.and_then(|at| table.get(at)).map(|(choice, ..)| *choice), shown.closed) {
-            (Some(Some(choice)), _) => Some(DialogResult::Ok(choice)),
-            (Some(None), _) | (None, Some(_)) => Some(DialogResult::Cancel),
-            (None, None) => None,
-        }
-    }
-
-    fn key(&self) -> Option<&str> {
-        Some("theme.conflict")
+    /// The kind of companion whose file changed; none when it is the theme's.
+    pub fn companion(&self) -> Option<Companion> {
+        self.companion
     }
 }
 
 /// A dialog [`ThemeDocuments`] asks the host to open.
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum DocumentDialog {
     /// The name of a new theme and where it goes (Save As, Save a Copy).
@@ -341,43 +249,77 @@ pub enum DocumentDialog {
     /// New Theme: the theme to copy and the new name.
     NewTheme(NewThemeDialog),
     /// Theme Info of the shown theme.
-    Info(Box<HostedPropertiesDialog>),
+    Info(InfoDialog),
     /// Stroke Width of the shown theme's icon pack.
-    Stroke(Box<HostedPropertiesDialog>),
+    Stroke(StrokeDialog),
     /// Save, Don't Save or Cancel before closing a theme with changes.
-    Unsaved(HostedUnsavedChangesDialog),
+    Unsaved(UnsavedDialog),
 }
 
-/// New Theme as asked: the themes it offers, their thumbnails and the theme it opens on.
+/// New Theme as asked: the themes it offers and the theme it opens on. The host answers with
+/// [`ThemeDocuments::created`].
+#[derive(Clone, Debug)]
 pub struct NewThemeDialog {
     list: ThemeList,
-    specimens: ThemeThumbnails,
     base: ThemeId,
 }
 
-impl DocumentDialog {
-    /// Opens the dialog on `host`; `ctx` gives New Theme the root's words.
-    pub fn open_on(self, host: &mut DialogHost, ctx: &egui::Context) {
-        match self {
-            DocumentDialog::Name(dialog) => {
-                host.open(dialog);
-            }
-            DocumentDialog::Conflict(dialog) => {
-                host.open(dialog);
-            }
-            DocumentDialog::NewTheme(NewThemeDialog { list, specimens, base }) => {
-                host.open(new_theme::dialog(ctx, &list, specimens, &base));
-            }
-            DocumentDialog::Info(dialog) => {
-                host.open(*dialog);
-            }
-            DocumentDialog::Stroke(dialog) => {
-                host.open(*dialog);
-            }
-            DocumentDialog::Unsaved(dialog) => {
-                host.open(dialog);
-            }
-        }
+impl NewThemeDialog {
+    /// The themes the dialog offers, built-ins first.
+    pub fn list(&self) -> &ThemeList {
+        &self.list
+    }
+
+    /// The theme the dialog opens on: the one shown.
+    pub fn base(&self) -> &ThemeId {
+        &self.base
+    }
+}
+
+/// Theme Info as asked: the theme whose facts it shows. The host answers with [`ThemeDocuments::info_answered`].
+#[derive(Clone, Debug)]
+pub struct InfoDialog {
+    theme: Arc<ThemeDef>,
+    read_only: bool,
+}
+
+impl InfoDialog {
+    /// The draft whose facts the dialog opens with.
+    pub fn theme(&self) -> &ThemeDef {
+        &self.theme
+    }
+
+    /// Whether every row is read only (a built-in theme).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+}
+
+/// Stroke Width as asked: the icon pack whose width it sets. The host answers with
+/// [`ThemeDocuments::stroke_answered`].
+#[derive(Clone, Debug)]
+pub struct StrokeDialog {
+    pack: Arc<IconPackDef>,
+}
+
+impl StrokeDialog {
+    /// The icon pack draft whose stroke width the dialog opens with.
+    pub fn pack(&self) -> &IconPackDef {
+        &self.pack
+    }
+}
+
+/// The question before closing a theme with changes: Save, Don't Save or Cancel. The host answers with
+/// [`ThemeDocuments::close_answered`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsavedDialog {
+    name: String,
+}
+
+impl UnsavedDialog {
+    /// The name of the theme with changes.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 
@@ -404,7 +346,8 @@ pub struct DocumentsOutput {
 }
 
 impl DocumentsOutput {
-    pub(crate) fn merge(&mut self, other: DocumentsOutput) {
+    /// Adds what `other` reports to this: its document to show replaces this one, the rest follows in order.
+    pub fn merge(&mut self, other: DocumentsOutput) {
         if other.show.is_some() {
             self.show = other.show;
         }
@@ -440,6 +383,11 @@ impl<'a> DocumentCx<'a> {
         shown: &'a SessionKey,
     ) -> Self {
         DocumentCx { suite, files, library, list, sessions, shown }
+    }
+
+    /// A shorter-lived copy of the step's state, for a step inside a step.
+    pub fn reborrow(&mut self) -> DocumentCx<'_> {
+        DocumentCx { suite: self.suite, files: self.files, library: self.library, list: self.list, sessions: self.sessions, shown: self.shown }
     }
 }
 
@@ -542,8 +490,6 @@ pub struct ThemeDocuments {
     /// New companions on their way into the library, by import request.
     companion_imports: BTreeMap<u64, CompanionSaving>,
     saves: Tracked<SavesInFlight>,
-    /// The thumbnails New Theme showed last, kept for the themes that did not change since.
-    specimens: ThemeThumbnails,
     /// The document Theme Info is open for.
     info: Option<SessionKey>,
     /// The document Stroke Width is open for.
@@ -651,8 +597,7 @@ impl ThemeDocuments {
             Some(session) if !session.is_read_only() && session.is_dirty() => {
                 let name = session.draft().name.clone();
                 self.closing = Some(Closing { key, saving: false });
-                let question = UnsavedChangesDialog::new(CloseScope::Close, name);
-                self.asked.push(DocumentDialog::Unsaved(HostedUnsavedChangesDialog::new(question)));
+                self.asked.push(DocumentDialog::Unsaved(UnsavedDialog { name }));
             }
             Some(_) => close(&key, cx, out),
             None => {}
@@ -664,9 +609,8 @@ impl ThemeDocuments {
         let shown = cx.shown.clone();
         match command {
             ThemeCommands::New => {
-                self.specimens = ThemeThumbnails::of(cx.list.iter().map(|listed| &*listed.theme), &self.specimens);
                 let base = cx.sessions.get(&shown).map_or_else(ThemeId::suite_default, |session| session.saved().id.clone());
-                let dialog = NewThemeDialog { list: cx.list.clone(), specimens: self.specimens.clone(), base };
+                let dialog = NewThemeDialog { list: cx.list.clone(), base };
                 self.asked.push(DocumentDialog::NewTheme(dialog));
             }
             ThemeCommands::Open => {
@@ -731,14 +675,14 @@ impl ThemeDocuments {
                     && let Some(pack) = &**session.pack()
                 {
                     self.stroke = Some(shown.clone());
-                    self.asked.push(DocumentDialog::Stroke(Box::new(stroke::dialog(pack))));
+                    self.asked.push(DocumentDialog::Stroke(StrokeDialog { pack: Arc::clone(pack) }));
                 }
             }
             ThemeCommands::ThemeInfo => {
                 if let Some(session) = cx.sessions.get(&shown) {
                     self.info = Some(shown.clone());
-                    let dialog = info::dialog(session.draft(), session.is_read_only());
-                    self.asked.push(DocumentDialog::Info(Box::new(dialog)));
+                    let dialog = InfoDialog { theme: Arc::clone(session.draft()), read_only: session.is_read_only() };
+                    self.asked.push(DocumentDialog::Info(dialog));
                 }
             }
         }
@@ -775,35 +719,14 @@ impl ThemeDocuments {
         std::mem::take(&mut self.asked)
     }
 
-    /// Opens the dialogs asked for on `host` and takes their answers; `ctx` gives New Theme the root's words.
-    pub fn on_dialog_host(&mut self, host: &mut DialogHost, ctx: &egui::Context, mut cx: DocumentCx<'_>) -> DocumentsOutput {
-        for dialog in self.take_dialogs() {
-            dialog.open_on(host, ctx);
-        }
-        let mut out = DocumentsOutput::default();
-        if let Some(result) = host.take::<NameDialog>() {
-            out.merge(self.named(result.ok(), reborrow(&mut cx)));
-        }
-        if let Some(result) = host.take::<ConflictDialog>() {
-            out.merge(self.resolved(result.ok(), reborrow(&mut cx)));
-        }
-        if let Some(result) = host.take::<HostedNewDocument<NewTheme>>() {
-            out.merge(self.created(result.ok().map(|result| result.options), reborrow(&mut cx)));
-        }
-        if self.info.is_some()
-            && let Some(result) = host.take_by_id::<HostedPropertiesDialog>(dialog_id(info::INFO_KEY))
-        {
-            out.merge(self.info_answered(result.ok(), reborrow(&mut cx)));
-        }
-        if self.stroke.is_some()
-            && let Some(result) = host.take_by_id::<HostedPropertiesDialog>(dialog_id(stroke::STROKE_KEY))
-        {
-            out.merge(self.stroke_answered(result.ok(), reborrow(&mut cx)));
-        }
-        if let Some(result) = host.take::<HostedUnsavedChangesDialog>() {
-            out.merge(self.close_answered(result.ok().map(|answer| answer.answer), cx));
-        }
-        out
+    /// Whether Theme Info is open: its answer is due ([`info_answered`](Self::info_answered)).
+    pub fn asks_info(&self) -> bool {
+        self.info.is_some()
+    }
+
+    /// Whether Stroke Width is open: its answer is due ([`stroke_answered`](Self::stroke_answered)).
+    pub fn asks_stroke(&self) -> bool {
+        self.stroke.is_some()
     }
 
     /// Takes New Theme's answer; `None` when it was closed. The new theme is the picked theme's saved definition under
@@ -837,11 +760,11 @@ impl ThemeDocuments {
 
     /// Takes Theme Info's answer; `None` when it was cancelled. The values that changed are written to the draft of the
     /// document it was opened for as one step.
-    pub fn info_answered(&mut self, answer: Option<DialogFields>, cx: DocumentCx<'_>) -> DocumentsOutput {
+    pub fn info_answered(&mut self, answer: Option<InfoAnswer>, cx: DocumentCx<'_>) -> DocumentsOutput {
         let mut out = DocumentsOutput::default();
-        let (Some(key), Some(fields)) = (self.info.take(), answer) else { return out };
+        let (Some(key), Some(answer)) = (self.info.take(), answer) else { return out };
         let Some(session) = cx.sessions.get_mut(&key).filter(|session| !session.is_read_only()) else { return out };
-        let edits = info::edits(session.draft(), &fields);
+        let edits = info::edits(session.draft(), &answer);
         if !edits.is_empty()
             && let Err(refused) = session.edit(SessionEdit::set(edits, "Theme Info"))
         {
@@ -852,11 +775,11 @@ impl ThemeDocuments {
 
     /// Takes Stroke Width's answer; `None` when it was cancelled. A changed width is written to the pack draft of the
     /// document it was opened for as one step.
-    pub fn stroke_answered(&mut self, answer: Option<DialogFields>, cx: DocumentCx<'_>) -> DocumentsOutput {
+    pub fn stroke_answered(&mut self, answer: Option<StrokeAnswer>, cx: DocumentCx<'_>) -> DocumentsOutput {
         let mut out = DocumentsOutput::default();
-        let (Some(key), Some(fields)) = (self.stroke.take(), answer) else { return out };
+        let (Some(key), Some(answer)) = (self.stroke.take(), answer) else { return out };
         let Some(session) = cx.sessions.get_mut(&key).filter(|session| !session.is_read_only()) else { return out };
-        let edit = (**session.pack()).as_ref().and_then(|pack| stroke::edit(pack, &fields));
+        let edit = (**session.pack()).as_ref().and_then(|pack| stroke::edit(pack, &answer));
         if let Some(edit) = edit
             && let Err(refused) = session.edit(SessionEdit::pack(edit, "Stroke Width"))
         {
@@ -1012,7 +935,7 @@ impl ThemeDocuments {
     /// Takes the answers that came in: picks, imports, reloads and the library save. The host calls it each frame
     /// after [`ThemeLibrary::sync`], which takes the suite's new snapshot.
     pub fn poll(&mut self, mut cx: DocumentCx<'_>) -> DocumentsOutput {
-        let mut out = self.take_answers(reborrow(&mut cx));
+        let mut out = self.take_answers(cx.reborrow());
         self.finish_closing(cx, &mut out);
         self.settle();
         out
@@ -1050,8 +973,8 @@ impl ThemeDocuments {
             };
             let Some(path) = path else { continue };
             match purpose {
-                PickFor::Open => self.open_path(&path, reborrow(&mut cx), &mut out),
-                PickFor::Save(made) => self.save_made_to(&path, made, reborrow(&mut cx), &mut out),
+                PickFor::Open => self.open_path(&path, cx.reborrow(), &mut out),
+                PickFor::Save(made) => self.save_made_to(&path, made, cx.reborrow(), &mut out),
                 PickFor::Copy => {}
             }
         }
@@ -1186,7 +1109,7 @@ impl ThemeDocuments {
             if pending.pack.is_some() || pending.icons.is_some() {
                 self.embedding.push(pending);
             } else {
-                land(pending.file, pending.landing, reborrow(cx), out, &mut self.picks);
+                land(pending.file, pending.landing, cx.reborrow(), out, &mut self.picks);
             }
         }
     }
@@ -1198,13 +1121,13 @@ impl ThemeDocuments {
 
     fn ask_conflict(&mut self, key: &SessionKey, sessions: &Sessions) {
         let name = sessions.get(key).map(|session| session.draft().name.clone()).unwrap_or_default();
-        self.ask_about(Conflict::Theme(key.clone()), ConflictDialog { id: dialog_id("theme.conflict"), name, companion: None, open: true });
+        self.ask_about(Conflict::Theme(key.clone()), ConflictDialog { name, companion: None });
     }
 
     fn ask_companion_conflict(&mut self, saving: CompanionSaving) {
         let name = saving.file.name().to_owned();
         let companion = Some(saving.file.companion());
-        self.ask_about(Conflict::Companion(saving), ConflictDialog { id: dialog_id("theme.conflict"), name, companion, open: true });
+        self.ask_about(Conflict::Companion(saving), ConflictDialog { name, companion });
     }
 
     /// Asks `dialog` about `conflict` now, or once the questions asked before it are answered.
@@ -1306,7 +1229,7 @@ impl ThemeDocuments {
                 (Some((file, source)), _) => {
                     self.save_companion(cx.suite, source, CompanionSaving { key: key.clone(), file, then: After::Save(key) }, out)
                 }
-                (None, Some(session)) if session.is_theme_dirty() => self.save(&key, reborrow(cx), out),
+                (None, Some(session)) if session.is_theme_dirty() => self.save(&key, cx.reborrow(), out),
                 (None, Some(session)) if !session.is_dirty() => out.discarded.push(key),
                 _ => {}
             },
@@ -1591,11 +1514,6 @@ fn outside(made: Made, sessions: &Sessions) -> (ThemeFile, Option<SessionKey>) {
         session.embed_drafts(&mut file);
     }
     (*file, from)
-}
-
-/// A shorter-lived copy of `cx`, for a step inside a step.
-fn reborrow<'b>(cx: &'b mut DocumentCx<'_>) -> DocumentCx<'b> {
-    DocumentCx { suite: cx.suite, files: cx.files, library: cx.library, list: cx.list, sessions: cx.sessions, shown: cx.shown }
 }
 
 /// A new theme `file` as text, from the session `from`.

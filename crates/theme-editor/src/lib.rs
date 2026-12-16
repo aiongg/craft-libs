@@ -16,6 +16,7 @@ mod commands;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod control;
 mod document;
+mod document_dialogs;
 pub mod drafts;
 pub(crate) mod editing;
 mod file_commands;
@@ -23,11 +24,13 @@ mod fix_contrast;
 mod icon_sheet;
 mod icons;
 mod info;
+mod info_dialog;
 pub(crate) mod inspector;
 pub(crate) mod layer;
 mod library;
 mod listing;
 mod new_theme;
+mod new_theme_dialog;
 pub(crate) mod panel_editing;
 mod panels;
 pub(crate) mod problems;
@@ -40,6 +43,7 @@ mod status;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
 mod stroke;
+mod stroke_dialog;
 mod subject;
 mod theme_select;
 mod uses;
@@ -54,9 +58,12 @@ pub use commands::WorkspaceCommands;
 #[cfg(not(target_arch = "wasm32"))]
 pub use control::AgentControl;
 pub use document::{
-    ConflictChoice, ConflictDialog, DocumentCx, DocumentDialog, DocumentsOutput, NameAnswer, NameDialog, NewThemeDialog, Place, SavesInFlight,
-    THEME_EXTENSION, THEME_EXTENSIONS, ThemeCommands, ThemeDocuments,
+    ConflictChoice, ConflictDialog, DocumentCx, DocumentDialog, DocumentsOutput, InfoDialog, NameAnswer, NameDialog, NewThemeDialog, Place,
+    SavesInFlight, StrokeDialog, THEME_EXTENSION, THEME_EXTENSIONS, ThemeCommands, ThemeDocuments, UnsavedDialog,
 };
+pub use document_dialogs::DocumentDialogs;
+pub use info::InfoAnswer;
+pub use info_dialog::info_answer;
 pub use drafts::Drafts;
 pub use editing::{ReadOnly, Refusal};
 pub use file_commands::ThemeFileCommands;
@@ -65,7 +72,8 @@ pub use inspector::{Before, Editing, IconsContext, Inspector, InspectorOutput, R
 pub use layer::{AppLayerEditor, parse_sizes};
 pub use library::{DeleteAnswer, DeleteDialog, DialogOutcome, LibraryAction, LibraryHost, LibraryLevel, LibraryState, Unsaved};
 pub use listing::{Held, ListedTheme, Synced, ThemeLibrary, ThemeList, ThemeOrigin};
-pub use new_theme::{NewTheme, ThemeCard};
+pub use new_theme::NewTheme;
+pub use new_theme_dialog::ThemeCard;
 pub use panels::{PanelsOutput, ThemePanel, ThemePanels};
 pub use problems::{Problems, ProblemsOutput};
 pub use role_menu::{RoleFacts, RoleMenu, copy as copy_role, role_rows, role_rows_with, show_menu};
@@ -76,7 +84,8 @@ pub use session::{
     ThemeSource,
 };
 pub use status::{StatusSummary, ThemeStatus};
-pub use stroke::DEFAULT_STROKE_WIDTH;
+pub use stroke::{DEFAULT_STROKE_WIDTH, StrokeAnswer};
+pub use stroke_dialog::stroke_answer;
 pub use subject::{DraftLibrary, ModeExplained, SuiteApp, ThemeSubject, ThemeWorkspace, draft_library, explained, mode_views, mode_views_of};
 pub use theme_select::ThemeSelect;
 pub use uses::{PlaceCounts, RoleUses, ShowUses, Use, UseGroup, UsedBy, UsesSummary, highlighted_roles, traces_for};

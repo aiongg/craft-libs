@@ -860,7 +860,7 @@ fn theme_info_changes_are_one_undo_step() {
     desk.run(ThemeCommands::ThemeInfo);
     assert!(matches!(desk.documents.take_dialogs().as_slice(), [DocumentDialog::Info(_)]), "Theme Info is asked");
     let fields = DialogFields::from_pairs([("name", "Ember"), ("author", "Mira"), ("variants", "both")]);
-    desk.answer(|documents, cx| documents.info_answered(Some(fields), cx));
+    desk.answer(|documents, cx| documents.info_answered(Some(craft_theme_editor::info_answer(&fields)), cx));
     let draft = Arc::clone(desk.shown_session().draft());
     assert_eq!((draft.name.as_str(), draft.author.as_deref(), draft.variants), ("Ember", Some("Mira"), craft_theme::Variants::Both));
     desk.sessions.get_mut(desk.shown.clone()).unwrap().step(Step::Undo);
@@ -916,7 +916,7 @@ fn stroke_width_is_one_undo_step_and_needs_a_pack() {
     let mut fields = DialogFields::new();
     fields.set("rescale", true);
     fields.set("width", 3.0);
-    desk.answer(|documents, cx| documents.stroke_answered(Some(fields), cx));
+    desk.answer(|documents, cx| documents.stroke_answered(Some(craft_theme_editor::stroke_answer(&fields)), cx));
     let width = |desk: &Desk| (**desk.shown_session().pack()).as_ref().and_then(|pack| pack.stroke_width);
     assert_eq!(width(&desk), Some(3.0));
     desk.sessions.get_mut(&key).unwrap().step(Step::Undo);

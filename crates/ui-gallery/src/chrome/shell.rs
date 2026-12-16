@@ -18,7 +18,7 @@ use craft_platform::open::Intake;
 use craft_settings::Settings;
 use craft_theme::{AppDefaults, AppId, AppSizes, ColorToken, ComponentSet, ModeChoice, Size, ThemeId, ThemePair};
 use craft_theme_editor::{
-    AppIconsHost, DialogOutcome, DocumentCx, DocumentsOutput, Held, IconsHost, LibraryHost, PanelsOutput, RoleUses, SavesInFlight, Selection,
+    AppIconsHost, DialogOutcome, DocumentCx, DocumentDialogs, DocumentsOutput, Held, IconsHost, LibraryHost, PanelsOutput, RoleUses, SavesInFlight, Selection,
     SessionKey, SessionStatus, SuiteApp, ThemeDocuments, ThemeFileCommands, ThemeLibrary, ThemePanels, ThemeSession, ThemeStatus, ThemeWorkspace,
     Unsaved, UseGroup, WorkspaceCommands, parse_sizes,
 };
@@ -80,6 +80,8 @@ pub struct Gallery {
     app_icons_host: AppIconsHost,
     /// The theme document commands and the picks, store operations and dialogs they wait for.
     documents: ThemeDocuments,
+    /// The dialogs the documents ask, on the shell's dialog host.
+    document_dialogs: DocumentDialogs,
     /// The native file panels behind the host's file service, pumped each frame; `None` where the host has no pickers.
     #[cfg(all(not(target_arch = "wasm32"), feature = "dialogs"))]
     panels: Option<craft_dialogs::service::FilePanels>,
@@ -165,6 +167,7 @@ impl Gallery {
             icons_host: IconsHost::new(),
             app_icons_host: AppIconsHost::new(),
             documents: ThemeDocuments::new(),
+            document_dialogs: DocumentDialogs::new(),
             #[cfg(all(not(target_arch = "wasm32"), feature = "dialogs"))]
             panels: None,
             host,
@@ -220,10 +223,15 @@ impl Gallery {
     /// Runs `step` of the theme documents on the gallery's suite, file service, library and sessions, for the shown
     /// document.
     fn documents_step(&mut self, step: impl FnOnce(&mut ThemeDocuments, DocumentCx<'_>) -> DocumentsOutput) -> DocumentsOutput {
+        self.dialogs_step(|documents, _, cx| step(documents, cx))
+    }
+
+    /// [`documents_step`](Self::documents_step) with the theme documents' dialogs, for the step that opens them.
+    fn dialogs_step(&mut self, step: impl FnOnce(&mut ThemeDocuments, &mut DocumentDialogs, DocumentCx<'_>) -> DocumentsOutput) -> DocumentsOutput {
         let shown = self.viewer.shown().clone();
         let Viewer { themes, theme_list, .. } = &mut self.viewer;
         let cx = DocumentCx::new(self.follow.client_mut(), self.host.files(), &mut self.library, theme_list, &mut themes.sessions, &shown);
-        step(&mut self.documents, cx)
+        step(&mut self.documents, &mut self.document_dialogs, cx)
     }
 
     /// Opens the theme file at `path` as Open does and shows it; whether it is shown. A file that cannot be read gives
@@ -1091,7 +1099,7 @@ impl ShellApp for Gallery {
                 self.viewer.open_url = Some(url);
             }
             outcome = self.library_host.on_dialog_host(host, self.follow.client());
-            self.documents_step(|documents, cx| documents.on_dialog_host(host, ctx, cx))
+            self.dialogs_step(|documents, dialogs, cx| dialogs.on_dialog_host(documents, host, ctx, cx))
         });
         self.take_documents(answered, ctx);
         #[cfg(not(target_arch = "wasm32"))]

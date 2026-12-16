@@ -1,38 +1,27 @@
-//! Stroke Width…: the properties dialog over the stroke width of the theme's icon pack. A checkbox turns rescaling on
-//! and a number sets the width; OK writes the pack edit as one undo step.
+//! Stroke Width…: the answer of the properties dialog over the stroke width of the theme's icon pack. A checkbox turns
+//! rescaling on and a number sets the width; OK writes the pack edit as one undo step.
 
 use craft_theme::icon_pack::{IconPackDef, PackEdit};
-use craft_ui::patterns::form_dialogs::{DialogFields, HostedPropertiesDialog, Param, ParamKind, PropertiesDialog, PropertiesTab, PropertyRow};
 
 /// The stroke width "Rescale strokes" starts from: the view-box stroke of 24-unit drawings like the default set's.
 pub const DEFAULT_STROKE_WIDTH: f32 = 2.0;
 
-/// The dialog's key, which automation and the dialog host know it by.
-pub(crate) const STROKE_KEY: &str = "theme.stroke-width";
-
-const ON: &str = "rescale";
-const WIDTH: &str = "width";
-
-/// The values the dialog opens with: the pack's.
-fn fields_of(pack: &IconPackDef) -> DialogFields {
-    let mut fields = DialogFields::new();
-    fields.set(ON, pack.stroke_width.is_some());
-    fields.set(WIDTH, f64::from(pack.stroke_width.unwrap_or(DEFAULT_STROKE_WIDTH)));
-    fields
+/// What Stroke Width answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct StrokeAnswer {
+    /// The width strokes are rescaled to; none keeps the drawings' own.
+    pub width: Option<f32>,
 }
 
-/// The Stroke Width dialog for `pack` on the host's dialog stack.
-pub(crate) fn dialog(pack: &IconPackDef) -> HostedPropertiesDialog {
-    let rows = vec![
-        PropertyRow::field(Param::new(ON, "Rescale strokes", ParamKind::bool(false))),
-        PropertyRow::field(Param::new(WIDTH, "Stroke width", ParamKind::number(Some(0.25), Some(8.0), f64::from(DEFAULT_STROKE_WIDTH), 0.25, 2))),
-    ];
-    let tabs = vec![PropertiesTab::new("Icons", rows).key("icons")];
-    HostedPropertiesDialog::new(STROKE_KEY, fields_of(pack), move |values| PropertiesDialog::new(STROKE_KEY, "Stroke Width", tabs.clone(), values))
+impl StrokeAnswer {
+    /// The answer rescaling strokes to `width`, or not at all for none.
+    pub fn new(width: Option<f32>) -> Self {
+        StrokeAnswer { width }
+    }
 }
 
-/// The edit that makes `pack` hold the dialog's answer `fields`, if that changes it.
-pub(crate) fn edit(pack: &IconPackDef, fields: &DialogFields) -> Option<PackEdit> {
-    let width = fields.bool(ON).unwrap_or(false).then(|| fields.number(WIDTH).unwrap_or(f64::from(DEFAULT_STROKE_WIDTH)) as f32);
-    (width != pack.stroke_width).then_some(PackEdit::StrokeWidth(width))
+/// The edit that makes `pack` hold the dialog's `answer`, if that changes it.
+pub(crate) fn edit(pack: &IconPackDef, answer: &StrokeAnswer) -> Option<PackEdit> {
+    (answer.width != pack.stroke_width).then_some(PackEdit::StrokeWidth(answer.width))
 }

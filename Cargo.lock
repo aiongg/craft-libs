@@ -4670,6 +4670,7 @@ dependencies = [
  "craft-host",
  "craft-mcp",
  "craft-platform",
+ "craft-quit",
  "craft-settings",
  "craft-theme",
  "craft-theme-automation",
