@@ -17,7 +17,7 @@ use craft_theme::{ThemeDef, ThemeId};
 pub use craft_theme_store::SessionKey;
 use craft_theme_store::{FileStamp, Snapshot};
 use craft_tracked::Tracked;
-use craft_ui::contract::PlainData;
+use craft_ui_macros::PlainData;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::path::Path;

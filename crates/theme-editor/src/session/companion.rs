@@ -155,7 +155,7 @@ pub(super) trait Kind: Sized {
     /// What a new companion's id is: the theme's slug and this.
     const SUFFIX: &'static str;
     type Id: Clone + Ord;
-    type Def: Clone + PartialEq + craft_ui::contract::PlainData;
+    type Def: Clone + PartialEq + craft_tracked::PlainData;
     type File: Clone;
     type Edit;
 

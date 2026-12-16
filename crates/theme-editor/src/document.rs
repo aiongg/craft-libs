@@ -27,8 +27,9 @@ use craft_theme::edit::copy_of;
 use craft_theme::format::{self, ThemeFile};
 use craft_theme::{AppIconSetId, IconPackId, ThemeDef, ThemeId, app_icons, icon_pack};
 use craft_theme_store::{FileStamp, Op, OpOutput, StoreError, SuiteClient, embed};
+use craft_tracked::Tracked;
 use craft_ui::choice::Segmented;
-use craft_ui::contract::{Bind, CommandSet, Entry, PlainData, Show as _, ShowContainer as _, Tracked};
+use craft_ui::contract::{Bind, CommandSet, Entry, Show as _, ShowContainer as _};
 use craft_ui::dialog::{
     CloseAnswer, CloseScope, DialogHost, DialogId, DialogResult, DialogStack, HostedUnsavedChangesDialog, Prompt, StackDialog, UnsavedChangesDialog,
     dialog_id,
@@ -39,6 +40,7 @@ use craft_ui::patterns::preferences::appearance::ThemeThumbnails;
 use craft_ui::runtime::commands::CommandRef;
 use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::text::TextField;
+use craft_ui_macros::PlainData;
 use egui::Ui;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};

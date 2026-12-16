@@ -5,7 +5,9 @@ use crate::session::{SessionKey, Sessions, ThemeSession, ThemeSource};
 use craft_theme::format;
 use craft_theme::{ThemeDef, ThemeId, builtins};
 use craft_theme_store::{FileStamp, Op, OpOutput, Snapshot, SuiteClient};
-use craft_ui::contract::{Entry, PlainData, Tracked};
+use craft_tracked::Tracked;
+use craft_ui::contract::Entry;
+use craft_ui_macros::PlainData;
 use std::sync::Arc;
 
 /// Where a listed theme comes from.

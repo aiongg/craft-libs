@@ -4676,6 +4676,7 @@ dependencies = [
  "craft-theme-store",
  "craft-tracked",
  "craft-ui",
+ "craft-ui-macros",
  "egui",
  "log",
  "serde",
