@@ -719,7 +719,7 @@ impl ThemeSession {
 
     /// `theme` as a file with the unknown keys of the file the session's theme was read from, carrying the saved
     /// companions that file carries (what Duplicate copies).
-    pub(crate) fn saved_file_of(&self, theme: ThemeDef) -> Result<ThemeFile, FormatErrors> {
+    pub fn saved_file_of(&self, theme: ThemeDef) -> Result<ThemeFile, FormatErrors> {
         Ok(self.base_file()?.with_theme(theme))
     }
 
