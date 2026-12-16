@@ -68,7 +68,7 @@ craft-ui = { workspace = true, features = ["app", "suite"] }
 craft-host = { workspace = true }
 craft-i18n = { workspace = true }
 craft-theme = { workspace = true }
-craft-theme-editor = { workspace = true }
+craft-theme-editor = { workspace = true, features = ["drafts"] }
 craft-theme-store = { workspace = true }
 craft-window = { workspace = true }
 egui = { workspace = true }

@@ -17,6 +17,7 @@ mod commands;
 pub mod control;
 mod document;
 mod document_dialogs;
+#[cfg(feature = "drafts")]
 pub mod drafts;
 pub(crate) mod editing;
 mod file_commands;
@@ -64,6 +65,7 @@ pub use document::{
 pub use document_dialogs::DocumentDialogs;
 pub use info::InfoAnswer;
 pub use info_dialog::info_answer;
+#[cfg(feature = "drafts")]
 pub use drafts::Drafts;
 pub use editing::{ReadOnly, Refusal};
 pub use file_commands::ThemeFileCommands;

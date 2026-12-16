@@ -19,8 +19,10 @@ harness = false
 required-features = ["suite"]
 
 [features]
-suite = ["screen-testing", "craft-ui/suite"]
+suite = ["screen-testing", "craft-ui/suite", "drafts"]
 default = []
+# Unsaved drafts across runs: the recovery folder, or the settings store on the web.
+drafts = ["dep:craft-platform", "dep:craft-settings", "dep:web-time"]
 # The panels' stories.
 screen-testing = ["craft-ui/testing"]
 
@@ -29,9 +31,9 @@ craft-behavior = { workspace = true }
 # The seed wells and their picker.
 craft-color-ui = { workspace = true, features = ["ui"] }
 craft-host = { workspace = true }
-craft-platform = { workspace = true }
+craft-platform = { workspace = true, optional = true }
 craft-quit = { workspace = true }
-craft-settings = { workspace = true }
+craft-settings = { workspace = true, optional = true }
 craft-theme = { workspace = true }
 craft-theme-store = { workspace = true }
 craft-tracked = { workspace = true }
@@ -40,7 +42,7 @@ craft-ui-macros = { workspace = true }
 egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-web-time = "1.1"
+web-time = { version = "1.1", optional = true }
 
 # Agents in the open window (desktop): the control channel, the command layer and the agent folders' confinement.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -7,6 +7,7 @@ pub(crate) mod commands;
 pub(crate) mod control;
 pub(crate) mod core;
 pub(crate) mod documents;
+#[cfg(feature = "drafts")]
 pub(crate) mod drafts;
 pub(crate) mod fixtures;
 pub(crate) mod icons;
