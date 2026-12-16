@@ -1,6 +1,6 @@
 //! Agents in the open window: the agent link follows the saved agent settings without a restart. ThemeCraft's own
 //! *Allow Agent Control* setting is its only switch: neither the suite's `AI-MCP` flag nor the ArtCraft Launcher's list
-//! decides. The link is the framework's (`craft_automation::agents`); the editor answers the agents' requests (`craft_theme_editor::AgentControl`) inside the agent folders.
+//! decides. The link is the framework's (`craft_automation::agents`); the editor answers the agents' requests (`craft_theme_editor_ui::AgentControl`) inside the agent folders.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use craft_automation::agents::{AgentLink, AgentSettings, LinkProblem, remove_stale_connection};
 use craft_mcp::roots::Roots;
 use craft_theme_automation::Files;
-use craft_theme_editor::{AgentControl, Wake};
+use craft_theme_editor_ui::{AgentControl, Wake};
 use craft_ui::runtime::windows::WindowHost;
 
 /// The name the default agent folder is made under (`Documents/ArtCraft/Agents/ThemeCraft`).

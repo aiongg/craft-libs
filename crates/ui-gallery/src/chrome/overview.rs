@@ -10,7 +10,7 @@ use crate::viewer::{Catalog, Cells, ComponentInfo, PanelId, TreeKey, by_level, e
 use craft_behavior::{ColumnWidth, Selection};
 use craft_theme::variant::Tone;
 use craft_theme::{Tokens, TypeRole};
-use craft_theme_editor::ThemeList;
+use craft_theme_editor_ui::ThemeList;
 use craft_ui::contract::{
     Bind, BodyCx, Entry, Gap, Lazy, MemoProps, MemoView, Outbox, Pad, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, StoryLayout, Tracked,
 };

@@ -15,7 +15,7 @@ use crate::mock::MockState;
 use craft_behavior::Selection;
 use craft_behavior::dock::{PanelState, Workspace as Dock};
 use craft_theme::{AccentSeeds, AppIconSetId, AppId, AppSizes, Appearance, IconPackId, ModeChoice, Rgba, ThemeDef, ThemeId, Variants};
-use craft_theme_editor::{DraftLibrary, Outlined, SessionKey, ShowUses, ThemeList, ThemeOrigin, ThemeSession, ThemeWorkspace, draft_library};
+use craft_theme_editor_ui::{DraftLibrary, Outlined, SessionKey, ShowUses, ThemeList, ThemeOrigin, ThemeSession, ThemeWorkspace, draft_library};
 use craft_theme_store::ShownSets;
 use craft_ui::contract::{CommandSet as _, Level, MemoProps, ThemeScope, Tracked};
 use craft_ui::display::InspectLayers;
@@ -187,7 +187,7 @@ pub struct Viewer {
     /// What the dock shows.
     pub workspace: Workspace,
     /// The pair an Issues row asked the preview to show, while it stays the selection.
-    pub issue_shown: Option<craft_theme_editor::ContrastPair>,
+    pub issue_shown: Option<craft_theme_editor_ui::ContrastPair>,
     /// The flash of Highlight Changes after an edit.
     pub changes_flash: ChangesFlash,
     /// What the theme workspace's preview shows.
@@ -411,8 +411,8 @@ impl Viewer {
     pub fn show(&mut self, key: SessionKey) {
         self.add_tab(&key);
         // A picked part is a place in the preview of the document shown before.
-        if key != self.shown && matches!(self.themes.selection.get(), craft_theme_editor::Selection::Part(_)) {
-            self.themes.selection.edit(|selected| selected.select(craft_theme_editor::Selection::None));
+        if key != self.shown && matches!(self.themes.selection.get(), craft_theme_editor_ui::Selection::Part(_)) {
+            self.themes.selection.edit(|selected| selected.select(craft_theme_editor_ui::Selection::None));
         }
         if self.recent.first() != Some(&key) {
             self.recent.edit(|recent| {
@@ -430,9 +430,9 @@ impl Viewer {
         // A theme file from outside the library opens on its changes against the base theme it names, any other
         // document on its changes against the saved one.
         let session = self.themes.sessions.get(&self.shown);
-        let received = session.is_some_and(|session| matches!(session.source(), craft_theme_editor::ThemeSource::File { .. }));
+        let received = session.is_some_and(|session| matches!(session.source(), craft_theme_editor_ui::ThemeSource::File { .. }));
         let based = session.is_some_and(|session| self.theme_list.base(session.draft()).is_some());
-        let since = if received && based { craft_theme_editor::Since::Base } else { craft_theme_editor::Since::Saved };
+        let since = if received && based { craft_theme_editor_ui::Since::Base } else { craft_theme_editor_ui::Since::Saved };
         if *self.themes.changes_against != since {
             *self.themes.changes_against = since;
         }
@@ -739,14 +739,14 @@ impl Viewer {
                 return;
             }
             ShowUses::Selection => match selection.get() {
-                craft_theme_editor::Selection::Seed(_) => return,
+                craft_theme_editor_ui::Selection::Seed(_) => return,
                 selected => match selected.role() {
                     Some(token) => Outlined::role(token),
                     None => return,
                 },
             },
             ShowUses::Role(token) => {
-                selection.edit(|selected| selected.select(craft_theme_editor::Selection::Role(token)));
+                selection.edit(|selected| selected.select(craft_theme_editor_ui::Selection::Role(token)));
                 Outlined::role(token)
             }
             ShowUses::Group(group) => Outlined::group(group),
@@ -880,7 +880,7 @@ impl Viewer {
                 changed: session.is_some_and(|session| session.status().dirty),
                 has_base: session.is_some_and(|session| self.theme_list.base(session.draft()).is_some()),
                 outlined: self.themes.selection.outlined().is_some(),
-                seed: matches!(self.themes.selection.get(), craft_theme_editor::Selection::Seed(_)),
+                seed: matches!(self.themes.selection.get(), craft_theme_editor_ui::Selection::Seed(_)),
             };
             self.preview_state.states(states, facts);
         } else {

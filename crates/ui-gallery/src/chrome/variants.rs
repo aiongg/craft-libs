@@ -7,7 +7,7 @@ use super::panels::{selected_of, target_story};
 use crate::viewer::{DENSITIES, DIRECTIONS, MODES, SETS, VariantAxis, entry_of};
 use craft_theme::variant::Tone;
 use craft_theme::{Contrast, ControlSize, Mode, ModeChoice};
-use craft_theme_editor::ThemeList;
+use craft_theme_editor_ui::ThemeList;
 use craft_ui::buttons::Button;
 use craft_ui::contract::{MemoProps, Show as _, ShowContainer as _, StoryLayout};
 use craft_ui::display::{Shade, Text};

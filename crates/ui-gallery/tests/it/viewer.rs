@@ -94,7 +94,7 @@ fn show_edits_is_saved_and_defaults_off() {
 #[trial]
 fn the_open_documents_survive_a_restore_from_settings() {
     use craft_theme::ThemeId;
-    use craft_theme_editor::SessionKey;
+    use craft_theme_editor_ui::SessionKey;
     let file = std::env::temp_dir().join("ember.json");
     let mut settings = GallerySettings::default();
     settings.open = vec![file.to_string_lossy().into_owned(), "mine".to_owned()];
@@ -112,7 +112,7 @@ fn the_open_documents_survive_a_restore_from_settings() {
 #[trial]
 fn shown_documents_get_tabs_and_a_closed_shown_tab_names_its_neighbour() {
     use craft_theme::ThemeId;
-    use craft_theme_editor::SessionKey;
+    use craft_theme_editor_ui::SessionKey;
     let mut viewer = Viewer::new(Catalog::linked(), &GallerySettings::default());
     let default = ThemeId::suite_default();
     let ids: Vec<ThemeId> = craft_theme::builtins().iter().map(|theme| theme.id.clone()).filter(|id| *id != default).take(2).collect();

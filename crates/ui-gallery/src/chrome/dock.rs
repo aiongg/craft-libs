@@ -8,7 +8,7 @@ use super::variants::{VariantsEvent, VariantsIn};
 use crate::viewer::{Browser, GalleryCommands, PanelId, Preview, PreviewState, Row};
 use craft_behavior::dock::Permissions;
 use craft_theme::{AppId, ColorToken, ThemeId};
-use craft_theme_editor::{PickedPart, SessionKey, ThemeFileCommands, ThemeList, ThemePanels, WorkspaceCommands};
+use craft_theme_editor_ui::{PickedPart, SessionKey, ThemeFileCommands, ThemeList, ThemePanels, WorkspaceCommands};
 use craft_ui::contract::{BodyCx, Outbox, ShowContainer as _, SizeLimits, ThemeScope, Tracked};
 use craft_ui::display::InspectLayers;
 use craft_ui::docking::{DockHeights, DockPanels, PanelSpec, PanelSpecs};
@@ -46,7 +46,7 @@ pub struct GalleryDock<'a> {
     /// The themes the preview shows: the document's row, then the compared theme's.
     pub rows: (Row, Option<Row>),
     /// What Show Uses asked the preview to outline.
-    pub outlined: Option<craft_theme_editor::Outlined>,
+    pub outlined: Option<craft_theme_editor_ui::Outlined>,
     /// The legend's × or Escape asked to clear the outlines in this pass.
     pub outlines_cleared: bool,
     /// What Show Uses outlines, which the context bar's legend names while it outlines something.
@@ -68,7 +68,7 @@ pub struct GalleryDock<'a> {
     /// The apps the scope offers.
     pub apps: Vec<AppId>,
     /// The suite's apps: their names and icons.
-    pub suite: Vec<craft_theme_editor::SuiteApp>,
+    pub suite: Vec<craft_theme_editor_ui::SuiteApp>,
     /// How many roles the chosen app's section sets itself.
     pub app_roles: Option<usize>,
     /// The thumbnails the Compare with Theme picker shows.

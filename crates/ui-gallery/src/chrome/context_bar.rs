@@ -5,8 +5,8 @@
 use crate::viewer::{DENSITIES, Preview, PreviewModes, PreviewState, ViewCommands};
 use craft_behavior::IconId;
 use craft_theme::{AppId, Contrast, Variants};
-use craft_theme_editor::SuiteApp;
-use craft_theme_editor::code::Mark;
+use craft_theme_editor_ui::SuiteApp;
+use craft_theme_editor_ui::code::Mark;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::{IconButton, ToggleButton};
 use craft_ui::choice::Segmented;

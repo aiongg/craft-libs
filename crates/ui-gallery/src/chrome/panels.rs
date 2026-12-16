@@ -2,13 +2,13 @@
 //! and the theme workspace's tokens, problems, detail and app sizes. The dock draws each panel's tab and frame.
 //!
 //! The tree, the stories and the properties are memoized views: each reads only its props, so it runs when a value it
-//! reads changes and otherwise adds its last run again. The theme panels are craft-theme-editor's memoized views.
+//! reads changes and otherwise adds its last run again. The theme panels are craft-theme-editor-ui's memoized views.
 
 use super::describe;
 use crate::viewer::{self, Browser, CardState, Catalog, ComponentInfo, PanelId, TreeKey, TreeRow, TreeRows};
 use craft_behavior::IconId;
 use craft_behavior::{Selection, keyed};
-use craft_theme_editor::ThemePanel;
+use craft_theme_editor_ui::ThemePanel;
 
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{

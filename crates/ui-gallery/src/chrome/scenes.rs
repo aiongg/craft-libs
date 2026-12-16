@@ -14,7 +14,7 @@ use crate::viewer::{Preview, PreviewState, Side};
 use craft_behavior::dock::SplitSize;
 use craft_behavior::{Axis, CanvasTransform, Cursor, IconId, PaintedCursor};
 use craft_theme::ColorToken;
-use craft_theme_editor::{PickedPart, RoleFacts, RoleMenu, SessionKey, ThemeFileCommands, UseGroup, copy_role, role_rows_with, show_menu};
+use craft_theme_editor_ui::{PickedPart, RoleFacts, RoleMenu, SessionKey, ThemeFileCommands, UseGroup, copy_role, role_rows_with, show_menu};
 use craft_ui::contract::{Bind, MemoProps, MemoView, Outbox, Props as _, ShowContainer as _, SizeLimits};
 use craft_ui::display::{Mark, MarkLine, PlaceMarks, TargetMark};
 use craft_ui::docking::tree::FrameRules;
@@ -85,8 +85,8 @@ pub fn document_tabs(ui: &mut Ui, tabs: &[DocumentTab<SessionKey>], shown: &Sess
 /// Whether the preview's regions trace their components' styles: for the outlines (Show Uses) or for what the
 /// selection's views read from the records (the Used by line), or for the outlines of changed places and of a shown
 /// issue (`marked`: Highlight Changes is on or its flash runs, or an Issues row showed a pair).
-pub(super) fn traces(state: &PreviewState, selection: &craft_theme_editor::Selection, outlined: bool, marked: bool) -> bool {
-    outlined || state.pick || state.changes || marked || craft_theme_editor::traces_for(selection)
+pub(super) fn traces(state: &PreviewState, selection: &craft_theme_editor_ui::Selection, outlined: bool, marked: bool) -> bool {
+    outlined || state.pick || state.changes || marked || craft_theme_editor_ui::traces_for(selection)
 }
 
 /// The scene `scene` shows, under whatever scope its side set.

@@ -65,7 +65,7 @@ fn the_window_menu_bar_fires_view_commands() {
 /// the rows they belong to.
 #[trial]
 fn the_theme_menus_shortcuts_fire_their_commands() {
-    use craft_theme_editor::WorkspaceCommands;
+    use craft_theme_editor_ui::WorkspaceCommands;
     use craft_ui_gallery::viewer::PanelCommands;
     let menus = Rc::new(RefCell::new(Menus::new()));
     let shown = Rc::clone(&menus);

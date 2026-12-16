@@ -5,19 +5,18 @@
 use crate::fixtures::DiskFiles;
 use craft_behavior::edit_history::Step;
 use craft_host::Picked;
+use craft_quit::CloseAnswer;
 use craft_theme::app_icons::{self, AppIconSetDef, AppIconsEdit, Drawing};
 use craft_theme::edit::{Edit, Meta};
 use craft_theme::format;
 use craft_theme::icon_pack::PackEdit;
 use craft_theme::{AppIconSetId, AppId, BasedOn, ThemeId, builtins};
 use craft_theme_editor::{
-    ConflictChoice, DocumentCx, DocumentDialog, DocumentsOutput, EditRefused, Held, NameAnswer, NewTheme, Place, SessionEdit, SessionKey, Sessions,
-    ThemeCommands, ThemeDocuments, ThemeLibrary, ThemeList,
+    ConflictChoice, DocumentCx, DocumentDialog, DocumentsOutput, EditRefused, Held, InfoAnswer, NameAnswer, NewTheme, Place, SessionEdit, SessionKey,
+    Sessions, StrokeAnswer, ThemeCommands, ThemeDocuments, ThemeLibrary, ThemeList,
 };
 use craft_theme_store::{Op, ShownSets, Store, StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::contract::Tracked;
-use craft_ui::dialog::CloseAnswer;
-use craft_ui::patterns::form_dialogs::DialogFields;
 use craft_ui::testing::trial;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -859,8 +858,8 @@ fn theme_info_changes_are_one_undo_step() {
     let mut desk = Desk::over(dir.path(), Some("mine"));
     desk.run(ThemeCommands::ThemeInfo);
     assert!(matches!(desk.documents.take_dialogs().as_slice(), [DocumentDialog::Info(_)]), "Theme Info is asked");
-    let fields = DialogFields::from_pairs([("name", "Ember"), ("author", "Mira"), ("variants", "both")]);
-    desk.answer(|documents, cx| documents.info_answered(Some(craft_theme_editor::info_answer(&fields)), cx));
+    let answer = InfoAnswer::new("Ember", "Mira", "", Some(craft_theme::Variants::Both), None);
+    desk.answer(|documents, cx| documents.info_answered(Some(answer), cx));
     let draft = Arc::clone(desk.shown_session().draft());
     assert_eq!((draft.name.as_str(), draft.author.as_deref(), draft.variants), ("Ember", Some("Mira"), craft_theme::Variants::Both));
     desk.sessions.get_mut(desk.shown.clone()).unwrap().step(Step::Undo);
@@ -913,10 +912,7 @@ fn stroke_width_is_one_undo_step_and_needs_a_pack() {
     assert!(desk.enabled(ThemeCommands::StrokeWidth));
     desk.run(ThemeCommands::StrokeWidth);
     assert!(matches!(desk.documents.take_dialogs().as_slice(), [DocumentDialog::Stroke(_)]), "Stroke Width is asked");
-    let mut fields = DialogFields::new();
-    fields.set("rescale", true);
-    fields.set("width", 3.0);
-    desk.answer(|documents, cx| documents.stroke_answered(Some(craft_theme_editor::stroke_answer(&fields)), cx));
+    desk.answer(|documents, cx| documents.stroke_answered(Some(StrokeAnswer::new(Some(3.0))), cx));
     let width = |desk: &Desk| (**desk.shown_session().pack()).as_ref().and_then(|pack| pack.stroke_width);
     assert_eq!(width(&desk), Some(3.0));
     desk.sessions.get_mut(&key).unwrap().step(Step::Undo);

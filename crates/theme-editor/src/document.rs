@@ -38,7 +38,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-
 pub use craft_theme::format::THEME_EXTENSION;
 /// The extensions a theme file is opened or imported with; `.json` is what earlier exports wrote.
 pub const THEME_EXTENSIONS: [&str; 2] = [THEME_EXTENSION, "json"];

@@ -4,7 +4,7 @@
 use crate::viewer::PreviewState;
 use craft_behavior::keyed;
 use craft_theme::ThemeId;
-use craft_theme_editor::ThemeList;
+use craft_theme_editor_ui::ThemeList;
 use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, SelectMode, ShowCollection as _, Tracked};
 use craft_ui::list::{List, ListRow, ThumbSize};
 use craft_ui::patterns::form_dialogs::FormDialog;

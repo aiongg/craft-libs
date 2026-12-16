@@ -3,8 +3,8 @@
 
 use craft_theme::edit::{Modes, Seed, seed_edit};
 use craft_theme::format;
-use craft_theme::{Rgba, ThemeId, builtins};
-use craft_theme_editor::{Held, SessionEdit, SessionKey, Sessions, ThemeLibrary, ThemeList, ThemeSelect};
+use craft_theme::{Rgba, ThemeId};
+use craft_theme_editor::{Held, SessionEdit, SessionKey, Sessions, ThemeLibrary, ThemeList};
 use craft_theme_store::{Op, Store, StoreError, StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::contract::Tracked;
 use craft_ui::testing::trial;
@@ -61,15 +61,6 @@ impl Host {
     fn rescan(&self) {
         self.suite.watch().request(Op::Rescan);
     }
-}
-
-#[trial]
-fn the_list_offers_the_built_ins_first_without_a_heading() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut host = Host::over(tmp.path(), None);
-    host.sync();
-    assert_eq!(host.list.select_entries(&host.sessions).len(), builtins().len());
-    assert!(host.list.select_entries(&host.sessions).iter().all(|entry| !entry.is_heading()));
 }
 
 /// A theme another process imports shows in the list after the folder is read again; passes with no new snapshot

@@ -4,7 +4,7 @@
 
 use craft_behavior::Mixed;
 use craft_theme::{AppId, AppOverrides, Appearance, ColorToken, Contrast, Mode, Rgba, Size, TextSize, ThemeDef, Variant, Variants};
-use craft_theme_editor::{Inspector, Outlined, RoleUses, Selected, Selection, resolve};
+use craft_theme_editor_ui::{Inspector, Outlined, RoleUses, Selected, Selection, resolve};
 use craft_ui::buttons::Button;
 use craft_ui::contract::{CommandSet as _, Props as _, Show as _, ShowContainer as _, ThemeScope};
 use craft_ui::display::Text;
@@ -831,7 +831,7 @@ fn marking_changed_roles_traces_the_regions_without_highlight_uses() {
 #[trial]
 fn a_document_tab_s_click_goes_to_the_shell_and_its_close_fires_close_on_its_document() {
     use craft_theme::ThemeId;
-    use craft_theme_editor::{SessionKey, ThemeFileCommands};
+    use craft_theme_editor_ui::{SessionKey, ThemeFileCommands};
     use craft_ui::tabs::{DocumentTab, DocumentTabsEvent};
     let (mine, spare) = (SessionKey::Theme(ThemeId::parse_user("mine").unwrap()), SessionKey::Theme(ThemeId::parse_user("spare").unwrap()));
     let tabs = vec![DocumentTab::new(mine.clone(), "Mine"), DocumentTab::new(spare.clone(), "Spare")];

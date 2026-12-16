@@ -294,7 +294,6 @@ screen-testing = [
     "craft-review?/screen-testing",
     "craft-table?/screen-testing",
     "craft-text?/screen-testing",
-    "craft-theme-editor?/screen-testing",
     "craft-timeline?/screen-testing",
     "craft-update?/screen-testing",
 ]
@@ -316,7 +315,6 @@ suite = [
     "craft-review?/suite",
     "craft-table?/suite",
     "craft-text?/suite",
-    "craft-theme-editor?/suite",
     "craft-timeline?/suite",
     "craft-update?/suite",
 ]
@@ -989,6 +987,7 @@ theme-automation = ["dep:craft-theme-automation"]
 theme-automation-mcp = ["theme-automation", "craft-theme-automation/mcp"]
 
 theme-editor = ["dep:craft-theme-editor"]
+theme-editor-drafts = ["theme-editor", "craft-theme-editor/drafts"]
 
 theme-store = ["dep:craft-theme-store"]
 

@@ -49,8 +49,8 @@ fn crates() -> Vec<(&'static str, Registered)> {
     crates.push(("craft-table", craft_table::ui::testing::register));
     #[cfg(feature = "text")]
     crates.push(("craft-text", craft_text::testing::register));
-    #[cfg(feature = "theme-editor")]
-    crates.push(("craft-theme-editor", craft_theme_editor::testing::register));
+    #[cfg(feature = "theme-editor-ui")]
+    crates.push(("craft-theme-editor-ui", craft_theme_editor_ui::testing::register));
     #[cfg(feature = "timeline")]
     crates.push(("craft-timeline", craft_timeline::testing::register));
     #[cfg(feature = "audio")]

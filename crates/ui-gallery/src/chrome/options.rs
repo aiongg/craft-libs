@@ -6,7 +6,7 @@ use crate::viewer::{
     ViewCommands, Viewer, Workspace,
 };
 use craft_behavior::{IconId, Value};
-use craft_theme_editor::ThemeSelect as _;
+use craft_theme_editor_ui::ThemeSelect as _;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::{IconButton, ToggleButton};
 use craft_ui::choice::Segmented;

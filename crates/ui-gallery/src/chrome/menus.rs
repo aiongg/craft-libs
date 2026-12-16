@@ -6,7 +6,7 @@
 use crate::viewer::{GalleryCommands, PanelCommands, RecentCommands, ViewCommands};
 use craft_menu::{HelpLabels, HelpMenu, Item, ItemRole, ItemState, LayoutOptions, Menu, MenuBar, MenuBarUi, MenuRole, NativeMenu, Node, Target};
 use craft_theme::AppId;
-use craft_theme_editor::{ThemeFileCommands, WorkspaceCommands};
+use craft_theme_editor_ui::{ThemeFileCommands, WorkspaceCommands};
 use craft_ui::contract::{CommandSet, MemoProps, Tracked};
 use craft_ui::patterns::form_dialogs::{AboutInfo, AboutLink};
 use craft_ui::runtime::commands::{CommandRef, CommandStates, EditCommands, QuitCommand};

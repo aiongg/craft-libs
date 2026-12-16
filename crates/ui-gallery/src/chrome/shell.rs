@@ -17,10 +17,10 @@ use craft_menu::HelpCommand;
 use craft_platform::open::Intake;
 use craft_settings::Settings;
 use craft_theme::{AppDefaults, AppId, AppSizes, ColorToken, ComponentSet, ModeChoice, Size, ThemeId, ThemePair};
-use craft_theme_editor::{
-    AppIconsHost, DialogOutcome, DocumentCx, DocumentDialogs, DocumentsOutput, Held, IconsHost, LibraryHost, PanelsOutput, RoleUses, SavesInFlight, Selection,
-    SessionKey, SessionStatus, SuiteApp, ThemeDocuments, ThemeFileCommands, ThemeLibrary, ThemePanels, ThemeSession, ThemeStatus, ThemeWorkspace,
-    Unsaved, UseGroup, WorkspaceCommands, parse_sizes,
+use craft_theme_editor_ui::{
+    AppIconsHost, DialogOutcome, DocumentCx, DocumentDialogs, DocumentsOutput, Held, IconsHost, LibraryHost, PanelsOutput, RoleUses, SavesInFlight,
+    Selection, SessionKey, SessionStatus, SuiteApp, ThemeDocuments, ThemeFileCommands, ThemeLibrary, ThemePanels, ThemeSession, ThemeStatus,
+    ThemeWorkspace, Unsaved, UseGroup, WorkspaceCommands, parse_sizes,
 };
 use craft_theme_store::{SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::choice::Segmented;
@@ -68,7 +68,7 @@ pub struct Gallery {
     /// The services the stories and the theme workspace's background work use.
     host: Arc<Host>,
     /// The theme drafts kept across runs; none in tests.
-    drafts: Option<craft_theme_editor::Drafts>,
+    drafts: Option<craft_theme_editor_ui::Drafts>,
     /// The suite's theme choice for ThemeCraft and the library client behind the Theme select.
     follow: SuiteFollow,
     library: ThemeLibrary,
@@ -197,10 +197,10 @@ impl Gallery {
             let Some(dir) = recovery_dir(APP_ID, APP_ID, self.persisted.dir(), SettingsMode::Platform, |name| std::env::var_os(name)) else {
                 return self;
             };
-            craft_theme_editor::Drafts::open(dir)
+            craft_theme_editor_ui::Drafts::open(dir)
         };
         #[cfg(target_arch = "wasm32")]
-        let opened = craft_theme_editor::Drafts::open_browser();
+        let opened = craft_theme_editor_ui::Drafts::open_browser();
         match opened {
             Ok(mut drafts) => {
                 for session in drafts.restore(self.host.files()) {
@@ -406,7 +406,7 @@ impl Gallery {
             })
         };
         let Viewer { themes, theme_list, .. } = &mut self.viewer;
-        let mut cx = craft_theme_editor::WindowCx::new(
+        let mut cx = craft_theme_editor_ui::WindowCx::new(
             self.follow.client_mut(),
             self.host.files(),
             &mut self.library,
@@ -425,7 +425,7 @@ impl Gallery {
 
     /// Shows what the settings and a dropped file have to say, once each, as toasts.
     fn announce(&mut self, ctx: &egui::Context) {
-        let drafts = self.drafts.as_mut().and_then(craft_theme_editor::Drafts::take_note);
+        let drafts = self.drafts.as_mut().and_then(craft_theme_editor_ui::Drafts::take_note);
         let notes = self.persisted.notes().into_iter().chain(std::mem::take(&mut self.notes)).chain(drafts);
         for note in notes {
             if self.noted.insert(note.clone()) {
@@ -446,9 +446,9 @@ struct CommandsKey<'a> {
     theme: Option<ThemeStatus<'a>>,
     base: &'a Tracked<Option<Arc<craft_theme::ThemeDef>>>,
     saves: &'a Tracked<SavesInFlight>,
-    selection: &'a Tracked<craft_theme_editor::Selected>,
+    selection: &'a Tracked<craft_theme_editor_ui::Selected>,
     app: &'a Tracked<Option<AppId>>,
-    list: &'a Tracked<craft_theme_editor::ThemeList>,
+    list: &'a Tracked<craft_theme_editor_ui::ThemeList>,
     recent: &'a Tracked<Vec<SessionKey>>,
     #[memo_props(hash = "app ids are plain strings")]
     apps: &'a Vec<AppId>,
@@ -602,7 +602,7 @@ fn preview_marks(ui: &Ui, viewer: &mut Viewer, appearance: craft_theme::Appearan
 fn legend(
     ctx: &egui::Context,
     panels: &ThemePanels<'_>,
-    asked: Option<&craft_theme_editor::Outlined>,
+    asked: Option<&craft_theme_editor_ui::Outlined>,
     uses: &RoleUses,
     issue: Option<ColorToken>,
 ) -> Option<Legend> {
@@ -791,7 +791,7 @@ fn body(ui: &mut Ui, cx: &mut BodyCx<'_>, viewer: &mut Viewer) {
     viewer.themes.app_icon_actions.extend(app_icons);
     if let Some((token, shows)) = role_out {
         if shows {
-            show_uses = Some(craft_theme_editor::ShowUses::Role(token));
+            show_uses = Some(craft_theme_editor_ui::ShowUses::Role(token));
         } else {
             viewer.themes.selection.edit(|selected| selected.select(Selection::Role(token)));
             rerun_for_output(ui.ctx(), "the preview's menu selected a role the panels showed");

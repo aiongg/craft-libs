@@ -8,7 +8,7 @@ use super::preview::{PreviewModes, PreviewState};
 use super::state::{Preview, Viewer, Workspace};
 use craft_settings::Settings;
 use craft_theme::{Contrast, ThemeId};
-use craft_theme_editor::SessionKey;
+use craft_theme_editor_ui::SessionKey;
 use craft_ui::runtime::env::RootEnv;
 use craft_ui::shell::ScreenMode;
 use serde::{Deserialize, Serialize};

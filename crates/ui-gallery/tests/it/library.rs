@@ -2,7 +2,7 @@
 
 use craft_settings::{Location, OpenOptions, SettingsStore};
 use craft_theme::ThemeId;
-use craft_theme_editor::SessionKey;
+use craft_theme_editor_ui::SessionKey;
 use craft_theme_store::{Store, StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
 use craft_ui::shell::app::ShellApp;
 use craft_ui::testing::{MemoRun, app_fixture, last_frame_derived_builds, last_frame_memo_runs, trial};

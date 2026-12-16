@@ -4,7 +4,7 @@
 use super::appearance::{CONTRASTS, DENSITIES, TEXT_SIZES};
 use super::layout::PanelId;
 use super::state::{Preview, Workspace};
-use craft_theme_editor::SessionKey;
+use craft_theme_editor_ui::SessionKey;
 use craft_ui::contract::CommandSet;
 use craft_ui::runtime::commands::CommandRef;
 

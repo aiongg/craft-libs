@@ -1,6 +1,6 @@
 //! Nothing in a mock app's scene overlaps or cuts into a neighbour, and no heading or label shows twice.
 
-use craft_theme_editor::SuiteApp;
+use craft_theme_editor_ui::SuiteApp;
 use craft_ui::runtime::access::Role;
 use craft_ui::testing::{Fixture, trial};
 use craft_ui_gallery::mock_apps::{launcher, reader, ribbon};

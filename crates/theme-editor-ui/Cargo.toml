@@ -1,0 +1,53 @@
+[package]
+name = "craft-theme-editor-ui"
+description = "The theme editor's panels on egui, for the component gallery's Theme workspace: basics, token browser, token detail, problems list, app size overrides, and the dialogs of the document commands. Apps use craft-theme-editor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+autotests = false
+
+[lib]
+# Every test lives in the `it` integration binary, so `cargo test` builds the library once.
+test = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+harness = false
+required-features = ["suite"]
+
+[features]
+suite = ["screen-testing", "craft-ui/suite"]
+default = []
+# The panels' stories.
+screen-testing = ["craft-ui/testing"]
+
+[dependencies]
+craft-behavior = { workspace = true }
+# The seed wells and their picker.
+craft-color-ui = { workspace = true, features = ["ui"] }
+craft-host = { workspace = true }
+craft-theme = { workspace = true }
+craft-theme-editor = { workspace = true, features = ["drafts"] }
+craft-theme-store = { workspace = true }
+craft-tracked = { workspace = true }
+craft-ui = { workspace = true }
+egui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Agents in the open window (desktop): the control channel, the command layer and the agent folders' confinement.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+craft-automation = { workspace = true, features = ["ui"] }
+craft-mcp = { workspace = true }
+craft-theme-automation = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+craft-ui = { workspace = true, features = ["suite"] }
+tempfile = "3"
+
+[lints]
+workspace = true

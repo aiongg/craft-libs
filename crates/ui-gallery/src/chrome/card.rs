@@ -9,7 +9,7 @@ use crate::viewer::{CardState, Cells, DialogState};
 use craft_behavior::{ColumnWidth, IconId};
 use craft_i18n::Direction;
 use craft_theme::{Contrast, ControlSize, Mode, Size, ThemeDef, ThemeId};
-use craft_theme_editor::ThemeList;
+use craft_theme_editor_ui::ThemeList;
 use craft_ui::buttons::Button;
 use craft_ui::contract::Show as _;
 use craft_ui::contract::{

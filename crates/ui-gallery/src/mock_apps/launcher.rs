@@ -2,7 +2,7 @@
 //! the selected app's start page.
 
 use craft_theme::Variant;
-use craft_theme_editor::SuiteApp;
+use craft_theme_editor_ui::SuiteApp;
 use craft_ui::buttons::Button;
 use craft_ui::contract::{
     Bind, Gap, MemoProps, MemoView, Pad, PlainData, Props as _, Remember as _, Scroll, Show as _, ShowContainer as _, Tracked, bind_tracked,

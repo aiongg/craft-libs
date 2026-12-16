@@ -1,103 +1,33 @@
-//! The theme workspace: the editing sessions of themes and the panels that explain a theme and its appearance. The
-//! host holds one [`ThemeWorkspace`], opens a [`ThemeSession`] per document it shows (a built-in or library theme, or a
-//! theme file, [`SessionKey`]), sends the edits of its controls to the session, and shows the panels through
-//! [`ThemePanels`], which read the session and the pick and send the app layer they edit back out. [`ThemeDocuments`]
-//! runs the document commands ([`ThemeCommands`]).
+//! The theme editor's model: the editing sessions of themes and the document commands over them. The host holds one
+//! [`Sessions`] and opens a [`ThemeSession`] per document it shows (a built-in or library theme, or a theme file,
+//! [`SessionKey`]), sends the edits of its controls to the session, and runs the document commands ([`ThemeCommands`])
+//! through [`ThemeDocuments`], which asks its questions as data ([`DocumentDialog`]) for the host to show. The
+//! `drafts` feature keeps unsaved drafts across runs. The panels on egui are craft-theme-editor-ui.
 
 #![warn(missing_docs)]
 
-mod app_icon_sheet;
-mod app_icons;
-pub(crate) mod basics;
-mod changes;
-mod chip;
-pub mod code;
-mod commands;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod control;
 mod document;
-mod document_dialogs;
 #[cfg(feature = "drafts")]
 pub mod drafts;
-pub(crate) mod editing;
-mod file_commands;
-mod fix_contrast;
-mod icon_sheet;
-mod icons;
+mod editing;
 mod info;
-mod info_dialog;
-pub(crate) mod inspector;
-pub(crate) mod layer;
-mod library;
 mod listing;
 mod new_theme;
-mod new_theme_dialog;
-pub(crate) mod panel_editing;
-mod panels;
-pub(crate) mod problems;
-mod role_menu;
-mod roles;
-mod selection;
 mod session;
-mod shape_glyph;
-mod status;
-#[cfg(feature = "suite")]
-pub(crate) mod stories;
 mod stroke;
-mod stroke_dialog;
-mod subject;
-mod theme_select;
-mod uses;
-#[cfg(not(target_arch = "wasm32"))]
-mod window_host;
-mod words;
 
-pub use app_icons::{AppIconRefusal, AppIconsAction, AppIconsHost};
-pub use basics::{Basics, BasicsOutput};
-pub use changes::{Changes, ChangesOutput, CompanionRow, Since};
-pub use commands::WorkspaceCommands;
-#[cfg(not(target_arch = "wasm32"))]
-pub use control::AgentControl;
 pub use document::{
     ConflictChoice, ConflictDialog, DocumentCx, DocumentDialog, DocumentsOutput, InfoDialog, NameAnswer, NameDialog, NewThemeDialog, Place,
     SavesInFlight, StrokeDialog, THEME_EXTENSION, THEME_EXTENSIONS, ThemeCommands, ThemeDocuments, UnsavedDialog,
 };
-pub use document_dialogs::DocumentDialogs;
-pub use info::InfoAnswer;
-pub use info_dialog::info_answer;
 #[cfg(feature = "drafts")]
 pub use drafts::Drafts;
 pub use editing::{ReadOnly, Refusal};
-pub use file_commands::ThemeFileCommands;
-pub use icons::{IconRefusal, IconsAction, IconsHost};
-pub use inspector::{Before, Editing, IconsContext, Inspector, InspectorOutput, Resolved, Step, blocked_sources, resolve, roles_of};
-pub use layer::{AppLayerEditor, parse_sizes};
-pub use library::{DeleteAnswer, DeleteDialog, DialogOutcome, LibraryAction, LibraryHost, LibraryLevel, LibraryState, Unsaved};
+pub use info::InfoAnswer;
 pub use listing::{Held, ListedTheme, Synced, ThemeLibrary, ThemeList, ThemeOrigin};
 pub use new_theme::NewTheme;
-pub use new_theme_dialog::ThemeCard;
-pub use panels::{PanelsOutput, ThemePanel, ThemePanels};
-pub use problems::{Problems, ProblemsOutput};
-pub use role_menu::{RoleFacts, RoleMenu, copy as copy_role, role_rows, role_rows_with, show_menu};
-pub use roles::RolesPanel;
-pub use selection::{ContrastPair, IconSlot, Outlined, PickedPart, Selected, Selection, ShapeKey};
 pub use session::{
     Companion, CompanionEdit, CompanionFile, CompanionSource, Compound, EditRefused, SessionEdit, SessionKey, SessionStatus, Sessions, ThemeSession,
     ThemeSource,
 };
-pub use status::{StatusSummary, ThemeStatus};
 pub use stroke::{DEFAULT_STROKE_WIDTH, StrokeAnswer};
-pub use stroke_dialog::stroke_answer;
-pub use subject::{DraftLibrary, ModeExplained, SuiteApp, ThemeSubject, ThemeWorkspace, draft_library, explained, mode_views, mode_views_of};
-pub use theme_select::ThemeSelect;
-pub use uses::{PlaceCounts, RoleUses, ShowUses, Use, UseGroup, UsedBy, UsesSummary, highlighted_roles, traces_for};
-#[cfg(not(target_arch = "wasm32"))]
-pub use window_host::{Wake, WindowCx};
-
-/// The stories this crate registers for the integration binary.
-#[cfg(feature = "screen-testing")]
-pub mod testing {
-
-    #[cfg(feature = "suite")]
-    craft_ui::registry!();
-}

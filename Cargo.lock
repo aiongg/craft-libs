@@ -4664,26 +4664,43 @@ dependencies = [
 name = "craft-theme-editor"
 version = "0.1.0"
 dependencies = [
+ "craft-behavior",
+ "craft-host",
+ "craft-platform",
+ "craft-quit",
+ "craft-settings",
+ "craft-theme",
+ "craft-theme-editor",
+ "craft-theme-store",
+ "craft-tracked",
+ "craft-ui",
+ "craft-ui-macros",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "web-time",
+]
+
+[[package]]
+name = "craft-theme-editor-ui"
+version = "0.1.0"
+dependencies = [
  "craft-automation",
  "craft-behavior",
  "craft-color-ui",
  "craft-host",
  "craft-mcp",
- "craft-platform",
- "craft-quit",
- "craft-settings",
  "craft-theme",
  "craft-theme-automation",
+ "craft-theme-editor",
  "craft-theme-store",
  "craft-tracked",
  "craft-ui",
- "craft-ui-macros",
  "egui",
  "log",
  "serde",
  "serde_json",
  "tempfile",
- "web-time",
 ]
 
 [[package]]
@@ -4893,7 +4910,7 @@ dependencies = [
  "craft-text",
  "craft-theme",
  "craft-theme-automation",
- "craft-theme-editor",
+ "craft-theme-editor-ui",
  "craft-theme-store",
  "craft-timeline",
  "craft-ui",
