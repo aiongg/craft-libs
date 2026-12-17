@@ -1,15 +1,13 @@
-//! The bodies of the viewer's panels: the component tree, the target component's stories and facts, the inspector,
-//! and the theme workspace's tokens, problems, detail and app sizes. The dock draws each panel's tab and frame.
+//! The bodies of the viewer's panels: the component tree, the target component's stories and facts, and the inspector.
+//! The dock draws each panel's tab and frame.
 //!
 //! The tree, the stories and the properties are memoized views: each reads only its props, so it runs when a value it
-//! reads changes and otherwise adds its last run again. The theme panels are craft-theme-editor-ui's memoized views.
+//! reads changes and otherwise adds its last run again.
 
 use super::describe;
 use crate::viewer::{self, Browser, CardState, Catalog, ComponentInfo, PanelId, TreeKey, TreeRow, TreeRows};
 use craft_behavior::IconId;
 use craft_behavior::{Selection, keyed};
-use craft_theme_editor_ui::ThemePanel;
-
 use craft_ui::buttons::IconButton;
 use craft_ui::contract::{
     Bind, CollectionEvent, MemoProps, MemoView, Outbox, Props as _, RowAlign, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
@@ -272,21 +270,5 @@ fn properties_view(props: &mut PropertiesProps<'_>, ui: &mut Ui) {
     state.data.settle();
     if reset {
         state.reset();
-    }
-}
-
-/// The theme panel `panel` names; none for the other panels.
-pub(super) fn theme_panel(panel: &PanelId) -> Option<ThemePanel> {
-    match panel {
-        PanelId::Roles => Some(ThemePanel::Roles),
-        PanelId::Inspector => Some(ThemePanel::Inspector),
-        PanelId::Problems => Some(ThemePanel::Problems),
-        PanelId::AppSizes => Some(ThemePanel::AppSizes),
-        PanelId::Basics => Some(ThemePanel::Basics),
-        PanelId::Changes => Some(ThemePanel::Changes),
-        PanelId::Library => Some(ThemePanel::Library),
-        PanelId::Icons => Some(ThemePanel::Icons),
-        PanelId::AppIcons => Some(ThemePanel::AppIcons),
-        _ => None,
     }
 }

@@ -1,25 +1,15 @@
 //! Scene D (module and browse): its main parts show, a click selects a photo, and an idle frame runs no memoized view.
 
-use craft_settings::{Location, OpenOptions, SettingsStore};
 use craft_ui::runtime::access::Role;
-use craft_ui::testing::{Fixture, MemoRun, app_fixture, last_frame_memo_runs, trial};
-use craft_ui_gallery::chrome::{Gallery, Persisted};
-use craft_ui_gallery::viewer::{Catalog, GallerySettings, Preview};
+use craft_ui::testing::{Fixture, MemoRun, last_frame_memo_runs, trial};
+use craft_ui_gallery::mock_apps::browse;
 use egui::Vec2;
-use std::cell::RefCell;
-use std::rc::Rc;
 
-/// The gallery in the theme workspace showing the Browse scene.
-fn shown() -> (Rc<RefCell<Gallery>>, Fixture) {
-    let (mut store, report) = SettingsStore::<GallerySettings>::open_with(OpenOptions::new(Location::Memory));
-    let mut saved = store.get().clone();
-    saved.workspace = "theme".to_owned();
-    saved.preview = "browse".to_owned();
-    store.set(saved);
-    let gallery = Rc::new(RefCell::new(Gallery::new(Catalog::linked(), Persisted::new(store, &report), craft_theme_store::SuiteClient::memory())));
-    let mut fixture = app_fixture(Rc::clone(&gallery));
+/// The Browse scene, settled.
+fn shown() -> Fixture {
+    let mut fixture = Fixture::new(browse::show);
     fixture.room(Vec2::new(1600.0, 1000.0)).settle().idle(3);
-    (gallery, fixture)
+    fixture
 }
 
 /// The memoized views the last frame ran.
@@ -30,8 +20,7 @@ fn ran(fixture: &Fixture) -> Vec<String> {
 /// The module picker, the folders, the grid, the filmstrip, the sliders and the histogram show.
 #[trial]
 fn the_browse_scene_shows_its_parts() {
-    let (gallery, fixture) = shown();
-    assert_eq!(gallery.borrow().viewer().preview, Preview::Browse);
+    let fixture = shown();
     let names: Vec<String> =
         fixture.by_role(Role::BUTTON).into_iter().filter_map(|node| fixture.tree().name_of(node.node).map(str::to_owned)).collect();
     for module in ["Library", "Develop", "Slideshow"] {
@@ -46,7 +35,7 @@ fn the_browse_scene_shows_its_parts() {
 /// Clicking a photo selects it.
 #[trial]
 fn a_click_selects_a_photo() {
-    let (_gallery, mut fixture) = shown();
+    let mut fixture = shown();
     let selected = |fixture: &Fixture| {
         fixture
             .by_role(Role::LIST_ITEM)
@@ -72,7 +61,7 @@ fn a_click_selects_a_photo() {
 /// An idle frame runs no memoized view.
 #[trial]
 fn an_idle_frame_of_the_browse_scene_runs_no_memo_view() {
-    let (_gallery, mut fixture) = shown();
+    let mut fixture = shown();
     for _ in 0..64 {
         fixture.idle(1);
         if ran(&fixture).is_empty() && !fixture.repaint_requested() {
@@ -87,7 +76,7 @@ fn an_idle_frame_of_the_browse_scene_runs_no_memo_view() {
 /// The develop column's sections scroll above the footer: scrolled to its end, the last field stands over the Sync button.
 #[trial]
 fn the_develop_sections_scroll_above_the_footer() {
-    let (_, mut fixture) = shown();
+    let mut fixture = shown();
     let sync = fixture.by_label("Sync").expect("the footer's Sync button");
     let over = fixture.by_label("Exposure").expect("a slider of the column").center();
     fixture.frame(vec![egui::Event::PointerMoved(over)]).frame(vec![craft_ui::testing::pointer::wheel(-5000.0)]).settle();

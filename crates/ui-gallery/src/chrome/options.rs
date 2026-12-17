@@ -1,12 +1,10 @@
-//! The options bar of the gallery and developer workspaces: the theme and mode, the rarer appearance options in More, the
-//! workspace's own controls, and Reset layout and the workspace switch at the end.
+//! The options bar: the theme and mode, the rarer appearance options in More, the Variants menu, and Reset layout at
+//! the end.
 
 use crate::viewer::{
-    AccentAxis, CONTRASTS, DENSITIES, DIRECTIONS, GalleryCommands, MODES, MOTIONS, Preview, SCALES, SCENE_MODES, SETS, TEXT_SIZES, VariantAxis,
-    ViewCommands, Viewer, Workspace,
+    CONTRASTS, DENSITIES, DIRECTIONS, GalleryCommands, MODES, MOTIONS, SCALES, SETS, TEXT_SIZES, VariantAxis, Viewer, theme_entries,
 };
 use craft_behavior::{IconId, Value};
-use craft_theme_editor_ui::ThemeSelect as _;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::{IconButton, ToggleButton};
 use craft_ui::choice::Segmented;
@@ -17,9 +15,7 @@ use craft_ui::layout_components::{Row, Stack};
 use craft_ui::menu::Menu;
 use craft_ui::pickers::Select;
 use craft_ui::popover::Popover;
-use craft_ui::shell::ScreenMode;
 use egui::Ui;
-use std::num::NonZeroU8;
 
 /// A select over `entries` in a field with its caption.
 fn pick<T: Value>(ui: &mut Ui, caption: &'static str, value: &mut T, entries: &[Entry<T>]) {
@@ -71,35 +67,21 @@ fn variants_menu(ui: &mut Ui, shown: bool, has_target: bool) -> Option<VariantAx
     Menu::new("Variants").values().opened_by(&button.response, Trigger::Press).pick(ui, &entries).picked
 }
 
-/// The theme and mode, the More popover, the workspace's own controls, then Reset layout and the workspace switch.
+/// The theme and mode, the More popover, the Variants menu, then Reset layout.
 pub fn options_bar(ui: &mut Ui, viewer: &mut Viewer) {
-    let (modes, themes) = (MODES.entries(), viewer.theme_list.select_entries(&viewer.themes.sessions));
-    let document = viewer.shown().clone();
-    let (previews, workspaces) = (
-        ViewCommands::SCENES.map(|(command, preview)| Entry::new(preview, super::menus::label_of(command))),
-        [Entry::new(Workspace::Components, "Components"), Entry::new(Workspace::Theme, "Theme"), Entry::new(Workspace::Developer, "Developer")],
-    );
-    let apps: Vec<Entry<Option<craft_theme::AppId>>> = std::iter::once(Entry::new(None, "All apps"))
-        .chain(viewer.theme_apps().into_iter().map(|id| Entry::new(Some(id.clone()), id.display_name())))
-        .collect();
-    let accents = [Entry::new(AccentAxis::Own, "Theme's own"), Entry::new(AccentAxis::Sample, "Sample accent")];
-    let scene_modes = SCENE_MODES.map(|mode| Entry::new(mode, scene_mode_label(mode)));
+    let (modes, themes) = (MODES.entries(), theme_entries());
     let has_target = viewer.browser.target_story().is_some();
-    let workspace = viewer.workspace;
     let mut more = None;
-    let Viewer { env, more_open, variants, preview, scene_mode, workspace: shown, picked_theme, themes: theme_workspace, accent, .. } = viewer;
-    let bar = Bar::new("Appearance", BarKind::Options).trailing(|ui, _| {
-        IconButton::command(IconId::new("undo"), GalleryCommands::ResetLayout).show(ui);
-        choose(ui, "Workspace", shown, &workspaces);
-    });
-    // The developer workspace's controls are a second row: both rows fit the narrowest supported window whole.
-    let bar = if workspace == Workspace::Developer { bar.rows(NonZeroU8::new(2).expect("two rows")) } else { bar };
-    bar.show(ui, |ui, _| {
-        let mut common = |ui: &mut Ui| {
-            let mut theme = document.clone();
+    let Viewer { env, more_open, variants, .. } = viewer;
+    Bar::new("Appearance", BarKind::Options)
+        .trailing(|ui, _| {
+            IconButton::command(IconId::new("undo"), GalleryCommands::ResetLayout).show(ui);
+        })
+        .show(ui, |ui, _| {
+            let mut theme = env.theme_id().clone();
             pick(ui, "Theme", &mut theme, &themes);
-            if theme != document {
-                *picked_theme = Some(theme);
+            if theme != *env.theme_id() {
+                env.set_theme(theme);
             }
             choose(ui, "Mode", &mut env.mode, &modes);
             let button = IconButton::new(IconId::new("more")).label("More appearance settings").selected(*more_open).show(ui);
@@ -108,46 +90,14 @@ pub fn options_bar(ui: &mut Ui, viewer: &mut Viewer) {
             }
             more = Some(button);
             Divider::vertical().show(ui);
-        };
-        match workspace {
-            Workspace::Components => {
-                common(ui);
-                if let Some(axis) = variants_menu(ui, variants.is_some(), has_target) {
-                    *variants = Some(axis);
-                }
+            if let Some(axis) = variants_menu(ui, variants.is_some(), has_target) {
+                *variants = Some(axis);
             }
-            // The theme workspace shows no options bar.
-            Workspace::Theme => {}
-            Workspace::Developer => {
-                Row::new().show(ui, |ui, _| {
-                    common(ui);
-                });
-                Row::new().show(ui, |ui, _| {
-                    pick(ui, "Preview", preview, &previews);
-                    let mut app = (*theme_workspace.app).clone();
-                    pick(ui, "App", &mut app, &apps);
-                    preview.scope_to(&mut theme_workspace.app, app);
-                    pick(ui, "Accent", accent, &accents);
-                    if *preview == Preview::CanvasApp {
-                        Select::new("Shell mode", Bind::bound(&mut *scene_mode), &scene_modes).sizing(Sizing::Content).show(ui);
-                    }
-                    ToggleButton::command(ViewCommands::PreviewInEditor).show(ui);
-                });
-            }
-        }
-    });
+        });
     // The popover is a layer of its own: shown inside the bar it would take the bar's height.
     if let Some(more) = more {
         let mut open = viewer.more_open;
         Popover::new("More appearance settings", Bind::bound(&mut open)).opened_by(&more.response).show(ui, |ui, _| more_form(ui, viewer));
         viewer.more_open = open;
-    }
-}
-
-fn scene_mode_label(mode: ScreenMode) -> &'static str {
-    match mode {
-        ScreenMode::Focus => "Focus",
-        ScreenMode::Immersive => "Immersive",
-        _ => "Standard",
     }
 }

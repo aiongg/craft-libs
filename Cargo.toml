@@ -252,7 +252,6 @@ craft-theme = { path = "crates/theme" }
 craft-theme-automation = { path = "crates/theme-automation" }
 craft-theme-cli = { path = "crates/theme-cli" }
 craft-theme-editor = { path = "crates/theme-editor" }
-craft-theme-editor-ui = { path = "crates/theme-editor-ui" }
 craft-theme-store = { path = "crates/theme-store" }
 craft-tracked = { path = "crates/tracked" }
 craft-ui = { path = "crates/ui" }

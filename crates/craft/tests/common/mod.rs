@@ -14,7 +14,6 @@ pub const NOT_IN_FACADE: &[(&str, &str)] = &[
     ("plate-test", "a test harness: reference PDFs and PDF structure checks"),
     ("render-parity", "test support: compares two renders of a photo against a stated tolerance"),
     ("story-render", "a tool: renders a component's stories to PNG files offscreen"),
-    ("theme-editor-ui", "dev-only: the theme editor's panels on egui for the component gallery; apps use craft-theme-editor"),
     ("theme-cli", "a tool: the themecraft-cli command line for agents and scripts, and its MCP server"),
     ("testkit", "test support for the apps' own tests: source guards, deadlines and hostile-input runs"),
     ("ui-bench", "a tool: the release-mode benchmark of the UI library"),

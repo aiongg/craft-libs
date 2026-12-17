@@ -4,13 +4,12 @@ use craft_behavior::Axis;
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize, Workspace as Dock};
 use craft_settings::{Location, OpenOptions, SettingsStore};
 use craft_ui::runtime::access::Role;
-use craft_ui::testing::{Fixture, MemoRun, app_fixture, input, last_frame_memo_runs, pointer, trial};
+use craft_ui::shell::app::ShellApp;
+use craft_ui::testing::{Fixture, MemoRun, input, last_frame_memo_runs, pointer, trial};
 use craft_ui_gallery::chrome::{Gallery, Persisted};
-use craft_ui_gallery::viewer::{Catalog, GallerySettings, PanelId, default_components, save_layout};
+use craft_ui_gallery::viewer::{Catalog, GallerySettings, PanelId, default_layout, save_layout};
 use egui::{Event, Vec2};
-use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 /// The panel bodies by their props types.
 const PANELS: [(&str, &str); 6] = [
@@ -22,14 +21,14 @@ const PANELS: [(&str, &str); 6] = [
     ("::ComponentTabProps<", "Component tab"),
 ];
 
-/// The components workspace with the tree, the Overview, and the stories, properties and inspector each in a group of
+/// The layout with the tree, the Overview, and the stories, properties and inspector each in a group of
 /// its own, so all their bodies show at once.
 fn side_by_side() -> Dock<PanelId> {
     let tree = Column::new(vec![Group::new(vec![PanelId::Components], 0)]).with_width(220.0);
     let side = Column::new(vec![
         Group::new(vec![PanelId::Stories], 0),
         Group::new(vec![PanelId::Properties], 0),
-        Group::new(vec![PanelId::Inspect, PanelId::Roles], 0),
+        Group::new(vec![PanelId::Inspect], 0),
     ]);
     let half = SplitSize::Ratio(0.5);
     let centre = Node::split(Axis::X, half, Node::tabs(vec![PanelId::Overview], 0), Node::dock(DockEdge::End, vec![side]));
@@ -41,7 +40,6 @@ fn side_by_side() -> Dock<PanelId> {
 fn fixture(filter: &str, selected: &str, dock: &Dock<PanelId>) -> Fixture {
     let (mut store, report) = SettingsStore::<GallerySettings>::open_with(OpenOptions::new(Location::Memory));
     let mut settings = store.get().clone();
-    settings.workspace = "components".to_owned();
     settings.level = "Controls".to_owned();
     settings.filter = filter.to_owned();
     settings.dock = save_layout(dock);
@@ -52,8 +50,8 @@ fn fixture(filter: &str, selected: &str, dock: &Dock<PanelId>) -> Fixture {
         .map(|component| component.type_name.to_owned())
         .unwrap_or_default();
     store.set(settings);
-    let gallery = Gallery::new(Catalog::linked(), Persisted::new(store, &report), craft_theme_store::SuiteClient::memory());
-    let mut fixture = app_fixture(Rc::new(RefCell::new(gallery)));
+    let mut gallery = Gallery::new(Catalog::linked(), Persisted::new(store, &report));
+    let mut fixture = Fixture::new(move |ui| gallery.ui(ui));
     fixture.room(Vec2::new(1400.0, 900.0)).settle().idle(3);
     fixture
 }
@@ -139,7 +137,7 @@ fn a_selection_change_runs_only_the_panels_that_read_it() {
 /// frame of the edit: the Overview's other cards replay, and no other panel body runs.
 #[trial]
 fn a_story_value_edit_runs_properties_and_its_card() {
-    let mut fixture = fixture("Checkbox", "Checkbox", &default_components());
+    let mut fixture = fixture("Checkbox", "Checkbox", &default_layout());
     // The rightmost checkbox is an editor in Properties, at the end edge.
     let editor =
         fixture.by_role(Role::CHECK_BOX).into_iter().max_by(|a, b| a.center().x.total_cmp(&b.center().x)).expect("a checkbox in Properties").center();
