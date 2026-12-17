@@ -315,6 +315,10 @@ fn pack_row(change: &PackChange) -> CompanionRow {
     let width = |width: &Option<f32>| width.map_or_else(|| "as drawn".to_owned(), |width| format!("{width}"));
     let drawing = |svg: &Option<Arc<str>>| if svg.is_some() { "pack drawing" } else { "fallback" }.to_owned();
     let (words, saved, draft) = match change {
+        PackChange::Base { saved, draft } => {
+            let set = |id: &Option<craft_theme::IconPackId>| id.as_ref().map_or_else(|| "default".to_owned(), |id| id.as_str().to_owned());
+            ("Icon set behind the pack".to_owned(), set(saved), set(draft))
+        }
         PackChange::StrokeWidth { saved, draft } => ("Icon stroke width".to_owned(), width(saved), width(draft)),
         PackChange::Icon { name, saved, draft } => {
             let draft = if saved.is_some() && draft.is_some() { "new drawing".to_owned() } else { drawing(draft) };
