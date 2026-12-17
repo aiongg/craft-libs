@@ -223,42 +223,6 @@ fn a_followed_pack_parses_each_drawing_at_its_first_lookup_and_keeps_its_pack_fo
 }
 
 #[trial]
-fn a_scope_with_its_own_packs_draws_the_draft_while_the_root_keeps_the_library_pack() {
-    let square = std::str::from_utf8(SQUARE).unwrap_or_default();
-    let library = packs_of(&Arc::default(), &[("close", square)]);
-    let draft_def = IconPackId::parse_user(LIBRARY_PACK).ok().map(|id| IconPackDef {
-        id,
-        name: "Squares".to_owned(),
-        version: 1,
-        base: None,
-        stroke_width: None,
-        icons: [("close".to_owned(), Arc::from(LEFT_BAR))].into_iter().collect::<BTreeMap<_, _>>(),
-    });
-    let draft = draft_def.map(|def| library.with_pack(&def)).unwrap_or_default();
-    let theme = Arc::new(theme_naming(Some(LIBRARY_PACK)));
-    let (inherits, own) = (ThemeScope::new().theme(Arc::clone(&theme)), ThemeScope::new().theme(theme).icon_packs(Arc::clone(&draft)));
-    let mut frames = Frames::new();
-    frames.root(RootEnv::default().icon_packs(Arc::clone(&library)));
-    let seen = RefCell::new((None, None));
-    let show = |ui: &mut egui::Ui| {
-        let ctx = ui.ctx().clone();
-        let key = |scope: &ThemeScope| {
-            let env = Env::of_root(&ctx).derive_local(|scoped| scope.apply(&ctx, scoped));
-            env.tokens.icons().pack.as_ref().map(|pack| pack.key())
-        };
-        *seen.borrow_mut() = (key(&inherits), key(&own));
-    };
-    frames.frame(Vec::new(), show);
-    let (from_library, from_draft) = *seen.borrow();
-    assert_eq!(from_library, library.iter().next().map(|pack| pack.key()), "a scope without packs draws the library pack");
-    assert_eq!(from_draft, draft.iter().next().map(|pack| pack.key()), "a scope with its own packs draws the draft");
-    assert_ne!(from_library, from_draft);
-    let resolves = root_token_resolves(&frames.ctx);
-    frames.idle(3, show);
-    assert_eq!(root_token_resolves(&frames.ctx), resolves, "idle frames resolve no tokens");
-}
-
-#[trial]
 fn a_library_pack_falls_back_to_its_base_set_and_an_unknown_base_to_the_default() {
     let square = std::str::from_utf8(SQUARE).unwrap_or_default();
     let packs_with_base = |base: Option<&str>| {

@@ -51,11 +51,6 @@ impl<'a> EnvView<'a> {
         self.scoped.facts_of(id)
     }
 
-    /// The look state a preview forces on the components of this scope (`forced_state`).
-    pub fn forced(&self) -> Option<crate::runtime::env::Forced> {
-        self.scoped.forced
-    }
-
     /// How wheel takers in this scope take the wheel.
     pub fn wheel(&self) -> super::WheelScope {
         self.scoped.wheel

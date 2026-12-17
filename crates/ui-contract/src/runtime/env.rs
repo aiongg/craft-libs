@@ -48,7 +48,7 @@ mod view;
 pub use app_values::{AppValues, EnvValue, StyleValue};
 pub use craft_platform::appearance::SystemReader;
 use host_words::{host_dates, host_format, host_words};
-pub use overrides::{Forced, Overrides, ThemeScope, WheelScope, WordsOverride, forced_state, in_room, with_env};
+pub use overrides::{Overrides, ThemeScope, WheelScope, WordsOverride, in_room, with_env};
 pub use root::{ResolvedRoot, RootEnv};
 pub use scrub::ScrubDrags;
 pub use system::{SystemState, system_appearance, system_text_scale};
@@ -245,8 +245,6 @@ pub struct Scoped {
     pub wheel: WheelScope,
     /// The visible area of the innermost `WheelScope::Bar` scope, where its focused text fields take the wheel.
     pub wheel_area: Option<egui::Rect>,
-    /// The look state a preview forces on the components inside (`forced_state`).
-    pub(crate) forced: Option<Forced>,
     /// The flow direction: layout order, arrow keys and roving. A container whose axis keeps its order
     /// (`Props::ltr_axis`) sets it to left to right for what is inside. A layer opened from inside starts at
     /// `text_direction`.
@@ -824,7 +822,7 @@ impl Scoped {
         *self.scope_key.get_or_init(|| {
             use crate::contract::{MemoKey, MemoProps as _};
             let mut key = MemoKey::of_view(ctx);
-            key.feed_hash(&(self.enabled, self.read_only, self.size, self.glyphs, self.ink, self.surface, self.wheel, self.forced));
+            key.feed_hash(&(self.enabled, self.read_only, self.size, self.glyphs, self.ink, self.surface, self.wheel));
             // The area a bar scope gives its fields (`wheel_area`): a view under a bar that shrinks runs, so its fields take
             // the wheel only over what shows now.
             key.feed_hash(&self.wheel_area.map(|area| [area.min.x, area.min.y, area.max.x, area.max.y].map(f32::to_bits)));
@@ -1019,7 +1017,6 @@ impl Env {
                 read_only: false,
                 wheel: WheelScope::Plain,
                 wheel_area: None,
-                forced: None,
                 direction: root.direction,
                 text_direction: root.direction,
                 ids_stable: true,
