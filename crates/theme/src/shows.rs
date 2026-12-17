@@ -40,7 +40,7 @@ pub fn where_it_shows(token: ColorToken) -> &'static str {
         T::LineGrip => "dock grip dots",
         T::LineFocus => "keyboard focus ring",
         T::LineFocusWeak => "quiet outline of a linked view",
-        T::LineFocusPick => "edge of a field the pointer focused",
+        T::LineFocusPick => "edge of a pointer-focused field",
         T::AccentSolid => "check marks and slider fills",
         T::AccentHover => "accent fills under the pointer",
         T::AccentPressed => "accent fills while pressed",
