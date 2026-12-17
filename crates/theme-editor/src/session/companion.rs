@@ -102,6 +102,7 @@ impl CompanionFile {
     }
 
     /// The file text `bytes` read as `companion`.
+    #[cfg(feature = "drafts")]
     pub(crate) fn parse(companion: Companion, bytes: &[u8]) -> Result<CompanionFile, FormatErrors> {
         match companion {
             Companion::IconPack => icon_pack::parse(bytes).map(CompanionFile::IconPack),
@@ -179,6 +180,7 @@ pub(super) trait Kind: Sized {
     fn library<'a>(snapshot: &'a Snapshot, id: &Self::Id) -> Option<LibraryCopy<'a, Self::Def>>;
     fn parse(bytes: &[u8]) -> Result<Self::File, FormatErrors>;
     fn wrap(file: Self::File) -> CompanionFile;
+    #[cfg(feature = "drafts")]
     fn unwrap(file: CompanionFile) -> Option<Self::File>;
     fn of(session: &ThemeSession) -> &Drafted<Self>;
     fn of_mut(session: &mut ThemeSession) -> &mut Drafted<Self>;
@@ -257,6 +259,7 @@ impl Kind for PackKind {
     fn wrap(file: IconPackFile) -> CompanionFile {
         CompanionFile::IconPack(file)
     }
+    #[cfg(feature = "drafts")]
     fn unwrap(file: CompanionFile) -> Option<IconPackFile> {
         match file {
             CompanionFile::IconPack(file) => Some(file),
@@ -339,6 +342,7 @@ impl Kind for SetKind {
     fn wrap(file: AppIconSetFile) -> CompanionFile {
         CompanionFile::AppIcons(file)
     }
+    #[cfg(feature = "drafts")]
     fn unwrap(file: CompanionFile) -> Option<AppIconSetFile> {
         match file {
             CompanionFile::AppIcons(file) => Some(file),
@@ -555,6 +559,7 @@ impl<K: Kind> Drafted<K> {
 
     /// The draft, while it has changes, as a draft record keeps it: its base's file, where that comes from, and the
     /// draft as a file with the base's unknown keys.
+    #[cfg(feature = "drafts")]
     pub(super) fn record(&self) -> Option<(CompanionFile, CompanionSource, CompanionFile)> {
         if !self.is_dirty() {
             return None;
@@ -564,6 +569,7 @@ impl<K: Kind> Drafted<K> {
     }
 
     /// Holds `base`, from `source`, as the saved value of its companion, and gives back the draft `draft` carries.
+    #[cfg(feature = "drafts")]
     pub(super) fn restore(&mut self, base: CompanionFile, source: CompanionSource, draft: CompanionFile) -> Option<Arc<K::Def>> {
         let (base, draft) = (K::unwrap(base)?, K::unwrap(draft)?);
         let draft = K::def(&draft).clone();

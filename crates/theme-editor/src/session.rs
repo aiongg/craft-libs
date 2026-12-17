@@ -357,6 +357,7 @@ impl ThemeSession {
     /// An editable session from `source` (a library theme or a theme file) whose draft `draft` an earlier run left
     /// over `file`, with the drafts of the companions it names that had changes over their saved versions: the drafts
     /// are one undo step over the saved versions.
+    #[cfg(feature = "drafts")]
     pub(crate) fn restored(file: ThemeFile, source: ThemeSource, draft: ThemeDef, companions: Vec<RestoredCompanion>) -> Option<Self> {
         let theme = Arc::new(file.theme.clone());
         let mut session = ThemeSession::new(source, Some(file), theme);
@@ -819,12 +820,14 @@ impl ThemeSession {
     }
 
     /// The saved theme as theme file text, with the unknown keys of its file.
+    #[cfg(feature = "drafts")]
     pub(crate) fn saved_file(&self) -> Result<String, FormatErrors> {
         format::write(&self.base_file()?)
     }
 
     /// The companion `companion` the draft names, with changes or no file yet, as the draft record keeps it: its saved
     /// version's file, where that comes from, and the draft as a file. None while its draft has no changes.
+    #[cfg(feature = "drafts")]
     pub(crate) fn companion_record(&self, companion: Companion) -> Option<(CompanionFile, CompanionSource, CompanionFile)> {
         match companion {
             Companion::IconPack => self.packs.record(),
@@ -846,6 +849,7 @@ impl ThemeSession {
 
 /// A companion's draft a draft record restores: its saved version's file, where that comes from, and the draft as a
 /// file.
+#[cfg(feature = "drafts")]
 pub(crate) struct RestoredCompanion {
     pub(crate) base: CompanionFile,
     pub(crate) source: CompanionSource,
