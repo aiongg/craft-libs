@@ -138,11 +138,11 @@ fn an_imported_theme_lands_in_the_draft() {
     assert!(list.contains_rect(after), "the picked row is scrolled into view");
 }
 
-// The group's rows and the app's own row after them place their labels together at every width: beside the page's
-// one label column where the widest least control fits beside it, else every label over its control. No row runs
-// into the next, and the theme list shortens its mode tags to the sun and moon icons where its names would get narrower than their least.
+// The group's rows and the app's own row after them share the page's one label column: each control sits beside it
+// where it fits there, else under its own label at the row's start; at the narrow widths only the theme list's least
+// is too wide. No row runs into the next, and the theme list shortens its mode tags to the sun and moon icons where its names would get narrower than their least.
 #[trial]
-fn the_rows_place_their_labels_together_and_never_overlap() {
+fn the_rows_share_one_label_column_and_never_overlap() {
     // Each row's caption and its control; Apply to's control starts with its first segment.
     let rows = [
         ("Apply to", "PhotoCraft"),
@@ -159,7 +159,7 @@ fn the_rows_place_their_labels_together_and_never_overlap() {
     let view = client.app_view(&photocraft());
     let draft = RefCell::new(AppearanceDraft::default());
     let mut fixture = Fixture::new(move |ui| page(ui, &view, &draft));
-    // (room, labels over their controls, short mode tags)
+    // (room, the theme list under its label, short mode tags)
     for (room, stacked, short) in [(800.0, false, false), (440.0, false, false), (260.0, true, false), (220.0, true, true)] {
         fixture.room(Vec2::new(room, 2000.0)).settle();
         let texts = fixture.texts();
@@ -167,13 +167,17 @@ fn the_rows_place_their_labels_together_and_never_overlap() {
         let control = |name: &str| fixture.by_label(name).unwrap_or_else(|| panic!("{name} is shown")).rect;
         let placed: Vec<_> = rows.iter().map(|(label, name)| (caption(label), control(name))).collect();
         for ((label, _), (caption, control)) in rows.iter().zip(&placed) {
-            match stacked {
-                true => assert!(control.top() >= caption.bottom() - 0.5, "at {room} {label}'s control shows under it: {caption:?} {control:?}"),
+            match stacked && *label == "Theme" {
+                true => assert!(
+                    control.top() >= caption.bottom() - 0.5 && (control.left() - caption.left()).abs() < 0.5,
+                    "at {room} {label}'s control shows under it, at the row's start: {caption:?} {control:?}"
+                ),
                 false => assert!(control.left() > caption.right(), "at {room} {label}'s control sits beside it: {caption:?} {control:?}"),
             }
         }
-        let lefts: Vec<f32> = placed.iter().map(|(_, control)| control.left()).collect();
-        assert!(lefts.iter().all(|left| (left - lefts[0]).abs() < 0.5), "at {room} the controls share one edge: {lefts:?}");
+        let beside: Vec<f32> =
+            rows.iter().zip(&placed).filter(|((label, _), _)| !stacked || *label != "Theme").map(|(_, (_, control))| control.left()).collect();
+        assert!(beside.iter().all(|left| (left - beside[0]).abs() < 0.5), "at {room} the controls beside the column share one edge: {beside:?}");
         // Import Theme… and its hint come between the list and Size.
         let import = control("Import Theme…");
         let order = [placed[1].1, placed[2].1, import, placed[3].1, placed[4].1, placed[5].1, placed[6].1, placed[7].1];

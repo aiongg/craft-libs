@@ -1,5 +1,6 @@
-//! A group whose label column is too wide for its room puts every row's control under its label: the rows measured
-//! before the widest label take the stacked height too, and so does a row whose own control would fit beside it.
+//! A row whose control cannot sit beside its group's label column puts the control under its label; the other rows
+//! decide from their own controls. Where the column alone is too wide for the room every row stacks, and the rows
+//! measured before the widest label take the stacked height too.
 
 use super::kit::Wide;
 use craft_theme::Size;
@@ -60,9 +61,10 @@ fn every_row_of_a_group_that_stacks_takes_the_stacked_height() {
 }
 
 /// The first row's control shrinks to a few points; the second row's three buttons cannot sit beside the column in a
-/// narrow room. There the whole group stacks, the first row with it; in a wide room both sit beside one column.
+/// narrow room. There only the second row stacks and the first keeps its control beside its label; in a wide room
+/// both sit beside one column.
 #[trial]
-fn a_group_that_stacks_stacks_every_row_whatever_its_controls_least() {
+fn only_the_row_whose_control_cannot_sit_beside_the_column_stacks() {
     let wide = Rc::new(Cell::new(Rect::NOTHING));
     let held = Rc::clone(&wide);
     let mut fixture = Fixture::new(move |ui| {
@@ -80,16 +82,18 @@ fn a_group_that_stacks_stacks_every_row_whatever_its_controls_least() {
     for (room, stacked) in [(200.0, true), (600.0, false)] {
         fixture.room(Vec2::new(room, 400.0));
         fixture.settle();
-        let rows = [(caption(&fixture, "Width"), wide.get()), (caption(&fixture, "Actions"), control(&fixture, "Alpha"))];
-        for (label, field) in rows {
-            match stacked {
-                true => assert!(
-                    label.max.y <= field.min.y + SLACK && (field.left() - label.left()).abs() <= SLACK,
-                    "at {room} the control shows under its label, at the row's start: {label:?} {field:?}"
-                ),
-                false => assert!(field.left() > label.right(), "at {room} the control sits beside its label: {label:?} {field:?}"),
-            }
+        let (label, field) = (caption(&fixture, "Width"), wide.get());
+        assert!(field.left() > label.right(), "at {room} the shrinking control sits beside its label: {label:?} {field:?}");
+        let (label, field) = (caption(&fixture, "Actions"), control(&fixture, "Alpha"));
+        match stacked {
+            true => assert!(
+                label.max.y <= field.min.y + SLACK && (field.left() - label.left()).abs() <= SLACK,
+                "at {room} the buttons show under their label, at the row's start: {label:?} {field:?}"
+            ),
+            false => assert!(
+                field.left() > label.right() && (field.left() - wide.get().left()).abs() <= SLACK,
+                "at {room} the buttons sit beside their label, on the column's edge: {label:?} {field:?}"
+            ),
         }
-        assert!((rows[0].1.left() - rows[1].1.left()).abs() <= SLACK, "at {room} the controls share one edge: {rows:?}");
     }
 }
