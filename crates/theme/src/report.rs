@@ -1,5 +1,5 @@
 //! The contrast sweep over every appearance of a theme, shared by the `craft-theme` CLI and the
-//! Theme workspace's Problems panel; the failing pairs of a theme's modes grouped by pair ([`issue_groups`]), and the
+//! theme editors; the failing pairs of a theme's modes grouped by pair ([`issue_groups`]), and the
 //! nearest passing colour for each failing foreground ([`fixes`], [`counted_fixes`], [`fix_edits`]).
 
 use crate::code::mode_code;

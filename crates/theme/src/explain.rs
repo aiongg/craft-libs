@@ -1,5 +1,5 @@
 //! Why each colour has its value: the steps of [`resolve`] for one theme and appearance, with
-//! every contrast pair the rules measure. The gallery's token browser shows them.
+//! every contrast pair the rules measure.
 
 use std::collections::BTreeMap;
 

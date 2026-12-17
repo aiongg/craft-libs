@@ -2,7 +2,7 @@
 //! [`Sessions`] and opens a [`ThemeSession`] per document it shows (a built-in or library theme, or a theme file,
 //! [`SessionKey`]), sends the edits of its controls to the session, and runs the document commands ([`ThemeCommands`])
 //! through [`ThemeDocuments`], which asks its questions as data ([`DocumentDialog`]) for the host to show. The
-//! `drafts` feature keeps unsaved drafts across runs. The panels on egui are craft-theme-editor-ui.
+//! `drafts` feature keeps unsaved drafts across runs.
 
 #![warn(missing_docs)]
 

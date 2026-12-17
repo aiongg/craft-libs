@@ -576,28 +576,21 @@ through craft-settings' `Items` (the layer app settings use too). The value is t
 
 ## Editing themes in ThemeCraft
 
-ThemeCraft is the gallery's Theme workspace, built on `craft-theme-editor` (see its README). The theme file is the
-document: each open file has one editing session with a draft, one undo history and a saved state. For the
-user's view of the editor see [ThemeCraft help](themecraft-help.md).
+ThemeCraft, the theme editor, is a window of its own (storytold/themecraft), built on `craft-theme-editor` (see its
+README). The theme file is the document: each open file has one editing session with a draft, one undo history and a
+saved state.
 
 ### Documents
 
 A session's source is a built-in theme (read-only), a library theme, or a File: a theme file outside the library,
 keyed by its path. Open picks a file; one inside the library folder opens as the library theme of that name, any other
-as a File session. A File may carry a library theme's id and stays a document of its own. The Library panel lists
-the built-ins, the library and the open Files, and each open document has a tab; the settings keep the shown File as `theme_file`, and a file that
-is missing at the next start gives a note and the default theme.
-
-Each open document has a tab over the Preview, in the order the user gives them by dragging; the settings keep the
-list as `open`. Opening or creating a document adds its tab, a click shows it, and its × closes it as Close does. A
-closed shown document is replaced by the tab after it, else the one before, else the default theme.
+as a File session. A File may carry a library theme's id and stays a document of its own.
 
 | Command (File menu) | Shortcut | Does |
 |---|---|---|
-| New Theme… | Cmd+N | Opens the New Document dialog (Built-in and Library categories); the new theme is a library theme from the chosen theme, under a name the user gives |
-| Open… | Cmd+O | Opens a theme file (`.crafttheme`, or `.json` from earlier exports) as above. A theme file dropped on the window, a file argument at launch, and a Finder open, Open With or Dock drop on macOS open the same way |
-| Open Recent | | The last 10 documents; Clear Menu empties the list |
-| Close | Cmd+W | Closes the session and its tab; with changes it asks Save, Don't Save or Cancel |
+| New Theme… | Cmd+N | Asks for a theme to start from (built-in or library) and a name; the new theme is a library theme |
+| Open… | Cmd+O | Opens a theme file (`.crafttheme`, or `.json` from earlier exports) as above |
+| Close | Cmd+W | Closes the session; with changes it asks Save, Don't Save or Cancel |
 | Save | Cmd+S | Writes the draft with `version` one above the saved one |
 | Save As… | Cmd+Shift+S | Writes the draft as a new theme, in the library or a file; the new theme is shown and the old session returns to its saved state |
 | Save a Copy… | Cmd+Alt+S | Writes the saved theme as a new theme; the open session keeps its draft |
@@ -615,7 +608,7 @@ apply; Save is enabled for an editable, changed document.
 Save of a library theme goes through the store (`save_theme` against the stamp the session loaded). Save of a File
 session checks the file's metadata against the session's stamp and then writes it. A changed stamp opens a question:
 Reload takes the file on disk and drops the draft and history, Overwrite writes the draft anyway, Save As… saves it
-elsewhere, Cancel leaves everything. The buttons follow the platform's footer order. A successful Save sets
+elsewhere, Cancel leaves everything. A successful Save sets
 `session.saved` and discards the draft record.
 
 ### Drafts
@@ -626,125 +619,15 @@ theme file text, and the base and draft of each companion with changes. Native b
 app's recovery folder; the web build keeps them in one browser storage item (2 MiB). Save and Reload discard the
 record.
 
-### The window
+### Using a theme in apps
 
-| Part | What it holds |
-|---|---|
-| Menu bar | File, Edit, View, Theme, Window, Help. Native on macOS, in the title bar elsewhere; both read one model and one set of command states |
-| Panels | Basics, Roles, Inspector, Issues, Changes, Icons, App icons, Library, and the Preview in the centre. Window › each panel shows it; Window › Reset Panels restores the layout |
-| Context bar | Over the preview: Scene, Mode (Light, Dark, Side by Side), Contrast, Density, Scope, and the toggles Pick Tool, Before and After, Show Uses, Highlight Changes, Preview Current Theme in ThemeCraft; while Show Uses outlines something, a legend with the colour, its code, the place count and a × to clear |
-| Status bar | The theme's base, the changes since saved, the contrast issues, the scope and the mode; each item opens its panel |
+A theme becomes the choice of all apps or of one app, for every mode the theme has: all apps writes the suite's light
+and dark slots in `selection.json` and clears the same slots from each app's own choice; an app writes only that app's
+entry. Built-in themes work the same, so a user can go back to one. The suite app list is `craft_theme::suite_apps`.
 
-A panel is a `ThemePanel` (`panels.rs`); the gallery's `PanelId` names its tab. App sizes is a further panel of the
-Developer workspace.
-
-| Panel | `ThemePanel` | Shows |
-|---|---|---|
-| Basics | `Basics` | The six seeds with their scales, the shape fields and the read-only sizes |
-| Roles | `Roles` | Every colour role as a tree of families: a swatch for each mode, the short code of its source, and the link or broken-link icon |
-| Inspector | `Inspector` | The selection's view, with back and forward through the selection history |
-| Issues | `Problems` | The contrast pairs the theme falls short on, Show (an eye button) and Fix Contrast… |
-| Changes | `Changes` | Every difference between two versions of the theme and its companions, each with a Revert |
-| Icons | `Icons` | The icon pack's coverage, stroke width and a searchable grid of icons |
-| App icons | `AppIcons` | Each app's icon: source drawing and the small sizes |
-| Library | `Library` | The suite library's themes, icon packs and app-icon sets |
-
-### Notation
-
-Panels show short codes, not sentences: `neutral-6` (a seed's scale step), `accent.solid` or `surface.panel` (a role),
-`#3A3A3A` (an overridden colour), `artcraft` after the base icon (the base theme). A link icon on a role means it follows its source; a
-broken-link icon means it is an override. Tooltips carry the rest. `code.rs` formats every source code, so each panel
-writes one the same way. Edit › Copy Code copies the selected value's code.
-
-### Selection and the Inspector
-
-One `Selection` is shared by every panel. Clicking a row, a swatch, a part of the preview (with the pick tool) or an
-Issues row sets it; the Inspector shows the view of its kind.
-
-| Selection | Inspector view (`inspector/`) | Shows |
-|---|---|---|
-| `Role` | `role.rs` | Its value and source in each mode, the chain it follows, the contrast pairs it is in, Used by |
-| `Seed` | `seed.rs` | Its colour in each mode, the scale it makes, the roles it drives, which of them an edit moved, Used by |
-| `Part` | `part.rs` | The elements under a pick, their states, one colour row per slot with the role it takes. Read-only: change a part's look through its roles |
-| `Shape` | `shape.rs` | The field's control with the value in force, the changed mark and ↺, the density presets it falls back to and the value of the theme it is based on |
-| `Icon`, `AppIcon` | `icon.rs`, `app_icon.rs` | The samples, Replace… (also a drop target) and ↺ |
-| `Size` | `inspector.rs` | The size's value, where it is set and its range |
-| `Issue`, `None` | | An issue shows the role view of its foreground role; `None` shows nothing |
-
-### Pick tool, Used by and highlighting
-
-The pick tool (Theme › Pick Tool, `I`) selects the part of the preview under the pointer. The preview's regions record
-which role each style slot takes (`StyleTrace`, with sentinel tokens that do not depend on the theme's values), so
-`RoleUses` (`uses.rs`) knows the places of every role without a value edit changing them. Each record also notes the
-state its component is drawn in (`Drawn`: disabled, its flags, pressed while open; not the pointer's hover or press),
-and only the slots a component paints in that state (`StyleTrace::shown`) make it a place. A plain style colour painted
-only in some state says so with `#[style(shown = "selected")]`; the focus ring counts only while focus is visible. The
-Used by section of a role lists its places by component, slot and state, and the states nothing is drawn in now.
-Show Uses (`Cmd+Shift+H`) outlines those places, or one Used by row's, and the context bar's legend names them. An
-Issues row's Show outlines the places of its pair.
-
-### Scope
-
-An edit writes to the scope (`Scope`: an app or all apps, and standard or high contrast). All Apps writes the theme's
-values, which every app shows; one app writes that app's section. Theme › Scope picks it, Theme › Remove App Values
-deletes the section's values. Scope lists every suite app (`craft_theme::suite_apps`, the one list the Scope menu, Use in and the App icons panel read), whether or not the theme has a section for it; the first edit under an app adds its section. Theme › Use in ▸ All Apps, or one app, makes the shown theme the choice of all apps or of that app, for every mode the theme has: All Apps writes the suite's light and dark slots and clears the same slots from each app's own choice; an app writes only that app's entry in `selection.json`. Built-in themes work the same, so a user can go back to one. The Library rows offer the same menu from their More button. Use in turns Show in apps on for a library theme. Agents: `themeWorkspace.use {theme, app?, mode?}`, which also writes one mode.
-
-**Show in apps.** Each library theme has a Show in apps / Hide in apps state (`shown` in `selection.json`), set with the eye icon on its Library row. Only shown themes, and the themes in use, appear in the apps' Appearance menus and pages; built-ins are always shown. A copy starts hidden. Hiding or deleting a theme that the suite or an app uses is refused with the store's reason, shown under the row. A row also lists who uses the theme (All, an app's name, or a count).
-
-The mode link (`ModeLink`, the sun and moon icons joined) makes an edit write every mode or only the mode shown. Theme › Variants sets Light
-and Dark, Light Only or Dark Only.
-
-### Issues and Fix Contrast
-
-The Issues panel lists the contrast pairs the draft fails for the shown appearance, current as soon as the draft is.
-Fix Contrast… (`fix_contrast.rs`) lists, for each failing pair, the nearest passing colour for the foreground in each
-mode it fails in, with a check box each; applying the checked rows is one undo step. Copy Report copies the list.
-
-### Changes and comparing
-
-Changes lists the differences since saved or since base (`Since::Saved`, `Since::Base`; the base is the theme named by
-`based_on`), with a Revert for each row and Revert All. Since base leaves out the theme's own name, author and description, and Revert All there, like Theme › Revert All to Base, is one undo step. Highlight Changes (`Cmd+Alt+H`, enabled when the draft has changes) outlines the places in the
-preview that the changes touch. In the preview, View › Before and After (`\`) and Compare with Base (`Shift+\`) show
-the earlier version while the key is held, and Compare with Theme… shows another theme beside the document.
-
-### Menu commands
-
-| Menu | Command | Shortcut |
-|---|---|---|
-| Edit | Find… (focuses the Roles search) | Cmd+F |
-| View | Scene › Components, States, A-G | Cmd+1 … Cmd+9 |
-| View | Back, Forward (the Inspector's selection history) | Cmd+Alt+[ , Cmd+Alt+] |
-| Theme | Check Contrast (shows Issues), Fix Contrast…, Revert All to Base | Cmd+Shift+K, none, none |
-| Window | Basics, Roles, Inspector, Preview, Issues | Cmd+Alt+Shift+1 … 5 (Cmd+Alt+1 … 3 are Mode) |
-
-File › Library… is not a command: the Library panel is a Window item.
-
-### Scenes
-
-View › Scene picks what the preview shows: Components and States (the sampler controls once, and in every state), the
-shell scenes Canvas with Docked Panels, Full-Frame Panels with Timeline, Ribbon Document, Module and Browse, Node Graph,
-Reader and Launcher and Start Page, and the Icons and App Icons scenes. Components and States are in
-`chrome/sampler.rs`; the others are in `chrome/scenes.rs` and the viewer's preview state.
-
-### Library panel
-
-The Library panel lists the library's themes, icon packs and app-icon sets. A theme row opens (becomes the shown
-document), uses the theme in apps (sets the suite's light and dark slots by the theme's variants), or deletes it after
-a confirmation. Packs and sets can be deleted. A refusal (`InUse`, `NotFound`) shows under the row. Themes in the suite's slots are marked. Each theme row shows a
-`ThemeThumbnail` (craft-ui-patterns, `preferences::appearance`), the same thumbnail the apps' Appearance group lists.
-
-### Where the code lives
-
-| Type | File | Role |
-|---|---|---|
-| `ThemeWorkspace`, `ThemeSubject` | `subject.rs` | What a host keeps: sessions, selection, scope, app layer; the theme under inspection |
-| `ThemeSession`, `SessionKey` | `session.rs` | One document with its draft and history |
-| `ThemeCommands`, `ThemeDocuments` | `document.rs` | File-menu commands and the state machine behind them |
-| `WorkspaceCommands` | `commands.rs` | Edit, Theme-menu and Changes commands |
-| `Selection`, `Scope` | `selection.rs`, `scope.rs` | The shared selection; where edits write |
-| `RolesPanel`, `Inspector`, `Basics`, `Problems`, `Changes` | `roles.rs`, `inspector.rs`, `basics.rs`, `problems.rs`, `changes.rs` | The panels' views |
-| `RoleUses` | `uses.rs` | Places of each role in the preview |
-| `ThemeStatus` | `status.rs` | The status bar's summary |
+Each library theme has a Show in apps state (`shown` in `selection.json`). Only shown themes, and the themes in use,
+appear in the apps' Appearance menus and pages; built-ins are always shown. A copy starts hidden. Using a library theme
+shows it. Hiding or deleting a theme that the suite or an app uses is refused with the store's reason.
 
 ### Agents
 
@@ -765,16 +648,7 @@ and `app_icons::AppIconsEdit`; `icon_pack::diff` and `app_icons::diff` for the C
   `save_app_icons` against the stamp, or `Op::ImportPack` or `Op::ImportAppIcons` for a new one, whose free id the
   theme then names), then the theme. A companion whose file changed asks Overwrite or Cancel, and nothing after it is
   written; a companion already written stays saved.
-- Several library themes can name one pack or set; an edit reaches all of them. The Icons panel shows how many others
-  name the pack.
+- Several library themes can name one pack or set; an edit reaches all of them.
 - A theme file outside the library never writes the library. Save puts the companion edits in the file's `embedded`
   copies ([Theme files with embedded sets](#theme-files-with-embedded-sets)).
 - A draft record keeps each companion's draft and saved version.
-
-The Icons panel (`ThemePanel::Icons`) shows the pack's coverage (replaced catalog and registered app icons), its stroke
-width, and a searchable grid of every icon drawn under the draft. Replace… or a drop of an SVG file on the picked icon
-replaces it. `IconsHost` reads the file and refuses one over `MAX_DRAWING_BYTES`, one that is not UTF-8, or one
-`check_icon_svg` cannot parse; the reason shows at the icon. The Icons preview (`ThemePanels::icon_sheet`) lists every
-catalog and app icon at 16, 20 and 24 points in each ink, the directional ones again right to left, each marked
-replaced or fallback under a library pack. The App icons panel (`ThemePanel::AppIcons`) and its preview do the same for
-each app's icon, master and 16, 24 and 32 point drawings.

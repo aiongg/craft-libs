@@ -483,14 +483,15 @@ Use the first step that works.
 
 Seventeen built-in themes with 28 mode variants; the suite default is ArtCraft. A two-mode theme is one theme with a variant per mode, and a mode can carry a partial `seeds` override so each mode derives its own colours. Picking a two-variant theme sets both modes. A theme can name an icon pack that replaces the base icons it covers and an app-icon set that replaces the apps' own icons. The themes are listed in [Appendix A](#built-in-themes).
 
-The theme file is also the document of the theme editor, ThemeCraft, which is the gallery's Theme workspace. Four crates carry it:
+The theme file is also the document of the theme editor, ThemeCraft, a window of its own in storytold/themecraft. Five crates carry it:
 
 | Crate | Role |
 | --- | --- |
 | `craft-theme` | The theme model, file format (including icon pack and app-icon set files), built-in themes, edit operations (`craft_theme::edit`) |
 | `craft-theme-store` | The machine-local library, the suite selection and the watcher; the document commands save through it |
-| `craft-theme-editor` | Editing sessions with undo and drafts, the document commands, and the panels ([README](../crates/theme-editor/README.md)) |
-| `craft-ui-gallery` | Hosts the editor as ThemeCraft: workspace layout, bar, previews and dialogs |
+| `craft-theme-editor` | Editing sessions with undo and drafts, and the document commands ([README](../crates/theme-editor/README.md)) |
+| `craft-theme-automation` | The command layer for agents and scripts, and its headless MCP server |
+| `craft-theme-cli` | `themecraft-cli`: theme commands on the library, file checks, the MCP server on stdio |
 
 Editing, the library and the companion icon files are described in [suite-themes.md](suite-themes.md#editing-themes-in-themecraft).
 
@@ -600,7 +601,7 @@ app override  ->  suite choice (selection.json)  ->  app default
 
 #### 5.7.3 Contrast
 
-Standard contrast follows each theme's design. Derived colours reach the minimums. Pinned colours that fall short are kept and reported (`themecraft-cli check`, the gallery token browser, a "Low contrast" label in the theme picker), never rewritten. High contrast fixes every failing pair in the table, pinned or not.
+Standard contrast follows each theme's design. Derived colours reach the minimums. Pinned colours that fall short are kept and reported (`themecraft-cli check`, a "Low contrast" label in the theme picker), never rewritten. High contrast fixes every failing pair in the table, pinned or not.
 
 | Class | Pairs | Standard | High |
 | --- | --- | --- | --- |
@@ -914,7 +915,7 @@ The library replaces upstream's `craft-ui` crate, and changes public items in `c
 | `craft-color-ui`, `craft-draw`, `craft-imaging`, `craft-layers`, `craft-browse`, `craft-automation`, `craft-pages`, `craft-review`, `craft-table`, `craft-timeline` | built |
 | `craft-host`, the `craft` facade, one egui revision check | built |
 | UI library as six crates and the `craft-ui` facade, the API map | built |
-| Gallery with Components and Theme workspaces, Variants, app preview; the story renderer | built |
+| Gallery with Variants and the mock apps; the story renderer | built |
 | `cl` build loop with one feature set, dev and `gallery` profiles ([development.md](development.md)) | built |
 | Design lint, `themecraft-cli check` | built |
 | PhotoCraft | Builds against the library through step 6a and is moving its dialogs onto it. Most panels, dialogs, canvas overlays and adjustment editors are still its own code, restyled by the theme |
@@ -1780,9 +1781,9 @@ The story viewer (desktop and web) over the registered stories of every `ui` cra
 | Module | Holds | State |
 | --- | --- | --- |
 | `chrome` | The options bar, the dock of panels and the window that holds them; the Overview (the cards of one level), a component's tab (one card per story group) and the Variants view; `StoryBody`, a story in its embedded shell | exists |
-| `viewer` | The viewer's state and the data its chrome shows: the catalog of components by level, their story groups (a story's `group = ".."`, shown under its `title = ".."`), the saved dock layouts | exists |
-| `theme` | The theme workspace: panels that explain a theme and its appearance | exists |
+| `viewer` | The viewer's state and the data its chrome shows: the catalog of components by level, their story groups (a story's `group = ".."`, shown under its `title = ".."`), the saved dock layout | exists |
 | `mock` | The mock editor window: shell, title bar, rails, dock, document tabs, canvas and dialogs | exists |
+| `mock_apps` | Mock windows of the other shell types: timeline, ribbon, browse, node graph, reader | exists |
 | `bin/components-index`, `bin/contract-api` | Write [components-index.md](components-index.md) and [contract-api.md](contract-api.md) | exists |
 | `story-render` (crate `crates/story-render`) | Renders a component's stories to PNG files, offscreen, linking only the crates its features name | exists |
 
