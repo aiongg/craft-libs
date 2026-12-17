@@ -45,7 +45,6 @@ Grouped by gallery level, then shape, then name.
 | `TipText` | Leaf | `craft_ui_contract::contract::tooltip` | The text of a tooltip, on a popup surface |
 | `Canvas` | Body | `craft_ui_canvas::canvas` | A canvas: a pasteboard the caller's canvas controls and the active tool share |
 | `Grid` | Body | `craft_ui_widgets::layout_components` | Children row-major over a column list: a child in flow takes the next cell |
-| `PlaceMarks` | Body | `craft_ui_widgets::display::place_marks` | Outlines over places, drawn where it is shown with [`show_over`](PlaceMarks::show_over) (the rect of the picture the places are in) and cut to that rect |
 | `Row` | Body | `craft_ui_widgets::layout_components` | Children side by side |
 | `SplitViews` | Body | `craft_ui_canvas::canvas::split` | One canvas area shown as views of one document, or a grid of panes the caller fills (one document each), in the panes of a [`SplitLayout`] |
 | `Stack` | Body | `craft_ui_widgets::layout_components` | Children one under another |
