@@ -100,14 +100,7 @@ fn body(ui: &mut Ui, _: &mut BodyCx<'_>, viewer: &mut Viewer) {
     };
     let window = Look { mode: Some(appearance.mode), direction: Some(env.direction), set: Some(env.component_set()), ..Look::default() };
     let variants_in = (*variants).zip(variants_tab.clone()).map(|(axis, tab)| (tab, VariantsIn::new(axis, window)));
-    let mut content = GalleryDock {
-        browser,
-        inspect,
-        layers: inspect_layers,
-        variants: variants_in,
-        opened: Vec::new(),
-        variants_out: Vec::new(),
-    };
+    let mut content = GalleryDock { browser, inspect, layers: inspect_layers, variants: variants_in, opened: Vec::new(), variants_out: Vec::new() };
     // Component tabs are documents: they close from their ×.
     let config = DockConfig::default().tab_close_buttons(true);
     DockArea::new("Components dock", Bind::bound(&mut *dock), specs, &mut content, config).show(ui);

@@ -25,11 +25,8 @@ const PANELS: [(&str, &str); 6] = [
 /// its own, so all their bodies show at once.
 fn side_by_side() -> Dock<PanelId> {
     let tree = Column::new(vec![Group::new(vec![PanelId::Components], 0)]).with_width(220.0);
-    let side = Column::new(vec![
-        Group::new(vec![PanelId::Stories], 0),
-        Group::new(vec![PanelId::Properties], 0),
-        Group::new(vec![PanelId::Inspect], 0),
-    ]);
+    let side =
+        Column::new(vec![Group::new(vec![PanelId::Stories], 0), Group::new(vec![PanelId::Properties], 0), Group::new(vec![PanelId::Inspect], 0)]);
     let half = SplitSize::Ratio(0.5);
     let centre = Node::split(Axis::X, half, Node::tabs(vec![PanelId::Overview], 0), Node::dock(DockEdge::End, vec![side]));
     Dock::new(Layout::new(Some(Node::split(Axis::X, half, Node::dock(DockEdge::Start, vec![tree]), centre)), Vec::new()))

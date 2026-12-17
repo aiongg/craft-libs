@@ -7,7 +7,7 @@ pub mod node_graph;
 pub mod reader;
 #[cfg(feature = "menu")]
 pub mod ribbon;
-pub mod timeline;
 pub(crate) mod stories;
+pub mod timeline;
 
 pub use stories::{MockApp, Shell};
