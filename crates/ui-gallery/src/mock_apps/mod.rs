@@ -8,3 +8,6 @@ pub mod reader;
 #[cfg(feature = "menu")]
 pub mod ribbon;
 pub mod timeline;
+pub(crate) mod stories;
+
+pub use stories::{MockApp, Shell};
