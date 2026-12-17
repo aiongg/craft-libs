@@ -758,7 +758,6 @@ pub struct LinedScriptStyle {
     #[style(focus)]
     focus: FocusLook,
     sizes: Sizes,
-    #[style(colors)]
     bar: ScrollBarLook,
     radius: CornerRadius,
 }

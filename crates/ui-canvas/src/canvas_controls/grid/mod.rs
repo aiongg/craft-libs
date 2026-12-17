@@ -70,7 +70,6 @@ pub struct GridStyle {
     /// The side of a crossing square.
     crossing: f32,
     /// What the lines read from the tokens.
-    #[style(colors)]
     look: GridLook,
 }
 

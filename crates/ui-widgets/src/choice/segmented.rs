@@ -304,7 +304,6 @@ struct SegmentStyle {
     text: TextLook,
     #[style(icon)]
     icon: IconLook,
-    #[style(colors)]
     face: FaceLook,
 }
 

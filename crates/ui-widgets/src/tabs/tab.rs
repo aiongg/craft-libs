@@ -158,11 +158,10 @@ struct Sizes {
 }
 
 /// A tab's close glyph: its side and its ink at rest and under the pointer.
-#[derive(Clone, Copy, Debug, PartialEq, crate::style::StyleColors)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct CloseGlyph {
     side: f32,
     rest: StyleColor,
-    #[style(shown = "hover")]
     hover: StyleColor,
 }
 
@@ -188,21 +187,17 @@ pub struct TabStyle {
     #[style(icon)]
     icon: IconLook,
     /// Under the selected text tab's label: the text colour, the accent under [`TextTabLook::Accent`](super::TextTabLook).
-    #[style(shown = "selected")]
     underline: StyleColor,
     /// The bar along the selected tab's top edge: the accent in high contrast and on a document tab in
     /// [`DocumentTabLook::Semibold`](super::DocumentTabLook::Semibold), none otherwise and on text tabs.
-    #[style(shown = "selected")]
     indicator: Option<StyleColor>,
     /// A divider at the tab's trailing edge.
     divider: bool,
     /// The pill a panel tab in [`PanelTabLook::Pill`] or [`PanelTabLook::PillCaption`] shows under its label in place
     /// of the surface.
-    #[style(colors)]
     pill: Option<Pill>,
     close_side: CloseSide,
     /// The close glyph under [`TabCloseLook::Glyph`]; none for the icon button.
-    #[style(colors)]
     close_glyph: Option<CloseGlyph>,
     sizes: Sizes,
     /// Document tabs in [`DocumentTabLook::Shrinking`](super::DocumentTabLook::Shrinking): a name capped at
@@ -228,7 +223,7 @@ pub struct TabStyle {
 
 /// The pill of a panel tab in [`PanelTabLook::Pill`] or [`PanelTabLook::PillCaption`]: its fill in each state, its
 /// corners and its height, in the middle of the tab's height.
-#[derive(Clone, Debug, PartialEq, craft_ui::style::StyleColors)]
+#[derive(Clone, Debug, PartialEq)]
 struct Pill {
     fill: Stateful<StyleColor>,
     radius: egui::CornerRadius,

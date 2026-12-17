@@ -33,7 +33,6 @@ pub struct CommandSearchStyle {
     /// The search glyph.
     #[style(icon)]
     icon: IconLook,
-    #[style(colors)]
     face: FaceLook,
 }
 

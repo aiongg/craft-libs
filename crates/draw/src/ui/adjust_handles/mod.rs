@@ -18,7 +18,6 @@ use egui::{Response, Vec2};
 pub struct AdjustHandlesStyle {
     #[style(metrics)]
     metrics: Metrics,
-    #[style(colors)]
     handle: HandleLook,
 }
 

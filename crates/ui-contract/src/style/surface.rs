@@ -17,7 +17,7 @@ pub enum BandFill {
 }
 
 /// A surface's edge, resolved from the theme's edge style.
-#[derive(Clone, Copy, Debug, PartialEq, crate::style::StyleColors)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SurfaceEdge {
     /// Nothing around the fill.
@@ -38,14 +38,13 @@ pub enum SurfaceEdge {
 }
 
 /// Everything a surface of one kind draws.
-#[derive(Clone, Copy, Debug, PartialEq, crate::style::StyleColors)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceStyle {
     /// The fill; a state fill replaces it.
     pub fill: Color32,
     /// The corner radii before `Corners` applies.
     pub radius: CornerRadius,
     /// The border or bevel.
-    #[style(colors)]
     pub edge: SurfaceEdge,
     /// Drawn under the fill.
     pub shadow: Option<Shadow>,

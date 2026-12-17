@@ -26,7 +26,6 @@ pub struct SwitchStyle {
     /// The track.
     track: SurfaceLook,
     /// The thumb: a round knob surface, with its outline and shadow.
-    #[style(colors)]
     thumb: Stateful<SurfaceStyle>,
     width: f32,
     height: f32,

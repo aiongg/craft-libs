@@ -69,10 +69,8 @@ pub struct HistogramStyle {
     #[style(icon)]
     stale: IconLook,
     /// The colours of the bars.
-    #[style(colors)]
     inks: HistogramInks,
     /// The plot's well and edge.
-    #[style(colors)]
     frame: PlotFrame,
     /// The selected range's band: `data.selection`.
     selection: Color32,

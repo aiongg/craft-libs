@@ -255,7 +255,7 @@ pub struct TextSelectState {
 }
 
 /// The colours and radii of the selection and the find marks.
-#[derive(Clone, Debug, PartialEq, craft_ui::style::StyleColors)]
+#[derive(Clone, Debug, PartialEq)]
 struct MarkLook {
     selection: StyleColor,
     found: StyleColor,
@@ -665,7 +665,6 @@ fn line_step(text: &dyn PageTextSource, head: usize, forward: bool) -> usize {
 pub struct TextMarksStyle {
     #[style(metrics)]
     metrics: Metrics,
-    #[style(colors)]
     look: MarkLook,
 }
 

@@ -17,7 +17,6 @@ pub struct VanishingPointStyle {
     #[style(metrics)]
     metrics: Metrics,
     /// The node squares and the pending corners.
-    #[style(colors)]
     pub(super) handle: HandleLook,
     /// The side of the square that a press on a node reaches.
     pub(super) reach: f32,

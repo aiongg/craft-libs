@@ -51,7 +51,6 @@ pub struct ThumbRowStyle {
     /// A thumb's edge.
     edge: Stateful<StyleColor>,
     /// The ring round a thumb while a press at the pointer would move it.
-    #[style(colors)]
     ring: ThumbRing,
     /// How far from a thumb's centre a press grabs it.
     hit: f32,

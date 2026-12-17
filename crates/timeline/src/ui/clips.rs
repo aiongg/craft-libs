@@ -347,7 +347,7 @@ impl<'a> ClipContent<'a> {
 }
 
 /// The fills, strokes and sizes of a clip lane, built in the style hook of the row that hosts the lane.
-#[derive(Clone, Debug, PartialEq, craft_ui::style::StyleColors)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ClipLook {
     /// The outline of a selected clip, and of a transition's box.
@@ -395,7 +395,6 @@ pub struct ClipLook {
     /// The dashes of the through-edit line and the gaps between them.
     dash: (f32, f32),
     /// The value lines the lane hosts.
-    #[style(colors)]
     lines: ValueLineLook,
     /// The app's timeline look is [`TimelineLook::Video`]: a selected clip outlined thick, its name in the band at its
     /// top, a locked track striped over its whole lane. Else the outline is medium, the name stands a pad in from the
@@ -1549,7 +1548,6 @@ struct OwnGesture {
 pub struct ClipLaneStyle {
     #[style(metrics)]
     metrics: Metrics,
-    #[style(colors)]
     clip: ClipLook,
     height: f32,
 }

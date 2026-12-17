@@ -15,18 +15,16 @@ mod surface;
 mod surround;
 pub(crate) mod text_measure;
 mod tokens;
-mod trace;
 
 pub use app_icons::{AppIconArt, AppIconDrawing, AppIconSet, AppIconSets};
 pub(crate) use app_icons::{Art, SetEntry, small_index};
-pub(crate) use cache::resolve_trace;
 pub use cache::{Accepted, accepted_variant};
 pub use craft_behavior::{ControlMetrics, Insets, Metrics};
 #[doc(hidden)]
 pub use craft_theme::GroupValues;
 pub use craft_theme::LetterCase;
 pub use craft_theme::{FlagMask, Flags, Mix, Resolve, State, StateMix, Stateful, States, TokenGroup, Tokens, TypeRole, Variant};
-pub use craft_ui_macros::{ComponentStyle, StyleColors, TokenGroup};
+pub use craft_ui_macros::{ComponentStyle, TokenGroup};
 pub(crate) use cx::control_metrics;
 pub use cx::{GlyphRole, StyleCx, VariantParts};
 pub(crate) use icon_packs::PackIcon;
@@ -34,9 +32,8 @@ pub use icon_packs::{IconPack, IconPacks, Icons};
 pub use key::{EnvKey, Ink, StyleKey, TextInk};
 pub(crate) use look::StyleView;
 pub use look::{
-    ColorSlot, ColorWalk, ComponentStyle, Corners, DataColor, DisabledSolidLook, FieldLook, FocusLook, HandleHover, IconLook, InlineHover,
-    ModalBackdrop, ScrollBarRest, ScrollFades, SlotPath, SlotState, StyleColor, StyleColors, SurfaceKind, SurfaceLook, TextLook, TrackFill,
-    TrackLook, ZoomEnds,
+    ComponentStyle, Corners, DataColor, DisabledSolidLook, FieldLook, FocusLook, HandleHover, IconLook, InlineHover, ModalBackdrop, ScrollBarRest,
+    ScrollFades, StyleColor, SurfaceKind, SurfaceLook, TextLook, TrackFill, TrackLook, ZoomEnds,
 };
 pub use paint::{
     AutoScrollMarkLook, HandleLook, MarkerLook, ResetMarkLook, ResizeLineLook, RuleKind, RuleLook, RuleWidth, ScrollBarKind, ScrollBarLook,
@@ -50,8 +47,6 @@ pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};
 pub use surround::SurroundLook;
 pub use tokens::UiTokens;
 pub(crate) use tokens::log_once;
-pub(crate) use trace::PropSurfaces;
-pub use trace::{Drawn, SlotSource, StyleTrace, TraceSlot, Traced, decode};
 
 #[doc(hidden)]
 pub use cache::resolve_style;

@@ -97,7 +97,6 @@ struct TitleFaceStyle {
     text: TextLook,
     #[style(icon)]
     icon: IconLook,
-    #[style(colors)]
     face: FaceLook,
 }
 
