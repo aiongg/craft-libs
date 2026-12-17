@@ -49,7 +49,7 @@ pub struct GallerySettings {
 }
 
 impl Settings for GallerySettings {
-    const APP_ID: &'static str = "themecraft";
+    const APP_ID: &'static str = "craft-ui-gallery";
     const SCHEMA_VERSION: u32 = 2;
 }
 
