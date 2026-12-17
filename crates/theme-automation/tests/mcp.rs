@@ -124,7 +124,7 @@ async fn unknown_arguments_are_invalid_params() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_tools_carry_the_read_only_hint_and_headless_lists_no_window_tools() {
+async fn read_tools_carry_the_read_only_hint() {
     let setup = setup();
     let client = connect(server(&setup, true)).await;
     let tools = client.list_all_tools().await.unwrap();
@@ -132,7 +132,6 @@ async fn read_tools_carry_the_read_only_hint_and_headless_lists_no_window_tools(
     for name in ["agent_folders", "theme_list", "theme_inspect", "theme_import", "theme_export", "command_list", "command_run", "command_batch"] {
         assert!(names.contains(&name.to_owned()), "missing tool {name}: {names:?}");
     }
-    assert!(!names.iter().any(|name| name.starts_with("ui_") || name == "control_call"), "{names:?}");
     let hint = |name: &str| tools.iter().find(|t| t.name == name).and_then(|t| t.annotations.as_ref()).and_then(|a| a.read_only_hint);
     for read in ["agent_folders", "theme_list", "theme_inspect", "command_list"] {
         assert_eq!(hint(read), Some(true), "{read}");

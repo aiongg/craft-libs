@@ -89,18 +89,16 @@ fn check_reports_a_bad_file_and_schema_prints() {
 fn a_bad_automation_root_exits_2_before_serving() {
     let dir = tempfile::tempdir().expect("temp dir");
     let write = dir.path().to_str().expect("utf-8");
-    let (code, out, err) = cli(&dir, &["mcp", "--headless", "--automation-read-root", "/no/such/root", "--automation-write-root", write]);
+    let (code, out, err) = cli(&dir, &["mcp", "--automation-read-root", "/no/such/root", "--automation-write-root", write]);
     assert_eq!(code, 2, "{err}");
     assert!(out.is_empty(), "stdout carries only the protocol: {out}");
-    let (code, _, _) = cli(&dir, &["mcp", "--headless", "--when-closed", "error"]);
-    assert_eq!(code, 2);
 }
 
 #[test]
 fn mcp_without_both_roots_exits_2_naming_the_flags() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().to_str().expect("utf-8");
-    for args in [vec!["mcp"], vec!["mcp", "--headless"], vec!["mcp", "--automation-read-root", path], vec!["mcp", "--automation-write-root", path]] {
+    for args in [vec!["mcp"], vec!["mcp", "--automation-read-root", path], vec!["mcp", "--automation-write-root", path]] {
         let (code, out, err) = cli(&dir, &args);
         assert_eq!(code, 2, "{args:?}: {err}");
         assert!(out.is_empty(), "stdout carries only the protocol: {out}");
@@ -115,7 +113,7 @@ fn mcp_over_stdio_lists_the_tools() {
 
     let dir = tempfile::tempdir().expect("temp dir");
     let mut child = Command::new(craft_testkit::bin_path!("themecraft-cli"))
-        .args(["mcp", "--headless", "--library", "--automation-read-root"])
+        .args(["mcp", "--library", "--automation-read-root"])
         .arg(dir.path())
         .arg("--automation-write-root")
         .arg(dir.path())

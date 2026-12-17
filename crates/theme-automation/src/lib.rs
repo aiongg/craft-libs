@@ -1,27 +1,20 @@
-//! ThemeCraft's command layer, shared by the CLI (`themecraft-cli`), the MCP server (feature `mcp`) and the open
-//! ThemeCraft window. A command is an id and JSON params ([`commands::COMMANDS`]); [`commands::run`] runs it on a
-//! [`Host`]. Every change goes one way: [`plan`] turns the params into the edits the editor's panels make, through the
-//! same craft-theme functions, and [`Host::commit`] applies them as one change and saves the theme as its next version.
-//! Refusals are short codes ([`Code`]), never sentences.
+//! ThemeCraft's command layer, shared by the CLI (`themecraft-cli`) and the MCP server (feature `mcp`). A command is an
+//! id and JSON params ([`commands::COMMANDS`]); [`commands::run`] runs it on a [`Host`]. Every change goes one way:
+//! [`plan`] turns the params into edits through the craft-theme functions an editor uses, and [`Host::commit`] applies
+//! them as one change and saves the theme as its next version. Refusals are short codes ([`Code`]), never sentences.
 //!
 //! [`Headless`] works on the theme library folder through `craft-theme-store`: the library only when it was granted,
-//! paths only inside the automation roots unless trusted. The window host (in the theme editor) commits each change as
-//! one undo step in the open draft.
+//! paths only inside the automation roots unless trusted. A window that hosts the commands implements [`Host`] and
+//! commits each change as one undo step in its open draft.
 
 #[cfg(feature = "mcp")]
-pub mod agent_link;
-#[cfg(feature = "mcp")]
 pub mod args;
-#[cfg(feature = "mcp")]
-mod bridge;
 #[cfg(feature = "mcp")]
 pub mod budgets;
 pub mod commands;
 mod error;
 mod headless;
 mod host;
-#[cfg(feature = "mcp")]
-pub mod live;
 mod ops;
 mod plan;
 #[cfg(feature = "mcp")]
@@ -35,7 +28,7 @@ pub use ops::{FOLLOW, Op, Source, contrast_code, key_code, parse_contrast, parse
 pub use plan::{Planned, Step, borrowed, explained_modes, fix_proposals, plan};
 
 #[cfg(feature = "mcp")]
-pub use server::{Backend, ServeError, ThemecraftMcp};
+pub use server::{ServeError, ThemecraftMcp};
 
 #[cfg(test)]
 mod tests;

@@ -32,8 +32,6 @@ pub enum Code {
     NoLibrary,
     /// A command that takes a path: use the tool that carries it.
     UseTool,
-    /// A command that needs the open ThemeCraft window.
-    WindowOnly,
 }
 
 impl Code {
@@ -51,7 +49,6 @@ impl Code {
             Code::Exists => "exists",
             Code::NoLibrary => "no-library",
             Code::UseTool => "use-tool",
-            Code::WindowOnly => "window-only",
         }
     }
 }

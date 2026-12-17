@@ -1,4 +1,4 @@
-//! What the commands run against: the headless library ([`Headless`](crate::Headless)) or the open ThemeCraft window.
+//! What the commands run against: the headless library ([`Headless`](crate::Headless)) or a window that hosts them.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ use crate::plan::Planned;
 /// Where commands run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
-    /// In the open ThemeCraft window: edits are undo steps in its draft.
+    /// In a window that hosts the commands: edits are undo steps in its draft.
     Window,
     /// On the library files, without the app.
     Headless,

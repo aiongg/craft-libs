@@ -1,7 +1,6 @@
 //! Catalog metadata, strict tool envelopes and resources.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use rmcp::RoleServer;
 use rmcp::model::{
@@ -12,21 +11,18 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, ServerHandler};
 use serde_json::{Value, json};
 
-use super::{Backend, ThemecraftMcp, command_rows, fail, registry_rows};
+use super::{ThemecraftMcp, command_rows, registry_rows};
 use crate::commands::{self, describe};
-use crate::live::Target;
 
 const THEME: &str = "themecraft://theme";
 const COMMAND_LIST: &str = "themecraft://commands";
 const FORMAT: &str = "themecraft://format";
 const SCHEMA: &str = "themecraft://schema/theme.json";
 
-const INSTRUCTIONS: &str = "ThemeCraft theme editor. List themes with theme_list; built-ins are read-only, so start with command_run theme.new from one. Discover ids with command_list {\"compact\":true}; theme.edit takes ops (seeds first, then roles). Theme parameters are named `theme` in tools and commands. A seed edit leaves the overrides under it in place: theme.edit reports `overrides` per touched seed and `next` names the clear. Check with theme_inspect view explain and contrast (contrast: standard|high); theme.fixContrast fixes pairs. themeWorkspace.use {theme, app?, mode?} puts a theme in all Craft apps or in one app's own choice; themeWorkspace.showInApps lists a library theme in the apps' theme menus. Edit through tools, never by writing theme files. Paths are relative to the roots; agent_folders tells where. ui_* tools need the open app.";
+const INSTRUCTIONS: &str = "ThemeCraft theme editor. List themes with theme_list; built-ins are read-only, so start with command_run theme.new from one. Discover ids with command_list {\"compact\":true}; theme.edit takes ops (seeds first, then roles). Theme parameters are named `theme` in tools and commands. A seed edit leaves the overrides under it in place: theme.edit reports `overrides` per touched seed and `next` names the clear. Check with theme_inspect view explain and contrast (contrast: standard|high); theme.fixContrast fixes pairs. themeWorkspace.use {theme, app?, mode?} puts a theme in all Craft apps or in one app's own choice; themeWorkspace.showInApps lists a library theme in the apps' theme menus. Edit through tools, never by writing theme files. Paths are relative to the roots; agent_folders tells where.";
 
 /// Tools that only read.
-const READ: &[&str] = &["agent_folders", "command_list", "theme_inspect", "theme_list", "ui_inspect", "ui_screenshot"];
-/// Tools that need the open window.
-const WINDOW_ONLY: &[&str] = &["control_call", "ui_inspect", "ui_screenshot"];
+const READ: &[&str] = &["agent_folders", "command_list", "theme_inspect", "theme_list"];
 /// Tools that add a file or a theme and discard nothing.
 const ADDITIVE: &[&str] = &["theme_export", "theme_import"];
 
@@ -42,39 +38,15 @@ fn annotated(mut tool: Tool) -> Tool {
     tool
 }
 
-impl ThemecraftMcp {
-    /// Looks up the route for a call. Under the live backend a route change sends `tool_list_changed`: the window tools
-    /// are listed only while calls go to the window.
-    async fn ready_with_catalog(&self, context: &RequestContext<RoleServer>) -> Result<(), String> {
-        let result = self.ready().await;
-        if matches!(&*self.backend, Backend::Live(_)) {
-            let headless = self.headless_now();
-            if self.last_headless.swap(headless, Ordering::Relaxed) != headless {
-                let _ = context.peer.notify_tool_list_changed().await;
-            }
-        }
-        result
-    }
-}
-
 impl ServerHandler for ThemecraftMcp {
     fn get_info(&self) -> ServerConfig {
-        let capabilities = ServerCapabilities::builder().enable_tools().enable_resources();
-        let capabilities = if matches!(&*self.backend, Backend::Live(_)) { capabilities.enable_tool_list_changed() } else { capabilities };
-        ServerConfig::new(capabilities.build()).with_server_info(Implementation::new("themecraft", env!("CARGO_PKG_VERSION"))).with_instructions(
-            match &*self.backend {
-                Backend::Live(live) => format!("{INSTRUCTIONS}{}", live.folder_note()),
-                Backend::Headless(_) => INSTRUCTIONS.to_owned(),
-            },
-        )
+        let capabilities = ServerCapabilities::builder().enable_tools().enable_resources().build();
+        ServerConfig::new(capabilities).with_server_info(Implementation::new("themecraft", env!("CARGO_PKG_VERSION"))).with_instructions(INSTRUCTIONS)
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, McpError> {
-        let headless = self.headless_now();
-        let ttl_ms = if matches!(&*self.backend, Backend::Live(_)) { 0 } else { 600000 };
-        let tools: Vec<_> =
-            self.tool_router.list_all().into_iter().filter(|tool| !(headless && WINDOW_ONLY.contains(&tool.name.as_ref()))).map(annotated).collect();
-        serde_json::from_value(json!({"resultType":"complete", "ttlMs":ttl_ms, "cacheScope":"private", "tools":tools}))
+        let tools: Vec<_> = self.tool_router.list_all().into_iter().map(annotated).collect();
+        serde_json::from_value(json!({"resultType":"complete", "ttlMs":600000, "cacheScope":"private", "tools":tools}))
             .map_err(|e| McpError::internal_error(e.to_string(), None))
     }
 
@@ -86,9 +58,6 @@ impl ServerHandler for ThemecraftMcp {
             {
                 return Err(McpError::invalid_params(format!("unknown argument `{key}` for {}", request.name), None));
             }
-        }
-        if let Err(error) = self.ready_with_catalog(&context).await {
-            return Ok(fail(error).into());
         }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(call).await
@@ -103,24 +72,17 @@ impl ServerHandler for ThemecraftMcp {
         ]})).map_err(|e| McpError::internal_error(e.to_string(), None))
     }
 
-    async fn read_resource(&self, request: ReadResourceRequestParams, context: RequestContext<RoleServer>) -> Result<ReadResourceResponse, McpError> {
-        self.ready_with_catalog(&context).await.map_err(|e| McpError::internal_error(e, None))?;
+    async fn read_resource(&self, request: ReadResourceRequestParams, _: RequestContext<RoleServer>) -> Result<ReadResourceResponse, McpError> {
         let value = match request.uri.as_str() {
-            THEME => match self.target() {
-                Some(Target::Headless(host)) => {
-                    let shown = Self::on_headless(host, |host| match host.last().map(|id| id.as_str().to_owned()) {
+            THEME => {
+                let shown = self
+                    .on_headless(|host| match host.last().map(|id| id.as_str().to_owned()) {
                         Some(id) => commands::run(host, "theme.explain", &json!({ "theme": id })),
                         None => Ok(json!({})),
                     })
                     .await?;
-                    shown.map_err(|e| McpError::internal_error(e.to_json().to_string(), None))?
-                }
-                Some(Target::Window(window)) => window
-                    .call("engine.execute", json!({ "command": "theme.explain", "params": {} }))
-                    .await
-                    .map_err(|e| McpError::internal_error(e, None))?,
-                None => json!({}),
-            },
+                shown.map_err(|e| McpError::internal_error(e.to_json().to_string(), None))?
+            }
             COMMAND_LIST => Value::Array(command_rows(registry_rows(), None, true, None, false)),
             FORMAT => describe(),
             SCHEMA => craft_theme::format::schema(),

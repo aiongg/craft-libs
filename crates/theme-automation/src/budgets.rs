@@ -8,10 +8,6 @@ pub const MAX_REQUEST_BYTES: usize = 1 << 20;
 pub const MAX_BATCH_STEPS: usize = 256;
 /// Longest JSON reply.
 pub const MAX_RESPONSE_BYTES: usize = 8 << 20;
-/// Largest PNG before base64 expansion (the window tools).
-pub const MAX_PNG_BYTES: usize = 5 << 20;
-/// Largest requested preview edge (the window tools).
-pub const MAX_PREVIEW_SIDE: u32 = 2048;
 
 /// `value` as reply text, or why it is too long to send.
 pub fn json_text(value: &Value) -> Result<String, String> {
