@@ -19,6 +19,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - craft-ui-contract: `Fixture::latched` sets the modifiers the app latches for every following press, as
   `Frames::latched` does.
 
+### craft-ui-panels, craft-ui-patterns: the Float button in icon-column flyouts is a dock setting
+
+- `DockConfig::flyout_float_button` (builder `flyout_float_button(on)`) shows the Float button in the header of an iconic
+  column's flyout, for a panel that may move and float. It is off by default, so a flyout's header has no Float button,
+  as before craft-libs#7965. An app that wants the button turns the setting on.
+
 ### craft-pathops: a point inside a thin curved wall
 
 - `interior_point` finds a point in a curved wall much thinner than the shape is large, such as a ring 2,000 across with
