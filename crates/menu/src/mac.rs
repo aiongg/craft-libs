@@ -26,7 +26,12 @@
 //!   Cut, Copy, Paste, Delete and Select All) and the
 //!   Hide Others and Minimize built-ins use the system's localized titles when the app supplies no
 //!   translation, that is when the label is still the English name.
-//! - While a menu is open, changes wait until it closes.
+//! - While a menu is open, changes wait until it closes, and the end of tracking wakes egui to apply them. With
+//!   [`MacOptions::update_while_open`] the start of tracking wakes egui too, so a frame runs while the menu is open,
+//!   and a change of labels, enabled or checked is made in place at once, so the open menu shows it; a change that
+//!   rebuilds menus still waits until it closes. [`NativeMenu::take_opened`] tells the app a menu opened. The items
+//!   show the model's enabled state only while a menu is open; with none open every app item the gate allows is
+//!   enabled, so a key equivalent the state at the last opening disabled still reaches egui.
 //! - When AppKit refuses a rebuild, the menus as they were stay up and the same menus are tried
 //!   once more a second later ([`RebuildRetry`]), with no input needed; when that fails too, the
 //!   next change to the menus tries again.
@@ -64,11 +69,28 @@ pub struct MacOptions {
     /// in the Window menu ([`MenuBar::documents`]) and keeps them in one window turns it off: AppKit
     /// would list that window as well.
     pub window_list: bool,
+    /// Bring an open menu up to date. Off by default: every change waits until the menu closes, and only the end of
+    /// tracking wakes egui. On, the start of tracking wakes egui too, so a frame runs while the menu is open, and a
+    /// sync that changes only labels, enabled and checked updates the items in place at once; a change that rebuilds
+    /// menus still waits until the menu closes. An app that keeps its items' state out of the model (it asks it as
+    /// rows are drawn, [`crate::MenuBarUi::state`]) turns it on and runs [`crate::apply_state`] when
+    /// [`NativeMenu::take_opened`] reports an opening.
+    ///
+    /// On, the native items show the model's enabled state only while a menu tracks. Between openings the model keeps
+    /// the last opening's state, and AppKit passes no disabled item's key equivalent on, so with no menu open every
+    /// item [`crate::apply_state`] sets is enabled, as far as the gate allows ([`NativeMenu::set_gate`]): its key
+    /// equivalent reaches egui, whose keymap checks the command's state. The start and the end of tracking switch the
+    /// items in place. Labels and checked states always follow the model.
+    ///
+    /// AppKit posts the start of tracking for every `NSMenu` in the process (context menus, pop-up buttons in panels,
+    /// Services), so each of them wakes egui and comes back from [`NativeMenu::take_opened`]: one state pass per
+    /// opening.
+    pub update_while_open: bool,
 }
 
 impl Default for MacOptions {
     fn default() -> MacOptions {
-        MacOptions { window_list: true }
+        MacOptions { window_list: true, update_while_open: false }
     }
 }
 
@@ -76,6 +98,12 @@ impl MacOptions {
     /// Set [`MacOptions::window_list`].
     pub fn window_list(mut self, on: bool) -> MacOptions {
         self.window_list = on;
+        self
+    }
+
+    /// Set [`MacOptions::update_while_open`].
+    pub fn update_while_open(mut self, on: bool) -> MacOptions {
+        self.update_while_open = on;
         self
     }
 }
@@ -87,10 +115,19 @@ pub fn install_with(ctx: &egui::Context, bar: &MenuBar, options: MacOptions) -> 
         let ctx = ctx.clone();
         move || ctx.request_repaint()
     });
-    let installed = native::NativeBar::install(&spec, native::Options::default().window_list(options.window_list), wake)?;
+    let native_options = native::Options::default().window_list(options.window_list).wake_on_open(options.update_while_open);
+    let installed = native::NativeBar::install(&spec, native_options, wake)?;
     let (tx, rx) = channel();
-    let backend =
-        Native { ctx: ctx.clone(), bar: installed, targets: Arc::new(Mutex::new(targets)), tx, rx, pending: None, retry: RebuildRetry::default() };
+    let backend = Native {
+        ctx: ctx.clone(),
+        bar: installed,
+        targets: Arc::new(Mutex::new(targets)),
+        tx,
+        rx,
+        pending: None,
+        retry: RebuildRetry::default(),
+        update_while_open: options.update_while_open,
+    };
     // `NativeMenu::new` attaches the driver's dispatch, which points the handler at this menu.
     Some(NativeMenu::new(Box::new(backend)))
 }
@@ -171,6 +208,8 @@ struct Native {
     pending: Option<MenuBar>,
     /// Menus AppKit could not build, and when to try them again.
     retry: RebuildRetry<native::Bar>,
+    /// [`MacOptions::update_while_open`].
+    update_while_open: bool,
 }
 
 impl Native {
@@ -305,9 +344,15 @@ fn native_label(it: &Item) -> String {
 impl Backend for Native {
     fn sync(&mut self, bar: &MenuBar) {
         if self.bar.tracking() {
-            // The driver counts this sync as done and may not send these menus again: `drain` applies them in
-            // the frame the end of tracking wakes ([`native::Wake`]).
-            self.pending = Some(bar.clone());
+            // With `update_while_open`, labels, enabled and checked show in the open menu at once; these menus are then
+            // the newest, so nothing waits. Anything else waits: the driver counts this sync as done and may not send
+            // these menus again, so `drain` applies them in the frame the end of tracking wakes ([`native::Wake`]).
+            let in_place = self.update_while_open && self.bar.update_in_place(&lower(bar).0);
+            self.pending = if in_place { None } else { Some(bar.clone()) };
+            if in_place {
+                // The installed menus took this bar, as a successful rebuild would: an earlier failure no longer stands.
+                self.retry = RebuildRetry::default();
+            }
             return;
         }
         self.pending = None;
@@ -376,6 +421,10 @@ impl Backend for Native {
 
     fn cancel_tracking(&mut self) {
         self.bar.cancel_tracking();
+    }
+
+    fn update_while_open(&self) -> bool {
+        self.update_while_open
     }
 }
 
