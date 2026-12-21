@@ -1,0 +1,147 @@
+//! `DockConfig::tab_double_click_minimizes`: a double click on a panel's tab minimizes its group to its tab row and a
+//! second one restores it, in a dock column and in a floating window. Off by default, so other apps keep a double
+//! click that only shows the tab, and a panel turns it off for its own tab (`PanelSpec::tab_double_click_minimizes`).
+
+use craft_behavior::Axis;
+use craft_behavior::dock::{Column, DockEdge, Floating, Group, Layout, Node, PanelPlace, SplitSize, Workspace};
+use craft_ui::contract::{Bind, BodyCx, PlainData, Tracked};
+use craft_ui::docking::{DockConfig, DockPanels, PanelSpec, PanelSpecs};
+use craft_ui::patterns::dock::DockArea;
+use craft_ui::testing::{Fixture, pointer, trial};
+use egui::{Modifiers, Pos2, Rect, Ui, Vec2};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Panel 1 keeps its tab's double click to itself.
+#[derive(PlainData, Default)]
+struct Specs;
+
+impl PanelSpecs<usize> for Specs {
+    fn spec(&self, panel: &usize) -> PanelSpec {
+        PanelSpec::new(format!("Panel {panel}")).tab_double_click_minimizes(*panel != 1)
+    }
+}
+
+struct Panels;
+
+impl DockPanels<usize> for Panels {
+    fn body(&mut self, _: &usize, _: &mut Ui, _: &mut BodyCx<'_>) {}
+}
+
+type Held = Rc<RefCell<Arc<Workspace<usize>>>>;
+
+/// A Start dock column holding the group [0, 1] over the group [2], beside a framed group [3], and a floating window
+/// holding [4, 5], shown with `config`.
+fn bed(config: DockConfig) -> (Fixture, Held) {
+    let column = Column::new(vec![Group::new(vec![0, 1], 0), Group::new(vec![2], 0)]);
+    let root = Node::split(Axis::X, SplitSize::FixedFirst(260.0), Node::dock(DockEdge::Start, vec![column]), Node::tabs(vec![3], 0));
+    let window = Floating::single(100, vec![4, 5], 0, Rect::from_min_size(Pos2::new(600.0, 100.0), Vec2::new(300.0, 300.0)));
+    let workspace = Rc::new(RefCell::new(Arc::new(Workspace::new(Layout::new(Some(root), vec![window])))));
+    let held = Rc::clone(&workspace);
+    let specs = Tracked::new(Specs);
+    let mut fixture = Fixture::new(move |ui| {
+        let mut shown = held.borrow().clone();
+        let _ = DockArea::new("Dock", Bind::bound(&mut shown), &specs, &mut Panels, config.clone()).show(ui);
+        *held.borrow_mut() = shown;
+    });
+    fixture.room(Vec2::new(1200.0, 600.0)).settle();
+    (fixture, workspace)
+}
+
+/// Where `panel` is, and whether its group is minimized and shows it.
+fn state(workspace: &Held, panel: usize) -> (PanelPlace, bool, bool) {
+    let workspace = workspace.borrow();
+    let layout = workspace.layout();
+    let place = layout.place(&panel).expect("the panel is in the layout");
+    let group = layout.group(&place).expect("the panel's group");
+    let shown = group.panels.get(group.active) == Some(&panel);
+    (place, group.minimized, shown)
+}
+
+/// A double click on `name`'s tab, a second after the last one, so the two never join it as a third and fourth click.
+fn double_click_tab(fixture: &mut Fixture, name: &str) {
+    let tab = fixture.by_label(name).unwrap_or_else(|| panic!("{name}'s tab shows")).rect.center();
+    fixture.advance(1.0).click_at(tab).click_at(tab).idle(3);
+}
+
+/// With the option on, a double click on a tab minimizes its group and shows the tab, a second restores the group, in
+/// a dock column and a floating window alike; neither starts a drag or floats the panel. A panel that turns it off
+/// keeps its group open, and its tab still shows on the first click. Off, a double click on a tab minimizes nothing.
+#[trial]
+fn a_double_click_on_a_tab_minimizes_and_restores_its_group() {
+    let (mut fixture, workspace) = bed(DockConfig::default().tab_double_click_minimizes(true));
+    let (docked, _, _) = state(&workspace, 0);
+
+    double_click_tab(&mut fixture, "Panel 1");
+    let (place, minimized, shown) = state(&workspace, 1);
+    assert!(!minimized, "the opted-out panel's tab leaves its group open");
+    assert!(shown && place == docked, "its tab shows and stays docked");
+
+    double_click_tab(&mut fixture, "Panel 0");
+    let (place, minimized, shown) = state(&workspace, 0);
+    assert!(minimized, "a double click on a tab minimizes its group");
+    assert!(shown && place == docked, "the tab shows, and the double click neither drags nor floats it");
+    assert!(!state(&workspace, 2).1, "the group below stays open");
+
+    double_click_tab(&mut fixture, "Panel 0");
+    assert!(!state(&workspace, 0).1, "a second double click restores the group");
+
+    // Panel 4 is in front. A tab from behind is shown by the first click, which restores a minimized group; the
+    // double click still lands on the other state from the one it found.
+    let (floating, _, _) = state(&workspace, 5);
+    double_click_tab(&mut fixture, "Panel 5");
+    let (place, minimized, shown) = state(&workspace, 5);
+    assert!(minimized && shown && place == floating, "a floating window's tab from behind minimizes its group in place");
+    double_click_tab(&mut fixture, "Panel 4");
+    let (_, minimized, shown) = state(&workspace, 4);
+    assert!(!minimized && shown, "a tab from behind restores the minimized group and shows its panel");
+    double_click_tab(&mut fixture, "Panel 4");
+    assert!(state(&workspace, 4).1, "the front tab minimizes it");
+    double_click_tab(&mut fixture, "Panel 4");
+    assert!(!state(&workspace, 4).1, "and restores it");
+
+    let (mut plain, workspace) = bed(DockConfig::default());
+    for name in ["Panel 0", "Panel 5"] {
+        double_click_tab(&mut plain, name);
+    }
+    assert!(!state(&workspace, 0).1 && !state(&workspace, 5).1, "without the option a tab's double click minimizes nothing");
+}
+
+/// The pointer counts a click after any press as a second click, so a click on the tab that slid under the pointer
+/// right after a middle click closed the tab there is no double click on it, whether that tab was picked just before
+/// or a while before: the group stays open. Guards the rapid closing of tabs, whose next click would otherwise minimize
+/// the group.
+#[trial]
+fn a_click_on_the_tab_that_slid_under_a_closed_one_does_not_minimize() {
+    for wait in [0.0, 1.0] {
+        let (mut fixture, workspace) = bed(DockConfig::default().tab_double_click_minimizes(true).tab_close_buttons(true));
+        let at = fixture.by_label("Panel 4").expect("Panel 4's tab shows").rect.center();
+        let five = fixture.by_label("Panel 5").expect("Panel 5's tab shows").rect.center();
+        fixture.advance(1.0).click_at(five);
+        fixture.advance(wait);
+        fixture.frame(vec![pointer::moved(at)]);
+        fixture.frame(vec![pointer::middle(at, true)]);
+        fixture.frame(vec![pointer::middle(at, false)]);
+        fixture.idle(2);
+        assert!(workspace.borrow().layout().place(&4).is_none(), "the middle click closes Panel 4");
+        let five = fixture.by_label("Panel 5").expect("Panel 5's tab shows").rect;
+        assert!(five.contains(at), "Panel 5's tab slid under the pointer");
+        fixture.click_at(at).idle(3);
+        let (_, minimized, shown) = state(&workspace, 5);
+        assert!(shown && !minimized, "after a {wait} s wait, the click shows Panel 5 and leaves its group open");
+    }
+}
+
+/// Only a plain double click minimizes: a Shift or Alt double click on a tab picked just before leaves the group open.
+#[trial]
+fn a_shift_double_click_on_a_tab_does_not_minimize() {
+    for (held, name) in [(Modifiers::SHIFT, "Shift"), (Modifiers::ALT, "Alt")] {
+        let (mut fixture, workspace) = bed(DockConfig::default().tab_double_click_minimizes(true));
+        let five = fixture.by_label("Panel 5").expect("Panel 5's tab shows").rect.center();
+        fixture.advance(1.0).click_at(five);
+        fixture.hold(held).click_at(five).click_at(five).idle(3);
+        fixture.hold(Modifiers::NONE);
+        assert!(!state(&workspace, 5).1, "the {name} double click leaves the group open");
+    }
+}
