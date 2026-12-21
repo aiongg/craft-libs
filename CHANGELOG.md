@@ -4,7 +4,7 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
-### craft-ui-panels, craft-ui-patterns: a double click on a panel tab minimizes its group
+### craft-ui-panels, craft-ui-patterns, craft-ui-contract: a double click on a panel tab minimizes its group
 
 - `DockConfig::tab_double_click_minimizes` (off by default): a double click on a panel's tab minimizes its group to its
   tab row and a second one restores it, in dock columns and floating windows, as a double click on the strip's empty
@@ -16,6 +16,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
   never minimize, so keys keep the paths they had, such as the group menu's Minimize row
   (`DockConfig::group_order_items`). `DockGroup::tab_double_click_minimizes` and
   `PanelTitle::tab_double_click_minimizes` carry the same choice for a host that shows `DockGroup` itself.
+- craft-ui-contract: `Fixture::latched` sets the modifiers the app latches for every following press, as
+  `Frames::latched` does.
 
 ### craft-pathops: a point inside a thin curved wall
 
