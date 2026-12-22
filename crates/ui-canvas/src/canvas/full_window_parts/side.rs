@@ -71,8 +71,9 @@ impl Default for SideFooter<'_> {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FullWindowSideStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What a side column reports.

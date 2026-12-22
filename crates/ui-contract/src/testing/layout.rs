@@ -97,8 +97,9 @@ impl Block {
 /// The style of a `Block`: no padding.
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 pub struct BlockStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 impl Component for Block {

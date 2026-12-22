@@ -249,26 +249,28 @@ impl From<Tone> for OutlineColor {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct OutlineStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The line colour of a shape the host gives no colour: the accent as a bare line.
-    line: StyleColor,
+    pub line: StyleColor,
     /// The colour of the halo under that line, and its width.
-    halo: StyleColor,
-    thick: f32,
+    pub halo: StyleColor,
+    pub thick: f32,
     /// The width of a hover line and of a dashed selection line.
-    medium: f32,
+    pub medium: f32,
     /// The width of a solid selection line.
-    thin: f32,
+    pub thin: f32,
     /// The width of the key object's line.
-    heavy: f32,
+    pub heavy: f32,
     /// The length of a dash and of the gap after it.
-    dash: f32,
-    gap: f32,
+    pub dash: f32,
+    /// The gap between parts.
+    pub gap: f32,
     /// The line colour of a faint outline.
-    faint: StyleColor,
+    pub faint: StyleColor,
     /// The line colour of a selection outline given a tone: the tone's ink.
-    tone: Option<StyleColor>,
+    pub tone: Option<StyleColor>,
 }
 
 fn outline_style(cx: &StyleCx<'_>, tone: Option<Tone>) -> OutlineStyle {

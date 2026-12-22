@@ -35,21 +35,23 @@ const CONSTRAINT: PartKey = PartKey::new("constraint");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ConstraintLinesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A Free constraint.
-    free: StyleColor,
+    pub free: StyleColor,
     /// A Horizontal constraint.
-    horizontal: StyleColor,
+    pub horizontal: StyleColor,
     /// A Vertical constraint.
-    vertical: StyleColor,
+    pub vertical: StyleColor,
     /// The constraint being drawn.
-    drawing: StyleColor,
+    pub drawing: StyleColor,
     /// The halo under every line and end dot.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The radius of an end dot.
-    end: f32,
-    focus: FocusLook,
+    pub end: f32,
+    /// The focus ring.
+    pub focus: FocusLook,
 }
 
 /// What the constraint lines report.

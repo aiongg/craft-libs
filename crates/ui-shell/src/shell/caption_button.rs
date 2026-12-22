@@ -217,20 +217,21 @@ impl Face {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CaptionButtonStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The face: the whole slot for Windows, a disc for the round families.
-    fill: Stateful<StyleColor>,
+    pub fill: Stateful<StyleColor>,
     /// The glyph: its box and its colour per state.
     #[style(icon)]
-    glyph: IconLook,
+    pub glyph: IconLook,
     /// Whether the face is a disc of `side` points; otherwise it fills the slot.
-    round: bool,
+    pub round: bool,
     /// The disc's diameter.
-    side: f32,
+    pub side: f32,
     /// The gap on each side of the face, and between the outermost face and the window's edge.
-    gap: f32,
-    edge: f32,
+    pub gap: f32,
+    pub edge: f32,
 }
 
 /// One caption button of a title bar. A click is reported in the response; the title bar sends the window command.

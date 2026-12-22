@@ -21,8 +21,9 @@ pub(super) const SECTION_LEVEL: usize = 3;
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GroupBoxStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// A frame around a body, titled by the container's label. A gate makes the header's check box edit the gate and

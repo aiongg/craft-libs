@@ -21,10 +21,11 @@ pub(crate) mod stories;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct DockRootStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The docking sizes: bands, zones, least extents and the float window.
-    sizes: DockSizes,
+    pub sizes: DockSizes,
 }
 
 impl DockRootStyle {

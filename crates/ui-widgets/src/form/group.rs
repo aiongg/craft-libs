@@ -10,8 +10,9 @@ use egui::Response;
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FieldGroupStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// A stack of `Field`s (and `LinkedFields`) named `label`, filling the width offered. Every beside label in the

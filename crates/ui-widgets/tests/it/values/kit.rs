@@ -13,7 +13,7 @@ const TRACK: PartKey = PartKey::new("track");
 #[non_exhaustive]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: craft_behavior::Metrics,
+    pub metrics: craft_behavior::Metrics,
 }
 
 /// Where the component sits and what a track position means: the value is the pointer's offset from the left edge.

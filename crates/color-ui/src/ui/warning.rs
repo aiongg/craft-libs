@@ -64,11 +64,14 @@ pub enum ColorWarningArrangement {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorWarningChipStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    icon: f32,
-    chip: f32,
-    gap: f32,
+    pub metrics: Metrics,
+    /// The icon.
+    pub icon: f32,
+    pub chip: f32,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// What a [`ColorWarningChip`] reports.

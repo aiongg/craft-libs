@@ -20,19 +20,20 @@ pub(crate) mod stories;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LevelMeterStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    track: TrackLook,
+    pub metrics: Metrics,
+    pub track: TrackLook,
     /// The sunken well a bar stands in, as a progress bar's.
-    well: SurfaceLook,
-    good: Stateful<StyleColor>,
-    warn: Stateful<StyleColor>,
-    bad: Stateful<StyleColor>,
-    thin: f32,
+    pub well: SurfaceLook,
+    pub good: Stateful<StyleColor>,
+    pub warn: Stateful<StyleColor>,
+    pub bad: Stateful<StyleColor>,
+    pub thin: f32,
     /// The app's meter look ([`MeterLook`]).
-    look: MeterLook,
+    pub look: MeterLook,
     /// The video look's shaded good tone at the floor, checked against the same well.
-    floor: Stateful<StyleColor>,
+    pub floor: Stateful<StyleColor>,
 }
 
 /// How meters and meter bridges draw, app-wide. An app sets it once at its root (`RootEnv::values`).
@@ -341,47 +342,50 @@ pub struct MeterBridge<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MeterBridgeStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    track: TrackLook,
+    pub metrics: Metrics,
+    pub track: TrackLook,
     /// The sunken well the bars stand in, as a progress bar's.
-    well: SurfaceLook,
-    text: Stateful<StyleColor>,
-    accent: Stateful<StyleColor>,
-    bad: Stateful<StyleColor>,
-    gap: f32,
+    pub well: SurfaceLook,
+    /// The text.
+    pub text: Stateful<StyleColor>,
+    pub accent: Stateful<StyleColor>,
+    pub bad: Stateful<StyleColor>,
+    /// The gap between parts.
+    pub gap: f32,
     /// The least gap between two bars of a narrow bridge: `stroke.thin`.
-    hairline: f32,
+    pub hairline: f32,
     /// The least thickness of a bar of a narrow bridge: `stroke.heavy`.
-    thinnest: f32,
-    line: f32,
+    pub thinnest: f32,
+    pub line: f32,
     /// A scale label's widths: the widest digit's, and the minus sign's.
-    scale_digit: f32,
-    scale_sign: f32,
+    pub scale_digit: f32,
+    pub scale_sign: f32,
     /// The width of the "dB" under the scale.
-    unit_width: f32,
-    label_width: f32,
-    value_width: f32,
-    units_width: f32,
-    readout_height: f32,
-    feet_height: f32,
-    least_height: f32,
-    scale_height: f32,
-    readout_padding: f32,
+    pub unit_width: f32,
+    pub label_width: f32,
+    pub value_width: f32,
+    pub units_width: f32,
+    pub readout_height: f32,
+    pub feet_height: f32,
+    pub least_height: f32,
+    pub scale_height: f32,
+    pub readout_padding: f32,
     /// The app's meter look ([`MeterLook`]).
-    look: MeterLook,
+    pub look: MeterLook,
     /// The quieter ink of the video look's scale, names and captions: `text.faint`.
-    faint: Stateful<StyleColor>,
+    pub faint: Stateful<StyleColor>,
     /// How far the video look's well reaches past its bars: the control gap.
-    inset: f32,
+    pub inset: f32,
     /// The size of the video look's scale numbers and readout values, against their role's.
-    scale_text: f32,
+    pub scale_text: f32,
     /// The size of the video look's readout captions, against the caption's.
-    readout_text: f32,
+    pub readout_text: f32,
     /// The least distance between two of the video look's scale numbers: the height of their figures.
-    scale_glyph: f32,
+    pub scale_glyph: f32,
     /// The corners of the video look's readout box: the control radius.
-    corner: CornerRadius,
+    pub corner: CornerRadius,
 }
 
 struct Arrangement {

@@ -77,8 +77,9 @@ impl Default for PageGridColors {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PageGridsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// The grids of the pages on screen, painted only. Margins are a hairline rectangle; columns are hairlines at each

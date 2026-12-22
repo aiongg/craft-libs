@@ -15,18 +15,19 @@ use super::{GraphMode, VALUE_ROLE, dimension_inks};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GraphScaleStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     #[style(text)]
-    name: TextLook,
+    pub name: TextLook,
     #[style(text)]
-    end: TextLook,
+    pub end: TextLook,
     /// The inks of the dimensions in order, as the graph draws its curves (`GraphInks`).
-    dimensions: [StyleColor; 4],
+    pub dimensions: [StyleColor; 4],
     /// The control height, which the graph beside the scale counts its height in (`inline_plot`).
-    control: f32,
+    pub control: f32,
     /// Between the legend's names.
-    gap: f32,
+    pub gap: f32,
 }
 
 /// The scale an inline graph shows in its row's list cell, as high as the graph beside it: its range's high end at the

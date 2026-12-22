@@ -193,27 +193,29 @@ impl Outcome for PageViewRulersOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PageViewRulersStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The strips' thickness and the corner's side: the canvas rulers'.
-    thickness: f32,
+    pub thickness: f32,
     /// Between a tick and its label.
-    pad: f32,
+    pub pad: f32,
     /// How far a vertical label's next character sits below the one before.
-    pitch: f32,
+    pub pitch: f32,
     /// The face: the prop's, else the component set's.
-    face: RulerFace,
+    pub face: RulerFace,
     /// The strips and the corner.
-    fill: StyleColor,
+    pub fill: StyleColor,
     /// The centred face's bar.
-    well: StyleColor,
+    pub well: StyleColor,
     /// The tick numbers and the corner's unit.
     #[style(text)]
-    label: TextLook,
+    pub label: TextLook,
     /// The pointer marker.
-    marker: StyleColor,
+    pub marker: StyleColor,
 }
 
 /// Where the units menu hangs from.

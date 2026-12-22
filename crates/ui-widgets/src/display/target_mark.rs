@@ -24,10 +24,10 @@ const DIMMEST: f32 = 0.6;
 /// How the ring stands off its target: the gap left around the target, how far the ring grows at the top of its pulse,
 /// and its line width.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Reach {
-    gap: f32,
-    pulse: f32,
-    width: f32,
+pub struct Reach {
+    pub gap: f32,
+    pub pulse: f32,
+    pub width: f32,
 }
 
 impl Reach {
@@ -50,15 +50,16 @@ impl Reach {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TargetMarkStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring at the top of its pulse.
-    ring: StyleColor,
+    pub ring: StyleColor,
     /// The ring at the low point of its pulse.
-    ring_dim: StyleColor,
+    pub ring_dim: StyleColor,
     /// The ring's corner: a control's.
-    radius: CornerRadius,
-    reach: Reach,
+    pub radius: CornerRadius,
+    pub reach: Reach,
 }
 
 /// A ring around `target` that pulses in the accent colour, still where motion is off. It sits on a layer above the

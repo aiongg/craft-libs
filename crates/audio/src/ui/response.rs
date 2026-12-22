@@ -63,28 +63,30 @@ impl<'a> PlotCurve<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ResponsePlotStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The grid labels and corner captions.
     #[style(text)]
-    caption: TextLook,
+    pub caption: TextLook,
     /// The colours a curve paints with: `data.series`.
-    series: [DataColor; 8],
+    pub series: [DataColor; 8],
     /// The room between the plot's edge and the area the axes span: half a node's hit square, so a node on an edge shows
     /// whole.
-    inset: f32,
+    pub inset: f32,
     /// The side of a node's hit square.
-    hit: f32,
+    pub hit: f32,
     /// The room between a label and what it names.
-    gap: f32,
+    pub gap: f32,
     /// A node's ring: the shared marker's size and width.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
     /// The ink of a node's ring and name while its band is on: `text.normal`.
-    node_on: StyleColor,
+    pub node_on: StyleColor,
     /// The ink of a node's ring and name while its band is off: `text.faint`, as a bypassed item reads.
-    node_off: StyleColor,
+    pub node_off: StyleColor,
 }
 
 /// A plot on the sunken surface with a log-frequency or linear grid, its curve sampled per device column into

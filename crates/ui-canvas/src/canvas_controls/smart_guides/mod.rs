@@ -137,39 +137,41 @@ impl Measure {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SmartGuidesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// Lines, distances and the labels' fill, unless the app gives a colour.
-    smart: StyleColor,
+    pub smart: StyleColor,
     /// The moving object's bounds.
-    bounds: StyleColor,
+    pub bounds: StyleColor,
     /// Label text on a dark fill and on a light one; the one that contrasts more with the fill is used.
-    ink_dark: StyleColor,
-    ink_light: StyleColor,
-    width: f32,
+    pub ink_dark: StyleColor,
+    pub ink_light: StyleColor,
+    pub width: f32,
     /// An extension's dashes and the gaps between them: the theme's dash pattern, as the guides draw.
-    dash: f32,
-    gap: f32,
+    pub dash: f32,
+    /// The gap between parts.
+    pub gap: f32,
     /// The end caps of a distance.
-    cap: f32,
+    pub cap: f32,
     /// The legs of an equal gap's arrowheads, at 45 degrees to the line.
-    head: f32,
+    pub head: f32,
     /// How deep an arrowhead at a distance's end is, and half as wide: its legs at 45 degrees to the line.
-    end_head: f32,
+    pub end_head: f32,
     /// Around a distance's label text: left of it, right of it, and above and below it.
-    pad_start: f32,
-    pad_end: f32,
-    pad_y: f32,
+    pub pad_start: f32,
+    pub pad_end: f32,
+    pub pad_y: f32,
     /// From an equal gap's line to its label.
-    beside: f32,
+    pub beside: f32,
     /// The least height of a distance's label.
-    label_height: f32,
+    pub label_height: f32,
     /// Between the line through a distance's middle and the left edge of its label.
-    label_gap: f32,
+    pub label_gap: f32,
     /// The side of the square left out of each corner of a label, in whole physical pixels.
-    notch: f32,
+    pub notch: f32,
     /// The label's text size as a share of the caption's, so the text is the theme's tag text size.
-    text_scale: f32,
+    pub text_scale: f32,
 }
 
 /// The alignment lines and distances an app shows while something moves (Smart Guides and Alt distances).

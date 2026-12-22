@@ -546,19 +546,20 @@ impl Component for GalleryTile<'_> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GalleryStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A framed gallery's fill, edge and corner radius.
-    frame: SurfaceStyle,
+    pub frame: SurfaceStyle,
     /// The room inside a frame.
-    inset: f32,
+    pub inset: f32,
     /// The stepper buttons column's track fill and divider.
-    track: StyleColor,
-    divider: StyleColor,
+    pub track: StyleColor,
+    pub divider: StyleColor,
     /// The least height of a button in a strip shorter than three rows: a small control's.
-    least_button: f32,
+    pub least_button: f32,
     /// Between the rows of a ribbon's body.
-    row_gap: f32,
+    pub row_gap: f32,
 }
 
 /// The sizes the gallery's faces measure.

@@ -25,13 +25,14 @@ pub(crate) mod stories;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PanelStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring a selected panel shows inside its edge.
-    ring: StyleColor,
+    pub ring: StyleColor,
     /// A framed panel's outline: the frame surface's edge.
-    edge: SurfaceLook,
-    corners: CornerRadius,
+    pub edge: SurfaceLook,
+    pub corners: CornerRadius,
 }
 
 /// What a panel reports: its response, the header action taken this pass and how it closed.

@@ -44,9 +44,11 @@ pub enum BlendArrangement {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BlendPairStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    gap: f32,
+    pub metrics: Metrics,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// A quiet blend-mode select and an opacity percent field, stacked or inline: the blend cell of a row, and a leaf a

@@ -163,17 +163,18 @@ impl<P> Outcome for DockColumnOutput<P> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct DockColumnStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring around the chevron or the divider that has keyboard focus.
     #[style(focus)]
-    focus: FocusLook,
-    sizes: DockSizes,
-    rail_end_pad: f32,
+    pub focus: FocusLook,
+    pub sizes: DockSizes,
+    pub rail_end_pad: f32,
     /// The card of a column shown as one ([`card`](DockColumn::card)).
-    card: SurfaceStyle,
+    pub card: SurfaceStyle,
     /// The bar across a card's top beside block tabs ([`card_bar_style`]).
-    card_bar: SurfaceStyle,
+    pub card_bar: SurfaceStyle,
 }
 
 /// One column of a side dock: the column bar over the stacked groups of `column`. Show it with

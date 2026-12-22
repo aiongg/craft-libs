@@ -23,9 +23,10 @@ pub enum LassoTone {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LassoLineStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    line: StyleColor,
+    pub metrics: Metrics,
+    pub line: StyleColor,
 }
 
 /// The Freeze Lasso's path while it is drawn, a canvas control over document points: the bad tone when it freezes,

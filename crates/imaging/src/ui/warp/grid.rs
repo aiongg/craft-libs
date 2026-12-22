@@ -73,18 +73,19 @@ impl<'a> WarpRule<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct WarpGridStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    line: StyleColor,
-    arm: StyleColor,
-    split: StyleColor,
-    halo: StyleColor,
-    anchor: HandleLook,
-    end: HandleLook,
+    pub metrics: Metrics,
+    pub line: StyleColor,
+    pub arm: StyleColor,
+    pub split: StyleColor,
+    pub halo: StyleColor,
+    pub anchor: HandleLook,
+    pub end: HandleLook,
     /// How far from an anchor or a handle end a press takes it.
-    reach: f32,
+    pub reach: f32,
     /// How far from the pointer a handle and its arm show; measured to the handle or to its anchor.
-    reveal: f32,
+    pub reveal: f32,
 }
 
 /// The most thin guide lines a host can ask for inside one cell, each way. It only bounds the work

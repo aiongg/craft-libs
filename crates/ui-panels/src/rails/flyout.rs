@@ -53,20 +53,21 @@ const BAR: PartKey = PartKey::new("bar");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FlyoutButtonStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring the button shows while it has keyboard focus: a face paints none.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The side of the corner square a press opens the flyout from: the painted triangle's side with its inset on
     /// either side.
-    mark: f32,
+    pub mark: f32,
     /// The side of the painted triangle with its inset from the corner: the corner square never shrinks below it.
-    painted: f32,
+    pub painted: f32,
     /// The side of the glyph the face draws in the button's middle, which the corner square's padding stays clear of.
-    glyph: f32,
+    pub glyph: f32,
     /// The button's glyph role, which its face shows the icon in.
-    glyphs: GlyphRole,
+    pub glyphs: GlyphRole,
 }
 
 /// A rail button that is dragged and takes drops while the toolbar is edited.

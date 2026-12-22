@@ -31,19 +31,21 @@ const FOLD: PartKey = PartKey::new("fold");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SegmentedStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// Between wrapped lines, and between neighbouring segments of a strip with any word.
-    gap: f32,
+    pub gap: f32,
     /// Between neighbouring segments of a strip whose segments are all icon-only, as between the icon buttons of a row.
-    icon_gap: f32,
-    height: f32,
+    pub icon_gap: f32,
+    pub height: f32,
     /// The side of the folded strip's icon, as a segment's icon is.
-    glyph: f32,
+    pub glyph: f32,
     /// The dot on the folded strip's icon button while a value is picked.
-    marker: MarkerStyle,
+    pub marker: MarkerStyle,
 }
 
 /// A row of segments over one value. A `Mixed` binding picks none.

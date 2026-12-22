@@ -174,18 +174,19 @@ fn pixel(pos: [f64; 2], size: [u32; 2]) -> Option<[f64; 2]> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorSamplerMarksStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The reticle and its number.
-    ink: StyleColor,
+    pub ink: StyleColor,
     /// The outline under the reticle and the number's shadow, so the marks read on any image.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The reticle's radius.
-    radius: f32,
+    pub radius: f32,
     /// How far the ticks reach past the circle.
-    tick: f32,
+    pub tick: f32,
     /// The number's offset from the reticle's centre, and its shadow's offset from the number.
-    shadow: f32,
+    pub shadow: f32,
 }
 
 /// The marker's reach, by this crate's design: the circle's pixels span this many device pixels off the centre pixel

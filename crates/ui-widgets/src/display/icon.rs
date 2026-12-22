@@ -15,11 +15,12 @@ pub(crate) mod stories;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct IconStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The side and the ink colour.
     #[style(icon)]
-    icon: IconLook,
+    pub icon: IconLook,
 }
 
 /// An icon. It mirrors under right-to-left when it has a reading direction. It is decoration unless labelled: only

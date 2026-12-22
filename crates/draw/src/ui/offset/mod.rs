@@ -87,15 +87,17 @@ impl OffsetHandle {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct OffsetHandlesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    line: StyleColor,
-    radius: f32,
-    stem: f32,
-    hit: f32,
-    dash: f32,
+    pub focus: FocusLook,
+    pub line: StyleColor,
+    pub radius: f32,
+    pub stem: f32,
+    pub hit: f32,
+    pub dash: f32,
 }
 
 /// What [`OffsetHandles`] returns.

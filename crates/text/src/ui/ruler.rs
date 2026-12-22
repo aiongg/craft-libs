@@ -347,59 +347,61 @@ pub(super) struct Report {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TextRulerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The face: the prop's, else the component set's.
-    face: RulerFace,
+    pub face: RulerFace,
     /// The strip round the centred face's bar.
-    strip: StyleColor,
+    pub strip: StyleColor,
     /// The column.
-    fill: StyleColor,
+    pub fill: StyleColor,
     /// The margins beside the column.
-    margin: StyleColor,
+    pub margin: StyleColor,
     /// The ticks.
-    tick: StyleColor,
+    pub tick: StyleColor,
     /// The markers' fill.
-    marker_fill: StyleColor,
+    pub marker_fill: StyleColor,
     /// A stop dragged off the strip.
-    marker_off: StyleColor,
+    pub marker_off: StyleColor,
     /// The markers' lines; the picked stop takes the accent.
-    marker: Stateful<StyleColor>,
+    pub marker: Stateful<StyleColor>,
     /// The tick numbers.
     #[style(text)]
-    label: TextLook,
+    pub label: TextLook,
     /// The tab selector's box: the column's colour, the state layer over it under the pointer and pressed.
-    selector: Stateful<StyleColor>,
+    pub selector: Stateful<StyleColor>,
     /// The side of the tab selector's box.
-    selector_side: f32,
+    pub selector_side: f32,
     /// The rounding of the tab selector's box.
-    selector_radius: CornerRadius,
+    pub selector_radius: CornerRadius,
     /// The strip's depth.
-    thickness: f32,
+    pub thickness: f32,
     /// The gap between a tick and its number.
-    pad: f32,
+    pub pad: f32,
     /// The width of an indent marker.
-    marker_width: f32,
+    pub marker_width: f32,
     /// The width of a table column marker.
-    column_width: f32,
+    pub column_width: f32,
     /// The height of an indent triangle and of the left indent's box.
-    marker_height: f32,
+    pub marker_height: f32,
     /// The height of a stop's stem.
-    stem: f32,
+    pub stem: f32,
     /// The length of a stop's foot.
-    foot: f32,
+    pub foot: f32,
     /// The radius of a decimal stop's dot.
-    dot: f32,
+    pub dot: f32,
     /// The gap between the grip lines of a table column marker.
-    grip_gap: f32,
+    pub grip_gap: f32,
     /// How far a grip line reaches above and below the marker's middle.
-    grip_reach: f32,
+    pub grip_reach: f32,
     /// The least side of a marker's press area, centred on the marker.
-    grab: f32,
+    pub grab: f32,
     /// The least length of the ruler, which spans the width it is given.
-    length: f32,
+    pub length: f32,
 }
 
 /// The ruler for one paragraph, shown in the strip the app lays out (a canvas ruler, or the Tabs panel's own

@@ -37,30 +37,33 @@ pub enum SplitMenuEnablement {
 #[style(variants = [Variant::SECONDARY, Variant::PRIMARY, Variant::GHOST, Variant::DANGER, Variant::look(Emphasis::Outline, Tone::Accent), super::FILLED])]
 #[non_exhaustive]
 pub struct SplitButtonStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The label.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The leading icon.
     #[style(icon)]
-    icon: IconLook,
-    face: FaceLook,
+    pub icon: IconLook,
+    pub face: FaceLook,
     /// What each part adds over the surface: clear at rest, the variant's hover and pressed fills.
-    part_fill: Stateful<StyleColor>,
+    pub part_fill: Stateful<StyleColor>,
     /// The chevron: the variant's secondary-glyph ink, muted on a neutral button without fill.
-    chevron: Stateful<StyleColor>,
+    pub chevron: Stateful<StyleColor>,
     /// The line between the parts, in the variant's edge colour.
-    divider: Stateful<StyleColor>,
+    pub divider: Stateful<StyleColor>,
     /// The divider rule's width.
-    divider_width: RuleWidth,
+    pub divider_width: RuleWidth,
     /// The divider's gap from the top and bottom edges.
-    divider_inset: f32,
-    radius: CornerRadius,
+    pub divider_inset: f32,
+    pub radius: CornerRadius,
 }
 
 /// What a split button reports: whether its action runs, and the entry picked from the menu this pass.

@@ -108,27 +108,30 @@ pub enum DialSize {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct AngleDialStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The needle.
-    needle: Stateful<StyleColor>,
+    pub needle: Stateful<StyleColor>,
     /// The needle's line width.
-    needle_width: StrokeWidth,
+    pub needle_width: StrokeWidth,
     /// The sweep's arc, when the look draws it.
-    arc: Option<Stateful<StyleColor>>,
+    pub arc: Option<Stateful<StyleColor>>,
     /// The dot at the centre.
-    hub_fill: Stateful<StyleColor>,
+    pub hub_fill: Stateful<StyleColor>,
     /// From the face's edge to the needle's tip.
-    needle_inset: f32,
+    pub needle_inset: f32,
     /// The radius of the dot at the centre.
-    hub: f32,
+    pub hub: f32,
     /// The radius round the centre within which the pointer changes nothing.
-    dead_zone: f32,
-    travel: f32,
+    pub dead_zone: f32,
+    pub travel: f32,
 }
 
 /// An angle in degrees: a dial whose needle points where the pointer is.

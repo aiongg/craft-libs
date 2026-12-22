@@ -28,10 +28,11 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MenuStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The padding of the popup around the rows.
-    pad: f32,
+    pub pad: f32,
 }
 
 /// The neighbouring menu a top-level menu asks its bar for when Left or Right reaches it unhandled. The directions
@@ -675,12 +676,15 @@ const FIELD: HostedKey = ("field", 0);
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MenuFieldRowStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The text.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
 }
 
 /// What a [`MenuFieldRow`] returns. The field's output goes to the closure the row was built with.

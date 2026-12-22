@@ -122,7 +122,8 @@ fn resolve_inputs(inputs: &TokenInputs) -> Arc<UiTokens> {
         &inputs.icon_packs,
         &inputs.app_icon_sets,
     );
-    Arc::new(if inputs.message { tokens.message_box() } else { tokens })
+    let tokens = if inputs.message { tokens.message_box() } else { tokens };
+    Arc::new(if inputs.adjustments.is_empty() { tokens } else { tokens.adjusted(&inputs.adjustments) })
 }
 
 /// What the resolved root tokens depend on. The sizes, the icon packs and the app-icon sets are compared by identity, as `set_input` does.
@@ -145,6 +146,8 @@ pub(crate) struct TokenInputs {
     pub(super) app_icon_sets: Arc<AppIconSets>,
     /// The set is a message box's (`ThemeScope::message_box`).
     pub(super) message: bool,
+    /// The changes the scopes make to the resolved set, outermost first (`ThemeScope::adjust`).
+    pub(super) adjustments: Vec<&'static crate::style::TokenAdjust>,
 }
 
 impl TokenInputs {
@@ -163,6 +166,7 @@ impl TokenInputs {
             icon_packs: root.icon_packs.clone(),
             app_icon_sets: root.app_icon_sets.clone(),
             message: false,
+            adjustments: Vec::new(),
         }
     }
 
@@ -181,6 +185,7 @@ impl TokenInputs {
             && (Arc::ptr_eq(&self.icon_packs, &other.icon_packs) || self.icon_packs == other.icon_packs)
             && (Arc::ptr_eq(&self.app_icon_sets, &other.app_icon_sets) || self.app_icon_sets == other.app_icon_sets)
             && self.message == other.message
+            && self.adjustments == other.adjustments
     }
 
     fn same(&self, other: &TokenInputs) -> bool {
@@ -196,6 +201,7 @@ impl TokenInputs {
             && same_packs(&self.icon_packs, &other.icon_packs)
             && same_app_icon_sets(&self.app_icon_sets, &other.app_icon_sets)
             && self.message == other.message
+            && self.adjustments == other.adjustments
     }
 }
 

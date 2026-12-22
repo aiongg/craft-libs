@@ -50,13 +50,14 @@ const HANDLE: PartKey = PartKey::new("handle");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ArtboardOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
     /// Between a board's top edge and its name label, as the `Pasteboard` sets it.
-    name_gap: f32,
+    pub name_gap: f32,
     /// The outline of the boards a move lines up, unless the app gives its smart guide colour.
-    smart: StyleColor,
+    pub smart: StyleColor,
 }
 
 /// What the control reports.

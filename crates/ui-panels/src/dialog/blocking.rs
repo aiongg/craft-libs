@@ -19,8 +19,9 @@ use egui::Ui;
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BlockingOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// A modal layer that takes the window's input while it is shown, with the wait cursor. Its label is the accessible

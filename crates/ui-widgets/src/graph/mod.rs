@@ -263,40 +263,41 @@ fn shown<T: Value + Clone>(bind: Option<&mut Bind<'_, T>>, kept: Option<T>) -> O
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct NodeGraphStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    wire: Stateful<StyleColor>,
+    pub metrics: Metrics,
+    pub wire: Stateful<StyleColor>,
     /// The wire a drag is making.
-    loose: StyleColor,
+    pub loose: StyleColor,
     /// The edge of a backdrop.
-    backdrop_edge: Stateful<StyleColor>,
+    pub backdrop_edge: Stateful<StyleColor>,
     /// The type role of a node's title.
-    title_role: TypeRole,
+    pub title_role: TypeRole,
     /// The type role of an annotation's text.
-    text_role: TypeRole,
+    pub text_role: TypeRole,
     /// The ink of a note's text.
-    note_text: Stateful<StyleColor>,
+    pub note_text: Stateful<StyleColor>,
     /// The ink of a marker.
-    marker: StyleColor,
+    pub marker: StyleColor,
     /// The corners of a selected marker's outline.
-    marker_radius: CornerRadius,
+    pub marker_radius: CornerRadius,
     /// The ink of a backdrop's resize grip.
-    grip: StyleColor,
+    pub grip: StyleColor,
     /// The least size a backdrop resizes to.
-    backdrop_min: Vec2,
+    pub backdrop_min: Vec2,
     /// The side of a backdrop's resize grip.
-    grip_side: f32,
+    pub grip_side: f32,
     /// The ink of a wire that touches a selected node and is not itself selected.
-    hot: StyleColor,
+    pub hot: StyleColor,
     /// The ink of a dimmed wire (`WireLook::dimmed`): the resting wire's tone, faded toward whatever lies under it.
-    dimmed: StyleColor,
+    pub dimmed: StyleColor,
     /// How far an outside port name stands from its port, and the plate's margin around it.
-    label_gap: f32,
-    label_pad: f32,
+    pub label_gap: f32,
+    pub label_pad: f32,
     /// The size of a footer's caption role, which `NodeTextBounds` keeps on screen.
-    caption_size: f32,
+    pub caption_size: f32,
     /// The ink of a footer's caption.
-    caption: StyleColor,
+    pub caption: StyleColor,
 }
 
 /// A graph of nodes at stored positions, joined by wires. `positions` and `kinds` are indexed by `NodeId`.

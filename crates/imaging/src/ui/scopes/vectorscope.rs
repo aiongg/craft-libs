@@ -169,33 +169,34 @@ pub enum VectorscopeGraticule {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct VectorscopeStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The plot's well.
-    well: StyleColor,
-    radius: CornerRadius,
-    ring: StyleColor,
-    spoke: StyleColor,
-    skin_tone: StyleColor,
+    pub well: StyleColor,
+    pub radius: CornerRadius,
+    pub ring: StyleColor,
+    pub spoke: StyleColor,
+    pub skin_tone: StyleColor,
     /// The hover target's inner and outer strokes.
-    target_inner: StyleColor,
-    target_outer: StyleColor,
+    pub target_inner: StyleColor,
+    pub target_outer: StyleColor,
     /// The arm of the hover target's cross.
-    target_arm: f32,
+    pub target_arm: f32,
     /// The brightness of the hue colours, from `data.red`.
-    level: f32,
-    letter_size: f32,
+    pub level: f32,
+    pub letter_size: f32,
     /// The hue letters' ink under [`VectorscopeGraticule::Degrees`]; the other graticule writes each in its hue.
-    letter: StyleColor,
-    graticule: VectorscopeGraticule,
-    target_strong: f32,
-    target_weak: f32,
+    pub letter: StyleColor,
+    pub graticule: VectorscopeGraticule,
+    pub target_strong: f32,
+    pub target_weak: f32,
     /// A target's box edge.
-    target_stroke: StrokeWidth,
+    pub target_stroke: StrokeWidth,
     /// From a strong target's centre to its caption's, out along its hue, under [`VectorscopeGraticule::Degrees`].
-    caption_reach: f32,
+    pub caption_reach: f32,
     /// The default height range.
-    height: [f32; 2],
+    pub height: [f32; 2],
 }
 
 /// The vectorscope plot, usable alone or under the [`ScopePanel`](super::ScopePanel).

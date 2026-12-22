@@ -56,19 +56,21 @@ pub fn shares(widths: &[f64]) -> Vec<f64> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColumnBarStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    outline: StyleColor,
-    divider: StyleColor,
-    divider_active: StyleColor,
-    fill: StyleColor,
-    fill_alt: StyleColor,
-    label: StyleColor,
-    radius: CornerRadius,
+    pub focus: FocusLook,
+    pub outline: StyleColor,
+    pub divider: StyleColor,
+    pub divider_active: StyleColor,
+    pub fill: StyleColor,
+    pub fill_alt: StyleColor,
+    pub label: StyleColor,
+    pub radius: CornerRadius,
     /// How far from a divider the pointer still grabs it.
-    grab: f32,
+    pub grab: f32,
 }
 
 /// What the column bar reports.

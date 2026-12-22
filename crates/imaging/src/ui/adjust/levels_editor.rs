@@ -218,22 +218,23 @@ pub enum LevelsOutputs {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LevelsEditorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The height of a caption.
-    caption: f32,
+    pub caption: f32,
     /// The height of the input thumb row: its thumbs, so the gap under them is the one gap of the editor.
-    row: f32,
+    pub row: f32,
     /// The height of the output row: its thumbs and the bar they hang from.
-    bar_row: f32,
+    pub bar_row: f32,
     /// The height of a row of fields.
-    fields: f32,
+    pub fields: f32,
     /// The height of the row that prints each thumb's value beside it ([`LevelsFields::OnDemand`]).
-    value_row: f32,
+    pub value_row: f32,
     /// The width the editor asks for when the parent offers none.
-    width: f32,
+    pub width: f32,
     /// The light end of the output bar: the channel's bar colour.
-    bar: Color32,
+    pub bar: Color32,
 }
 
 /// What a levels editor reports.

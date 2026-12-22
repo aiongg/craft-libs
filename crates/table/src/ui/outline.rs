@@ -161,27 +161,29 @@ pub fn bands((rows, columns): (u8, u8), headings: bool, zoom: f32, lane_size: f3
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct OutlineBandStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The digit on a level button and the − or + on a group button.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// One lane at 100 % zoom.
-    lane: f32,
+    pub lane: f32,
     /// What a button's side is short of the lane.
-    margin: f32,
+    pub margin: f32,
     /// A button's least side.
-    min_side: f32,
+    pub min_side: f32,
     /// The first lane's inset.
-    inset: f32,
+    pub inset: f32,
     /// How far a button's hit area reaches past its square.
-    hit: f32,
-    radius: CornerRadius,
-    background: StyleColor,
-    button: StyleColor,
-    ink: StyleColor,
+    pub hit: f32,
+    pub radius: CornerRadius,
+    pub background: StyleColor,
+    pub button: StyleColor,
+    pub ink: StyleColor,
 }
 
 /// What the bands did this pass.

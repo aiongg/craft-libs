@@ -507,8 +507,9 @@ impl<P: Clone + Eq + Hash + Send + Sync + 'static> DropTarget<GroupDrag<P>> for 
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PaneFrameStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What a docked pane reports.

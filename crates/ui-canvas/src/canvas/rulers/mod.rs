@@ -131,39 +131,40 @@ impl RulerMargins {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct RulersStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The strips' thickness and the corner's side.
-    thickness: f32,
+    pub thickness: f32,
     /// Whether the strips are tall or slim: the scope's [`RulerStrip`].
-    strip: RulerStrip,
+    pub strip: RulerStrip,
     /// Between a tick and its label.
-    pad: f32,
+    pub pad: f32,
     /// Above a horizontal label of the edge face: `pad` in a tall strip, at most that in a slim one, where it is what
     /// the label and the short tick under it leave.
-    above: f32,
+    pub above: f32,
     /// How far a vertical label's next character sits below the one before: the label role's size.
-    pitch: f32,
+    pub pitch: f32,
     /// The face: the prop's, else the component set's.
-    face: RulerFace,
+    pub face: RulerFace,
     /// How the left strip writes its numbers: the scope's [`RulerNumbers`].
-    numbers: RulerNumbers,
+    pub numbers: RulerNumbers,
     /// Whether a locked zero point's corner shows its "+": the scope's [`LockedZeroMark`].
-    locked_mark: LockedZeroMark,
+    pub locked_mark: LockedZeroMark,
     /// The strips and the corner.
-    fill: StyleColor,
+    pub fill: StyleColor,
     /// The well: the edge face's margin bands, the centred face's bar.
-    well: StyleColor,
+    pub well: StyleColor,
     /// The centred face's margin bands, shaded as the desk round the page.
-    shade: StyleColor,
-    label: TextLook,
-    marker: StyleColor,
+    pub shade: StyleColor,
+    pub label: TextLook,
+    pub marker: StyleColor,
     /// The zero point's cross hairs over the view.
-    cross: StyleColor,
+    pub cross: StyleColor,
     /// The halo under the cross hairs, so they read on the paper, the pasteboard and any art.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The side of the "+" the corner shows to mark the draggable zero point.
-    origin_mark: f32,
+    pub origin_mark: f32,
 }
 
 impl RulersStyle {

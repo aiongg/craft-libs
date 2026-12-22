@@ -120,23 +120,26 @@ pub enum GuideDragLine {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GuideStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A guide that has no colour of its own.
-    line: StyleColor,
+    pub line: StyleColor,
     /// The selected guide.
-    selected: StyleColor,
+    pub selected: StyleColor,
     /// The line that follows the pointer while a guide is dragged.
-    drag: StyleColor,
+    pub drag: StyleColor,
     /// The outline that keeps the drag line visible over artwork and the pasteboard.
-    drag_outline: StyleColor,
-    focus: FocusLook,
+    pub drag_outline: StyleColor,
+    /// The focus ring.
+    pub focus: FocusLook,
     /// The width of a guide line.
-    width: f32,
+    pub width: f32,
     /// The width of the key guide's line.
-    key_width: f32,
-    dash: f32,
-    gap: f32,
+    pub key_width: f32,
+    pub dash: f32,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// What the guides report beyond the edit: selection, clicks and the secondary click.

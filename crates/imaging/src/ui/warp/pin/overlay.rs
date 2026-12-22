@@ -83,22 +83,23 @@ impl PinWarpCommands {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PinWarpStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A pin: a yellow marker, its ring in the selected colour while selected.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
     /// A selected pin's core diameter, in the marker's halo colour.
-    core: f32,
+    pub core: f32,
     /// The fixed-rotation ring and its line.
-    turn: StyleColor,
+    pub turn: StyleColor,
     /// The radius of the fixed-rotation ring.
-    turn_ring: f32,
+    pub turn_ring: f32,
     /// The mesh lines while Show Mesh is on.
-    mesh: StyleColor,
+    pub mesh: StyleColor,
     /// How far from a selected pin an Alt press turns it: the turn ring is the target.
-    turn_reach: f32,
+    pub turn_reach: f32,
     /// How far from a pin a press takes the mesh's pin hits.
-    reach: f32,
+    pub reach: f32,
 }
 
 /// What the pins report beyond the edit of the pin list.

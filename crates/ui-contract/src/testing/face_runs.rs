@@ -33,10 +33,11 @@ const LEADING: f32 = 1.5;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FaceRunsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    ink: StyleColor,
-    baseline: StyleColor,
+    pub metrics: Metrics,
+    pub ink: StyleColor,
+    pub baseline: StyleColor,
 }
 
 /// Three runs in a document face, as an input method's composition is drawn in the text's own font: at its own size,

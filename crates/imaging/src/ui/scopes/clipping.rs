@@ -73,7 +73,7 @@ pub enum ClippingMode {
 /// The data colours of the channels: `data.red`, `data.green`, `data.blue` and `data.scope`, as the style hooks read
 /// them from the tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ChannelInks([[u8; 4]; 4]);
+pub struct ChannelInks([[u8; 4]; 4]);
 
 impl ClippingFrame {
     /// The clipped channels: `shadows` at 0, `highlights` at 1.
@@ -111,16 +111,19 @@ impl ChannelInks {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ClipWarningStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    inks: ChannelInks,
+    pub focus: FocusLook,
+    pub inks: ChannelInks,
     /// The triangle's outline while the warning is on.
-    on: StyleColor,
+    pub on: StyleColor,
     /// The triangle's outline while it is off.
-    off: StyleColor,
-    side: f32,
+    pub off: StyleColor,
+    /// The side of the drawn mark, in points.
+    pub side: f32,
 }
 
 /// One clipping warning button: a triangle filled with the data colour of the clipped channels (`data.scope` when none
@@ -203,9 +206,10 @@ impl Component for ClipWarning<'_> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ClippingOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    inks: ChannelInks,
+    pub metrics: Metrics,
+    pub inks: ChannelInks,
 }
 
 /// The clipping overlay over a preview, a canvas control: one texture of the mask's size, nearest-sampled, drawn over

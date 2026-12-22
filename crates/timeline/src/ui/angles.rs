@@ -72,23 +72,25 @@ pub struct AngleSecondary {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct AngleGridStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    caption: StyleColor,
-    chip: StyleColor,
-    hover: StyleColor,
-    warn: StyleColor,
-    bad: StyleColor,
-    inset: f32,
-    chip_padding: f32,
-    chip_margin: f32,
+    pub focus: FocusLook,
+    pub caption: StyleColor,
+    pub chip: StyleColor,
+    pub hover: StyleColor,
+    pub warn: StyleColor,
+    pub bad: StyleColor,
+    pub inset: f32,
+    pub chip_padding: f32,
+    pub chip_margin: f32,
     /// How far the Record chip stands in from the view's top start corner: the regular pad, as a monitor's overlay
     /// controls stand in from its picture area.
-    record_inset: f32,
-    chip_horizontal_padding: f32,
-    radius: CornerRadius,
+    pub record_inset: f32,
+    pub chip_horizontal_padding: f32,
+    pub radius: CornerRadius,
 }
 
 /// What [`AngleGrid`] returns.

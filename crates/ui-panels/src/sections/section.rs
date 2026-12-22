@@ -23,8 +23,9 @@ pub(crate) mod stories;
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SectionStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What a section reports: its response, the header action taken this pass and what its reorder band did. The open

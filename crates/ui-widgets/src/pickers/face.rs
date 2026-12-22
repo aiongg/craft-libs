@@ -16,30 +16,31 @@ use egui::{Pos2, Rect, Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SelectFaceStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The picked option's text.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The text shown when nothing is picked.
     #[style(text)]
-    placeholder: TextLook,
+    pub placeholder: TextLook,
     /// The chevron.
     #[style(icon)]
-    chevron: IconLook,
+    pub chevron: IconLook,
     /// The height of the thumbnail: `size.thumb.sm`, a chip's `size.icon.sm`, or the face's `thumb_size`; its width
     /// follows the aspect.
-    thumb: f32,
+    pub thumb: f32,
     /// The line under the thumbnail.
     #[style(text)]
-    caption: TextLook,
+    pub caption: TextLook,
     /// The gap between the thumbnail and its caption: `gap.tight`.
-    caption_gap: f32,
+    pub caption_gap: f32,
     /// The field look the chevron is placed by.
-    field: FieldStyle,
+    pub field: FieldStyle,
     /// The field look a mark is placed by: its glyph at `size.icon.md`, the size of the icons beside it in an app's
     /// header, where the chevron keeps the control's glyph size.
-    marked: FieldStyle,
+    pub marked: FieldStyle,
 }
 
 /// How a select face is sized.

@@ -37,18 +37,19 @@ const PRODUCTIVITY_GAP_RATIO: f32 = 1.5;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PageMetricsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// Between pages, and between rows.
-    gap: f32,
+    pub gap: f32,
     /// Above the first and below the last row.
-    margin: f32,
+    pub margin: f32,
     /// Kept clear at each side.
-    side: f32,
+    pub side: f32,
     /// What Hide White Space leaves above and below a page's text area, at 100 % zoom.
-    white_space_pad: f32,
+    pub white_space_pad: f32,
     /// The seam Hide White Space draws between pages.
-    seam: f32,
+    pub seam: f32,
 }
 
 /// What the metrics report: the spacing the layout uses.
@@ -151,8 +152,9 @@ impl Component for PageMetrics {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PagePicturesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// The pictures of the pages on screen, over their frames: each page's own picture, in the state the pass found it

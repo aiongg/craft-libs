@@ -10,14 +10,15 @@ use egui::{Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SplitterStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    line: Stateful<StyleColor>,
+    pub metrics: Metrics,
+    pub line: Stateful<StyleColor>,
     /// The line of a column's inner edge: none at rest, as the column's frame already draws that edge, and the accent
     /// under the pointer.
-    edge_line: Stateful<StyleColor>,
+    pub edge_line: Stateful<StyleColor>,
     /// The line's width: thin at rest, thick under the pointer.
-    width: Stateful<f32>,
+    pub width: Stateful<f32>,
 }
 
 /// What a splitter between panes paints at rest. An app sets it once at its root (`RootEnv::values`); the default is

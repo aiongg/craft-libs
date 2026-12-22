@@ -87,6 +87,8 @@ pub struct StyleCx<'a> {
     line_ratio: f32,
     ctx: &'a Context,
     values: &'a AppValues,
+    /// The adjustment of the instance the style is for; the key folds it in.
+    adjust: Option<&'static dyn super::AnyAdjust>,
     /// The component whose motion memory `exiting` reads, and the motion policy it runs under; set by the collection
     /// hook for the layout it asks of the component.
     owner: Option<(Id, MotionPolicy)>,
@@ -195,6 +197,7 @@ impl<'a> StyleCx<'a> {
             line_ratio,
             ctx,
             values,
+            adjust: None,
             owner: None,
             measuring: None,
         }
@@ -268,6 +271,20 @@ impl<'a> StyleCx<'a> {
         let Some((id, policy)) = self.owner else { return Vec::new() };
         let listed: Vec<Id> = listed.iter().map(crate::runtime::motion::key_id).collect();
         crate::runtime::motion::peek_exiting(self.ctx, id, policy, name, spec, &listed)
+    }
+
+    /// The same context for an instance with an adjustment of its own.
+    pub(crate) fn adjusted(self, adjust: Option<&'static dyn super::AnyAdjust>) -> Self {
+        let key = adjust.map_or(self.key, |adjust| self.key.folded(super::adjust_key(adjust)));
+        StyleCx { adjust, key, ..self }
+    }
+
+    /// Runs the adjustments of the scopes around the component and of the instance on `style`.
+    pub(crate) fn run_adjustments<S: super::ComponentStyle>(&self, style: &mut S) {
+        self.values.get::<super::Adjustments>().run(style, self);
+        if let Some(adjust) = self.adjust {
+            adjust.apply_to(style, self);
+        }
     }
 
     /// The same context with another variant.

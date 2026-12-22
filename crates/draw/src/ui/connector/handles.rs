@@ -32,11 +32,12 @@ const BEND: PartKey = PartKey::new("bend");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ConnectorHandlesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    look: ConnectorLook,
+    pub metrics: Metrics,
+    pub look: ConnectorLook,
     /// How far from a site or a side of a target an end still glues to it.
-    reach: f32,
+    pub reach: f32,
 }
 
 /// What a drag started from: the connector as it was when the press went down.

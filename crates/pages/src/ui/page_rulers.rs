@@ -76,39 +76,41 @@ impl Outcome for VerticalRulerOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct VerticalRulerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The face: the prop's, else the component set's.
-    face: RulerFace,
+    pub face: RulerFace,
     /// The strip round the centred face's bar.
-    strip: StyleColor,
+    pub strip: StyleColor,
     /// The text range.
-    fill: StyleColor,
+    pub fill: StyleColor,
     /// The margins above and below it.
-    margin: StyleColor,
+    pub margin: StyleColor,
     /// The ticks.
-    tick: StyleColor,
+    pub tick: StyleColor,
     /// The grips' lines.
-    marker: StyleColor,
+    pub marker: StyleColor,
     /// The tick numbers.
     #[style(text)]
-    label: TextLook,
+    pub label: TextLook,
     /// The strip's width.
-    thickness: f32,
+    pub thickness: f32,
     /// The gap between a tick and its number.
-    pad: f32,
+    pub pad: f32,
     /// The height of a row grip.
-    grip: f32,
+    pub grip: f32,
     /// The least height of a row grip's press area, centred on the grip.
-    grab: f32,
+    pub grab: f32,
     /// The gap between the grip lines.
-    grip_gap: f32,
+    pub grip_gap: f32,
     /// How far a grip line reaches to each side of the grip's middle.
-    grip_reach: f32,
+    pub grip_reach: f32,
     /// The least length of the ruler.
-    length: f32,
+    pub length: f32,
 }
 
 /// The press that began a row grip drag: the grip and the border's position then.

@@ -19,18 +19,20 @@ const LENGTH_IN_HEIGHTS: f32 = 2.0;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SwitchStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The track.
-    track: SurfaceLook,
+    pub track: SurfaceLook,
     /// The thumb: a round knob surface, with its outline and shadow.
-    thumb: Stateful<SurfaceStyle>,
-    width: f32,
-    height: f32,
+    pub thumb: Stateful<SurfaceStyle>,
+    pub width: f32,
+    pub height: f32,
     /// Between the track's edge and the thumb.
-    inset: f32,
+    pub inset: f32,
 }
 
 /// A switch over a bool; a `Mixed` binding rests the thumb in the middle and a click turns it on.

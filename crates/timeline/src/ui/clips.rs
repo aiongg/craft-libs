@@ -1717,10 +1717,11 @@ struct OwnGesture {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ClipLaneStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    clip: ClipLook,
-    height: f32,
+    pub metrics: Metrics,
+    pub clip: ClipLook,
+    pub height: f32,
 }
 
 /// What a clip lane shown on its own reports in a pass.

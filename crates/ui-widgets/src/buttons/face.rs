@@ -17,7 +17,7 @@ use egui::{Rect, Vec2, pos2};
 
 /// The parts of a button's look that the face paints besides its text and icon looks.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FaceLook {
+pub struct FaceLook {
     /// The gap between icon and label.
     pub gap: f32,
     /// The colour of the chord and of the detail line: the variant's muted ink, as a `Kbd` chord is muted.

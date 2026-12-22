@@ -190,25 +190,27 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MenuItemStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The label and the marks.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The row's icon, the check and radio marks and the submenu arrow.
     #[style(icon)]
-    icon: IconLook,
+    pub icon: IconLook,
     /// The detail line under the label, in `text.muted`.
     #[style(text)]
-    detail: TextLook,
+    pub detail: TextLook,
     /// The least space between the label and the shortcut, and between the label and a sample: `space.gap.section`.
-    shortcut_gap: f32,
+    pub shortcut_gap: f32,
     /// The gap between a submenu and its parent menu: `space.gap.tight`.
-    submenu_gap: f32,
+    pub submenu_gap: f32,
     /// The shortcut reads in the label's type, not the `Kbd`'s own caption: [`MenuShortcutType::Label`].
-    shortcut_in_label_type: bool,
+    pub shortcut_in_label_type: bool,
 }
 
 /// What a row reports.

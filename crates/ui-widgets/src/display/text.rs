@@ -77,11 +77,12 @@ impl Elide {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TextStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The text in its shade.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
 }
 
 /// Text in a type role (body by default) and a shade (normal by default), or in the colour of a tone. It wraps at the room's width unless

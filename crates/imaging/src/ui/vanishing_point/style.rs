@@ -14,27 +14,28 @@ const GRID_FADE: f32 = 0.6;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct VanishingPointStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The node squares and the pending corners.
-    pub(super) handle: HandleLook,
+    pub handle: HandleLook,
     /// The side of the square that a press on a node reaches.
-    pub(super) reach: f32,
+    pub reach: f32,
     /// How far a press may move and still be a click, in points.
-    pub(super) slop: f32,
+    pub slop: f32,
     /// The length of the source cross's arms, from its centre.
-    pub(super) arm: f32,
-    pub(super) valid: StyleColor,
-    pub(super) questionable: StyleColor,
-    pub(super) invalid: StyleColor,
-    pub(super) valid_grid: StyleColor,
-    pub(super) questionable_grid: StyleColor,
+    pub arm: f32,
+    pub valid: StyleColor,
+    pub questionable: StyleColor,
+    pub invalid: StyleColor,
+    pub valid_grid: StyleColor,
+    pub questionable_grid: StyleColor,
     /// The fill of a node square.
-    pub(super) node_fill: StyleColor,
+    pub node_fill: StyleColor,
     /// The outline drawn under lines so they read on any image.
-    pub(super) halo: StyleColor,
+    pub halo: StyleColor,
     /// The ring's and the cross's own line.
-    pub(super) ink: StyleColor,
+    pub ink: StyleColor,
 }
 
 impl VanishingPointStyle {

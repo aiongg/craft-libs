@@ -16,10 +16,11 @@ use egui::{CornerRadius, Pos2, Rect, Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SymmetryOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    line: StyleColor,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub line: StyleColor,
+    pub handle: HandleLook,
 }
 
 /// The guides of a painting symmetry: each axis clipped to the page, a bare line in the overlay line colour, drawn

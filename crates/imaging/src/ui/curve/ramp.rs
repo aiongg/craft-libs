@@ -9,10 +9,11 @@ use egui::{Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ToneRampStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The side of the square a ramp asks for.
-    thickness: f32,
+    pub thickness: f32,
 }
 
 /// A gradient through `stops`, evenly spaced from the start of the bar to its end: two stops for the tone bars of a

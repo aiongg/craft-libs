@@ -170,26 +170,27 @@ impl PageFrame {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PasteboardStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The pasteboard unless the canvas sets a colour, before the pattern preference is applied.
-    surround: SurroundLook,
+    pub surround: SurroundLook,
     /// A page's drop shadow: the floating surface's shadow alone, blurred under a page of an unturned view.
-    shadow: SurfaceStyle,
+    pub shadow: SurfaceStyle,
     /// The shadow's colour and offset, for the plain offset copy under a page of a turned view.
-    turned_shadow: StyleColor,
-    shadow_offset: Vec2,
+    pub turned_shadow: StyleColor,
+    pub shadow_offset: Vec2,
     /// A page's outline, and the edge of an artboard that is not the active one.
-    outline: StyleColor,
+    pub outline: StyleColor,
     /// The edge of the active artboard.
-    active_edge: StyleColor,
+    pub active_edge: StyleColor,
     /// The width of a page or artboard edge.
-    edge: f32,
+    pub edge: f32,
     /// A page name in the muted ink, and in the normal ink for the active artboard.
-    name: StyleColor,
-    name_active: StyleColor,
+    pub name: StyleColor,
+    pub name_active: StyleColor,
     /// Between a page's top edge and its name.
-    name_gap: f32,
+    pub name_gap: f32,
 }
 
 /// What the pasteboard reports: its response, the page name clicked and the pasteboard menu request.

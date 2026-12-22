@@ -32,32 +32,35 @@ pub(crate) const TRACK: PartKey = PartKey::new("track");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SliderStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The labels under labelled marks.
     #[style(text)]
-    mark_text: TextLook,
+    pub mark_text: TextLook,
     /// The track and the part of it from the start edge to the thumb.
-    track: TrackLook,
+    pub track: TrackLook,
     /// The room marks keep.
-    space: MarkSpace,
+    pub space: MarkSpace,
     /// The thumb: the theme's knob.
-    knob: Stateful<SurfaceStyle>,
+    pub knob: Stateful<SurfaceStyle>,
     /// The shape of the drawn thumb: the theme's knob, a tab for a cap, round for a dot over a picture.
-    shape: KnobShape,
+    pub shape: KnobShape,
     /// The ring round the thumb while a press at the pointer would move it.
-    ring: ThumbRing,
+    pub ring: ThumbRing,
     /// The size of the drawn thumb.
-    thumb: Vec2,
+    pub thumb: Vec2,
     /// The thickness of a colour channel's band, the track face over a triangle pointer: `size.ramp.bar`.
-    band: f32,
+    pub band: f32,
     /// The length a slider asks for along its axis.
-    length: f32,
+    pub length: f32,
     /// The lines at the ends of a trimmed span.
-    trim: StyleColor,
-    cap: Stateful<SurfaceStyle>,
+    pub trim: StyleColor,
+    /// The knob of a `SliderThumb::Cap`, filled in the accent while pressed.
+    pub cap: Stateful<SurfaceStyle>,
 }
 
 /// The running drag: where the thumb was along the track when it began, and what the press moves.

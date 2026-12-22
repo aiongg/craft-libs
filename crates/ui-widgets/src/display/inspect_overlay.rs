@@ -35,19 +35,20 @@ impl Default for InspectLayers {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct InspectOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    guide: StyleColor,
-    band: StyleColor,
-    stroke: StyleColor,
-    flagged: StyleColor,
-    halo: StyleColor,
-    marquee: StyleColor,
-    marquee_fill: StyleColor,
-    badge: StyleColor,
-    badge_text: StyleColor,
+    pub metrics: Metrics,
+    pub guide: StyleColor,
+    pub band: StyleColor,
+    pub stroke: StyleColor,
+    pub flagged: StyleColor,
+    pub halo: StyleColor,
+    pub marquee: StyleColor,
+    pub marquee_fill: StyleColor,
+    pub badge: StyleColor,
+    pub badge_text: StyleColor,
     /// The width of the ring round a badge: `stroke.thin`.
-    badge_ring: f32,
+    pub badge_ring: f32,
     /// Hit areas under this size across are flagged.
     pub min_target: f32,
 }

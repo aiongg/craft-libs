@@ -21,7 +21,7 @@ const LEADING_LOOKED_AT: usize = 5;
 
 /// The sizes the script's parts take, from the tokens.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Sizes {
+pub struct Sizes {
     /// The least height of a row, and the padding above and below its text.
     pub row_least: f32,
     pub row_pad: f32,
@@ -60,15 +60,15 @@ pub(super) struct Sizes {
     pub zigzag: f32,
     /// The thickness of the scroll bars.
     pub bar: f32,
-    wrap_least: f32,
-    setup_room: f32,
-    wrap_most: f32,
-    narrow_room: f32,
-    text_least: f32,
-    inset_least: f32,
-    inset_floor: f32,
-    inset_default: f32,
-    gutter: f32,
+    pub wrap_least: f32,
+    pub setup_room: f32,
+    pub wrap_most: f32,
+    pub narrow_room: f32,
+    pub text_least: f32,
+    pub inset_least: f32,
+    pub inset_floor: f32,
+    pub inset_default: f32,
+    pub gutter: f32,
 }
 
 impl Sizes {

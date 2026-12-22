@@ -105,24 +105,25 @@ fn dotted_outline(draw: &Draw<'_>, quad: &[Pos2], clip: Rect, pixels_per_point: 
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SliceOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
     /// The slice colour, unless the app's preference overrides it.
-    line: StyleColor,
+    pub line: StyleColor,
     /// The selected slice.
-    selected: StyleColor,
+    pub selected: StyleColor,
     /// An auto slice's badge.
-    auto_fill: StyleColor,
+    pub auto_fill: StyleColor,
     /// The badge text.
-    text: StyleColor,
+    pub text: StyleColor,
     /// A badge's padding around the number and its offset from the slice's corner.
-    gap: f32,
+    pub gap: f32,
     /// A badge's corner radius.
-    radius: f32,
+    pub radius: f32,
     /// The dash and the gap of an auto slice's line.
-    dash: f32,
-    dash_gap: f32,
+    pub dash: f32,
+    pub dash_gap: f32,
 }
 
 /// What the control reports: the events of the pass in order.

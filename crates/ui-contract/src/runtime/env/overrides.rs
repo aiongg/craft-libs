@@ -26,6 +26,7 @@ pub struct ThemeScope {
     contrast: Option<Contrast>,
     density: Option<Size>,
     message: bool,
+    adjustments: Vec<&'static crate::style::TokenAdjust>,
 }
 
 impl ThemeScope {
@@ -72,6 +73,12 @@ impl ThemeScope {
         self
     }
 
+    /// Changes the scope's resolved tokens with `adjust`, after those of the scopes around it.
+    pub fn adjust(mut self, adjust: &'static crate::style::TokenAdjust) -> Self {
+        self.adjustments.push(adjust);
+        self
+    }
+
     /// Puts the scope's tokens into `scoped`.
     pub(crate) fn apply(&self, ctx: &Context, scoped: &mut Scoped) {
         let mut inputs = (*scoped.token_inputs).clone();
@@ -94,6 +101,7 @@ impl ThemeScope {
         if self.message {
             inputs.message = true;
         }
+        inputs.adjustments.extend(&self.adjustments);
         let inherited = scoped.inherited_mut();
         inherited.tokens = tokens_for(ctx, &inputs);
         inherited.token_inputs = Arc::new(inputs);
@@ -108,6 +116,7 @@ impl PartialEq for ThemeScope {
             && self.contrast == other.contrast
             && self.density == other.density
             && self.message == other.message
+            && self.adjustments == other.adjustments
     }
 }
 
@@ -120,6 +129,7 @@ impl std::fmt::Debug for ThemeScope {
             .field("contrast", &self.contrast)
             .field("density", &self.density)
             .field("message", &self.message)
+            .field("adjustments", &self.adjustments)
             .finish()
     }
 }
@@ -179,6 +189,10 @@ pub struct Overrides {
     pub words: Option<WordsOverride>,
     /// App values set for the scope.
     pub values: AppValues,
+    /// The tokens the scope resolves: a theme, a mode, a density or a change of its own.
+    pub theme: Option<ThemeScope>,
+    /// The adjustments `adjust` added.
+    adjustments: Vec<&'static dyn crate::style::AnyAdjust>,
     /// The child `Ui`'s id salt, as `ui.push_id` gives it: the ids of what it shows derive from it.
     pub id_salt: Option<egui::Id>,
 }
@@ -194,7 +208,23 @@ pub enum WordsOverride {
 }
 
 impl Overrides {
+    /// Changes the resolved tokens of the scope with `adjust`: `ThemeScope::adjust` on `theme`.
+    pub fn adjust_tokens(&mut self, adjust: &'static crate::style::TokenAdjust) -> &mut Self {
+        self.theme = Some(self.theme.take().unwrap_or_default().adjust(adjust));
+        self
+    }
+
+    /// Changes the styles of the adjustment's type in the scope, the components composites are made of included. It
+    /// runs after the app's adjustments and those of the scopes around this one.
+    pub fn adjust(&mut self, adjust: &'static dyn crate::style::AnyAdjust) -> &mut Self {
+        self.adjustments.push(adjust);
+        self
+    }
+
     fn apply(self, ctx: &Context, scoped: &mut Scoped) {
+        if let Some(theme) = &self.theme {
+            theme.apply(ctx, scoped);
+        }
         if let Some(size) = self.size {
             scoped.size = size;
         }
@@ -229,6 +259,11 @@ impl Overrides {
             None => {}
         }
         scoped.extend_values(&self.values);
+        if !self.adjustments.is_empty() {
+            let mut values = AppValues::default();
+            values.set(scoped.values.get::<crate::style::Adjustments>().with(&self.adjustments));
+            scoped.extend_values(&values);
+        }
     }
 }
 

@@ -16,9 +16,10 @@ use egui::{Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct AdjustHandlesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
 }
 
 /// Paint-only circle handles at document points, using the shared handle painter and yellow data colour.

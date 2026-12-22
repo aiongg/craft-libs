@@ -15,7 +15,7 @@ use std::rc::Rc;
 #[non_exhaustive]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What reached a leaf.

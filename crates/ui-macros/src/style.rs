@@ -15,10 +15,19 @@ enum Part {
     Icon,
 }
 
-fn part_of(field: &Field) -> syn::Result<Option<Part>> {
-    let mut part = None;
+/// The part `field` is, and the rule that every field of a public style (`of_public`) is public or says why not.
+fn part_of(field: &Field, of_public: bool) -> syn::Result<Option<Part>> {
+    let (mut part, mut closed) = (None, false);
     for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("style")) {
         attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("closed") {
+                let why: syn::LitStr = meta.value()?.parse()?;
+                if why.value().trim().is_empty() {
+                    return Err(syn::Error::new_spanned(why, "`closed` says why an app can't change the field"));
+                }
+                closed = true;
+                return Ok(());
+            }
             let found = if meta.path.is_ident("surface") {
                 Part::Surface
             } else if meta.path.is_ident("focus") {
@@ -39,6 +48,13 @@ fn part_of(field: &Field) -> syn::Result<Option<Part>> {
             }
             Ok(())
         })?;
+    }
+    let open = matches!(field.vis, syn::Visibility::Public(_));
+    if of_public && !open && !closed {
+        return Err(syn::Error::new_spanned(
+            field,
+            "a field of a public style is `pub`, so an app can change it with an `Adjust`; `#[style(closed = \"why\")]` keeps it private",
+        ));
     }
     Ok(part)
 }
@@ -83,8 +99,9 @@ pub(crate) fn derive(input: TokenStream) -> syn::Result<TokenStream> {
     let fields = named_fields(&input, "ComponentStyle")?;
     let (mut surface, mut focus, mut metrics): (Option<&Field>, Option<&Field>, Option<&Field>) = (None, None, None);
     let (mut texts, mut icons): (Vec<&Field>, Vec<&Field>) = (Vec::new(), Vec::new());
+    let of_public = matches!(input.vis, syn::Visibility::Public(_));
     for field in &fields {
-        let slot = match part_of(field)? {
+        let slot = match part_of(field, of_public)? {
             Some(Part::Text) => {
                 texts.push(field);
                 continue;

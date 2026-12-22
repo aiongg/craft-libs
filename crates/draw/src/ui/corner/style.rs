@@ -11,22 +11,23 @@ const MIN_SIDE: f32 = 30.0;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CornerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    pub(super) metrics: Metrics,
+    pub metrics: Metrics,
     /// The widget's diameter.
-    pub(super) widget: f32,
+    pub widget: f32,
     /// The inner dot's diameter.
-    pub(super) dot: f32,
+    pub dot: f32,
     /// The pointer's reach.
-    pub(super) reach: f32,
+    pub reach: f32,
     /// The least distance inside a corner: [`CornerWidgets::INSET`](super::CornerWidgets::INSET).
-    pub(super) inset: f32,
+    pub inset: f32,
     /// The shortest side, on the screen, whose corners show widgets.
-    pub(super) min_side: f32,
+    pub min_side: f32,
     /// The fill: `overlay.handle_fill`.
-    pub(super) fill: StyleColor,
+    pub fill: StyleColor,
     /// The outline and the dot: `overlay.line`.
-    pub(super) color: StyleColor,
+    pub color: StyleColor,
 }
 
 impl CornerStyle {

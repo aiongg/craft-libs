@@ -79,17 +79,18 @@ fn thumb_of(bar: PartKey) -> PartRef {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ScrollbarsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    look: ScrollBarLook,
-    document: Option<DocumentLook>,
-    margin: f32,
+    pub metrics: Metrics,
+    pub look: ScrollBarLook,
+    pub document: Option<DocumentLook>,
+    pub margin: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct DocumentLook {
-    corner: StyleColor,
-    arrow: Stateful<StyleColor>,
+pub struct DocumentLook {
+    pub corner: StyleColor,
+    pub arrow: Stateful<StyleColor>,
 }
 
 /// One axis of the view, in document units counted from the document's start on that axis.

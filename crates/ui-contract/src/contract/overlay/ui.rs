@@ -240,8 +240,9 @@ impl<'a> OverlayUi<'a> {
 /// The style of a popup body: its surface and padding come from the container.
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 pub struct PopupBodyStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What a popup body reports: its response.

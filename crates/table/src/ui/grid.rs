@@ -120,34 +120,37 @@ pub(crate) struct PassOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CellGridStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    pub(crate) sheet: SheetMetrics,
-    pub(crate) bands: Vec2,
-    pub(crate) background: StyleColor,
-    pub(crate) header: Stateful<StyleColor>,
-    pub(crate) header_text: Stateful<StyleColor>,
+    pub metrics: Metrics,
+    pub sheet: SheetMetrics,
+    pub bands: Vec2,
+    pub background: StyleColor,
+    pub header: Stateful<StyleColor>,
+    pub header_text: Stateful<StyleColor>,
     /// The line along the frozen panes' edge.
-    pub(crate) freeze_line: StyleColor,
-    pub(crate) accent: StyleColor,
+    pub freeze_line: StyleColor,
+    pub accent: StyleColor,
     /// The thickness of the accent bar on a selected line's header edge.
-    pub(crate) accent_bar: f32,
-    pub(crate) preview: StyleColor,
+    pub accent_bar: f32,
+    pub preview: StyleColor,
     /// The tint of a merged cell by its flags, the look a row tints its cells with.
-    pub(crate) tint: Stateful<StyleColor>,
-    pub(crate) handle_fill: StyleColor,
-    pub(crate) handle_ring: StyleColor,
-    pub(crate) edit_fill: StyleColor,
-    pub(crate) edit_edge: StyleColor,
-    pub(crate) handle: f32,
-    pub(crate) mark: f32,
-    pub(crate) pad: f32,
-    pub(crate) border_reach: f32,
+    pub tint: Stateful<StyleColor>,
+    pub handle_fill: StyleColor,
+    pub handle_ring: StyleColor,
+    pub edit_fill: StyleColor,
+    pub edit_edge: StyleColor,
+    pub handle: f32,
+    pub mark: f32,
+    pub pad: f32,
+    pub border_reach: f32,
     /// The room between a filter button and its header cell's end edge.
-    pub(crate) inset: f32,
-    pub(crate) gap: f32,
+    pub inset: f32,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// The cell grid: a sheet of cells with headers, frozen panes, merged cells, a selection of ranges, an in-cell editor,

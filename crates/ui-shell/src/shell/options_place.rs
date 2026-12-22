@@ -157,11 +157,12 @@ impl DropTarget<OptionsBarDrag> for PlaceTarget {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BarGripStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The side and the ink colour of the grip icon.
     #[style(icon)]
-    icon: IconLook,
+    pub icon: IconLook,
 }
 
 /// The grip of an options bar: a drag on it starts a drag session that moves the bar and docks or floats it on the
@@ -254,8 +255,9 @@ impl Component for BarGrip {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FloatingBarStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// The layer a floating options bar shows in: a modeless layer over the body, as high and wide as the bar's content.

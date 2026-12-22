@@ -54,25 +54,27 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PointPickerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The length of the cross at the point.
-    thumb: f32,
+    pub thumb: f32,
     /// The ring at the point.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
     /// The fill of the puck: the accent, the colour a value under the hand reads in.
-    puck: StyleColor,
+    pub puck: StyleColor,
     /// How far a puck's travel stands in from the plot's edge, so it stays whole at the ends: `space.pad.control`.
-    puck_inset: f32,
+    pub puck_inset: f32,
     /// The side of the square that grabs the point.
-    hit: f32,
+    pub hit: f32,
     /// The well's least side: a plot's height in control heights (`least`), else the square that grabs the point.
-    least: f32,
+    pub least: f32,
     /// The well narrows in a row too short for a plot (a `least` side asked for, or [`PointPickerLeast::Grab`]);
     /// otherwise it stays a plot wide and high.
-    narrows: bool,
+    pub narrows: bool,
 }
 
 /// How narrow a point picker's well may get in a row that cannot give it a plot. An app sets it once at its root

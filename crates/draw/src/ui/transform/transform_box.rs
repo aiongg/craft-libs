@@ -461,43 +461,44 @@ impl TransformBoxWords {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TransformBoxStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
     /// The handle of the document looks ([`BoxLook::handle_look`]).
-    document_handle: HandleLook,
-    line: StyleColor,
-    halo: StyleColor,
+    pub document_handle: HandleLook,
+    pub line: StyleColor,
+    pub halo: StyleColor,
     /// The frame, the handle rims and the rotate handle of the document look.
-    neutral: StyleColor,
+    pub neutral: StyleColor,
     /// The hit radius of a corner or side handle.
-    handle_reach: f32,
+    pub handle_reach: f32,
     /// How far a side's band reaches outside the box.
-    side_band: f32,
+    pub side_band: f32,
     /// The hit radius of the reference point and of the centre.
-    hit: f32,
+    pub hit: f32,
     /// The least size a part's hit shape takes across (`size.hit.target`).
-    hit_target: f32,
+    pub hit_target: f32,
     /// How far from a corner the rotate pointer shows outside the box.
-    rotate_reach: f32,
-    band_inner: f32,
-    band_outer: f32,
-    pivot_radius: f32,
-    pivot_arm: f32,
+    pub rotate_reach: f32,
+    pub band_inner: f32,
+    pub band_outer: f32,
+    pub pivot_radius: f32,
+    pub pivot_arm: f32,
     /// The side of a side handle; a corner's is the handle look's.
-    edge_side: f32,
+    pub edge_side: f32,
     /// The side of a corner pin, a corner of a box in `TransformMode::Distort`: the standard handle's under every
     /// `BoxHandles`, since a pin is the one thing its box drags.
-    pin_side: f32,
+    pub pin_side: f32,
     /// The rotate handle's stem, from the side to the knob's centre.
-    rotate_stem: f32,
+    pub rotate_stem: f32,
     /// The radius of the rotate handle's knob.
-    rotate_knob: f32,
+    pub rotate_knob: f32,
     /// The round widget at a live line's middle: the corner widgets' look.
-    widget: CornerStyle,
+    pub widget: CornerStyle,
     /// The fill and the plus of an [`OverflowMark::Alert`] corner.
-    alert: StyleColor,
-    on_alert: StyleColor,
+    pub alert: StyleColor,
+    pub on_alert: StyleColor,
 }
 
 /// Why the box asks to apply.

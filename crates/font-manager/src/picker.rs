@@ -1601,39 +1601,41 @@ impl<'a> FontPicker<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FontPickerStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The field look the adornments are placed by; `surface` and `metrics` are its own.
-    field: FieldStyle,
+    pub field: FieldStyle,
     /// The ink of the missing-font warning icon (`status.warn.solid`, darkened or lightened to 3:1 on the field where it is paler), dimmed to `text.disabled` while disabled.
-    warning: Stateful<StyleColor>,
+    pub warning: Stateful<StyleColor>,
     /// The list's sample height and family row height at each preview size, in the order of [`FontPreviewSize`], none
     /// first: the thumbnail sides (`size.thumb.*`, Extra Large and Huge in steps of the large one) and the height of a
     /// list row holding one, at least the caption line that a sample's "Unavailable" note takes.
-    pub(crate) samples: [Sample; 6],
+    pub samples: [Sample; 6],
     /// The width of the list's name column: [`NAME_SAMPLE`] in a row's text, the names the field holds, with the
     /// disclosure, the check and the format badge around it.
-    pub(crate) name_column: f32,
+    pub name_column: f32,
     /// The least the name column narrows to in a small window: `size.length.short` in place of the name.
-    pub(crate) least_name_column: f32,
+    pub least_name_column: f32,
     /// The width of the list's star column: a toggle cell, a control and the inline gap.
-    pub(crate) star_column: f32,
+    pub star_column: f32,
     /// The line the filter area keeps for what only an active filter shows, the toolbar's summary or the chip of Show
     /// Similar Fonts: a control's height, which holds a line of text in every face and size.
-    pub(crate) kept_line: f32,
+    pub kept_line: f32,
     /// The gap between the menu's stacked rows: `space.gap.row`.
-    pub(crate) row_gap: f32,
+    pub row_gap: f32,
     /// Padding surrounding a remembered dropdown's content.
-    pub(crate) popup_pad: f32,
+    pub popup_pad: f32,
 }
 
 /// The sample of a family row at one preview size: how high its band is, and how high the row holding it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Sample {
-    pub(crate) side: f32,
-    pub(crate) row: f32,
+pub struct Sample {
+    pub side: f32,
+    pub row: f32,
 }
 
 impl FontPickerStyle {

@@ -72,13 +72,16 @@ const NEEDLE_REACH: f32 = 0.64;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct RotateViewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    side: f32,
-    face: StyleColor,
-    rim: StyleColor,
-    needle: StyleColor,
-    focus: StyleColor,
+    pub metrics: Metrics,
+    /// The side of the drawn mark, in points.
+    pub side: f32,
+    pub face: StyleColor,
+    pub rim: StyleColor,
+    pub needle: StyleColor,
+    /// The focus ring.
+    pub focus: StyleColor,
 }
 
 /// What the compass did this pass.

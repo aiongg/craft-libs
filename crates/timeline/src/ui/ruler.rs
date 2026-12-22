@@ -246,61 +246,63 @@ enum Moving {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TimelineRulerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    fill: StyleColor,
-    shade: StyleColor,
-    bar: StyleColor,
-    cap: StyleColor,
-    bracket: StyleColor,
-    head: StyleColor,
-    rendered: StyleColor,
-    real_time: StyleColor,
-    needs_render: StyleColor,
-    on_disk: StyleColor,
-    label: TextLook,
+    pub focus: FocusLook,
+    pub fill: StyleColor,
+    pub shade: StyleColor,
+    pub bar: StyleColor,
+    pub cap: StyleColor,
+    pub bracket: StyleColor,
+    pub head: StyleColor,
+    pub rendered: StyleColor,
+    pub real_time: StyleColor,
+    pub needs_render: StyleColor,
+    pub on_disk: StyleColor,
+    pub label: TextLook,
     /// The tick row: the label line over the split-mark row.
-    body: f32,
+    pub body: f32,
     /// The work-area band above the body.
-    band: f32,
+    pub band: f32,
     /// The render bar under the body.
-    render: f32,
+    pub render: f32,
     /// The playhead head's width.
-    head_width: f32,
+    pub head_width: f32,
     /// The playhead head's height, from its top edge to its point.
-    head_height: f32,
+    pub head_height: f32,
     /// The side of the standard look's triangular head.
-    head_side: f32,
+    pub head_side: f32,
     /// The width of a work-area cap.
-    cap_width: f32,
+    pub cap_width: f32,
     /// The width of an end's grab zone.
-    grab: f32,
+    pub grab: f32,
     /// Between a tick and its label.
-    pad: f32,
+    pub pad: f32,
     /// How far from a snap target a scrub still snaps to it.
-    reach: f32,
+    pub reach: f32,
     /// The label row's height.
-    line: f32,
+    pub line: f32,
     /// The height of a split-edit bracket.
-    bracket_height: f32,
+    pub bracket_height: f32,
     /// The marker row along the top under [`MarkerPlacement::InRuler`], as high as the marker strip; none beside.
-    markers: f32,
+    pub markers: f32,
     /// How far the markers' hit areas reach below their row, over the work-area bar's top edge.
-    marker_reach: f32,
+    pub marker_reach: f32,
     /// How many label heights apart labelled ticks stand at least.
-    label_gap: f32,
+    pub label_gap: f32,
     /// Under [`TimelineLook::Video`]: the room over the marker row's flags (an empty row a marker strip high and a
     /// small inset, as production's ruler stood under the timecode's room), and the major ticks' length and the gap
     /// under them, over the render bar. The other looks use none of them.
-    marker_inset: f32,
-    tick_depth: f32,
-    tick_gap: f32,
+    pub marker_inset: f32,
+    pub tick_depth: f32,
+    pub tick_gap: f32,
     /// The app's timeline look is [`TimelineLook::Video`]: the pentagon head on the tick row, In and Out shading the
     /// ticks under the labels' line. Else the head is a triangle at the top over a line through the ruler, and In and
     /// Out shade the whole tick row.
-    video: bool,
+    pub video: bool,
 }
 
 impl TimelineRulerStyle {

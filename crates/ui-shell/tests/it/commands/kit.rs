@@ -11,7 +11,7 @@ use egui::{Response, Vec2};
 #[non_exhaustive]
 pub struct FixedStyle {
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// App-scope commands.

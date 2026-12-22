@@ -27,13 +27,13 @@ const ESCAPE: Chord = Chord::plain(Key::Escape);
 pub struct KeytipsStyle {
     /// The room around a badge's letters; its top is also a badge's inset from its control's corner.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A badge: the accent fill, with the ring that parts it from the control under it. Not the component's root
     /// surface, which would fill the whole area the keytips show over.
-    badge: SurfaceLook,
+    pub badge: SurfaceLook,
     /// The badge letters.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
 }
 
 /// What the keys are on.

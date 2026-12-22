@@ -280,14 +280,15 @@ fn moved(laid: &Laid, index: usize, divider: &Divider, coord: f32, rect: Rect) -
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SplitStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The docking sizes: the dividers' reach and key steps, and the least extent of a pane along a divider's axis.
-    sizes: DockSizes,
+    pub sizes: DockSizes,
     /// The edge of the active pane.
-    active_edge: StyleColor,
+    pub active_edge: StyleColor,
     /// The width of that edge.
-    edge: f32,
+    pub edge: f32,
 }
 
 /// What split views report: the dividers' edits and the pane the user chose.

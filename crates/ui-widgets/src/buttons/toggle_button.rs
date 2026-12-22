@@ -23,19 +23,22 @@ const ESCAPE: &[Chord] = &[Chord::plain(Key::Escape)];
 #[style(variants = [Variant::SECONDARY, Variant::GHOST])]
 #[non_exhaustive]
 pub struct ToggleButtonStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The label.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The leading and trailing icons.
     #[style(icon)]
-    icon: IconLook,
-    face: FaceLook,
+    pub icon: IconLook,
+    pub face: FaceLook,
 }
 
 /// A secondary-looking button that stays pressed while on: it takes the accent fill and edge, and its raised surface

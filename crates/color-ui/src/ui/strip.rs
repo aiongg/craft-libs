@@ -29,16 +29,18 @@ const RAMP_STEPS: usize = 24;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorStripStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The edge round the strip.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// The pointers' fill.
-    pointer: StyleColor,
+    pub pointer: StyleColor,
     /// A pointer triangle's depth across the strip (the padding each side of the colours) and its height along it.
-    pointer_size: Vec2,
+    pub pointer_size: Vec2,
 }
 
 /// The component strip beside a colour picker's [`ColorArea`](super::ColorArea): the [`AreaMode`]'s strip component

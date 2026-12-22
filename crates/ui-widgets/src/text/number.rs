@@ -274,21 +274,23 @@ const STEP_HALVES: &[PartKey] = &[NumberField::STEP_UP, NumberField::STEP_DOWN];
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct NumberStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The unit shown after the number.
     #[style(text)]
-    unit: TextLook,
+    pub unit: TextLook,
     /// The field look the adornments are placed by; `surface` and `metrics` are its own.
-    field: FieldStyle,
+    pub field: FieldStyle,
     /// The colour of the inside label's glyph, a scrub handle.
-    handle: Stateful<StyleColor>,
+    pub handle: Stateful<StyleColor>,
     /// The width of one number cell at the control's size (`size.length.number`), padding included.
-    cell: f32,
+    pub cell: f32,
     /// The popup slider track length between the centres of the end thumbs.
-    popup_slider_travel: f32,
+    pub popup_slider_travel: f32,
 }
 
 /// What Enter does in a focused number field. An app sets it once at its root (`RootEnv::values`); the default goes

@@ -21,16 +21,17 @@ pub(crate) mod stories;
 pub struct KbdStyle {
     /// The raised box of one keycap; the chord as text and the row of keycaps have none.
     #[style(surface)]
-    keycap: Option<SurfaceLook>,
+    pub keycap: Option<SurfaceLook>,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The keys.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// Around the text of one keycap.
-    key_pad: Insets,
+    pub key_pad: Insets,
     /// Between keycaps.
-    key_gap: f32,
+    pub key_gap: f32,
 }
 
 /// What a chord shows: one text per key, and whether they are written without a separator (macOS symbols).

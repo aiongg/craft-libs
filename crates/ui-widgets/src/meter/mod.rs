@@ -154,8 +154,9 @@ impl MeterZone {
 #[derive(Clone, Copy, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LevelMeterStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The decibel range the bar shows.
     pub scale: MeterScale,
     /// The zone from the floor to `mid_from_db`.

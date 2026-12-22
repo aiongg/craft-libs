@@ -82,21 +82,22 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SlipMonitorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    caption: TextLook,
-    warn: StyleColor,
-    bad: StyleColor,
-    edge: StyleColor,
+    pub metrics: Metrics,
+    pub caption: TextLook,
+    pub warn: StyleColor,
+    pub bad: StyleColor,
+    pub edge: StyleColor,
     /// The ink of the clip's name.
-    strong: StyleColor,
+    pub strong: StyleColor,
     /// The ink of the four timecodes, which stand over the pictures: the ink text takes on an accent fill, as an
     /// over-picture button's glyph does, so it reads on any frame in every theme.
-    over_picture: StyleColor,
-    accent: StyleColor,
-    line: f32,
+    pub over_picture: StyleColor,
+    pub accent: StyleColor,
+    pub line: f32,
     /// The room between the monitor's edge and its pictures and offset bar.
-    inset: f32,
+    pub inset: f32,
 }
 
 /// Display only, on a black plate across the monitor: the new In and Out large, the neighbours half size over the outer

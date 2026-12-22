@@ -15,7 +15,7 @@ use std::cell::RefCell;
 #[non_exhaustive]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 impl PlainStyle {

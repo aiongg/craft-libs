@@ -12,9 +12,10 @@ use egui::{Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MeshLinesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    line: StyleColor,
+    pub metrics: Metrics,
+    pub line: StyleColor,
 }
 
 /// The lines of a deformed mesh over a canvas, each edge once: Puppet Warp's pin mesh and Liquify's

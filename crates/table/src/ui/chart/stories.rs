@@ -15,14 +15,15 @@ use egui::{Response, Ui, Vec2, vec2};
 /// The style of the story's chart sheet: the colours the charts are drawn in.
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 pub struct ChartSheetStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: craft_behavior::Metrics,
+    pub metrics: craft_behavior::Metrics,
     /// The series colours, in order: accent, good, warning, bad.
-    series: [DataColor; 4],
+    pub series: [DataColor; 4],
     /// Axes and gridlines.
-    axis: DataColor,
+    pub axis: DataColor,
     /// The line between two wedges.
-    gap: DataColor,
+    pub gap: DataColor,
 }
 
 /// A chart's primitives in the sheet's colours at a size.

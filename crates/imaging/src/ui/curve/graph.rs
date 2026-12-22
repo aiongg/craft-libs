@@ -286,37 +286,39 @@ pub(super) fn paint_line(draw: &Draw<'_>, outputs: &[f32], map: Map, color: Styl
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CurveGraphStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    look: PlotLook,
+    pub focus: FocusLook,
+    pub look: PlotLook,
     /// The least and the greatest side of the graph, tone bars included; between them it takes the room it is given.
-    least: f32,
-    most: f32,
+    pub least: f32,
+    pub most: f32,
     /// The greatest height of a tone graph that fills its width.
-    grown: f32,
+    pub grown: f32,
     /// The height of a free or hue graph that fills its width: a strip.
-    strip: f32,
+    pub strip: f32,
     /// The side the graph narrows to, at the least, where it is offered less room than `least` (a narrow panel's
     /// column): the standard plot height.
-    narrowest: f32,
+    pub narrowest: f32,
     /// Thickness of the tone bars and the gap between them and the plot.
-    bar: f32,
-    bar_gap: f32,
+    pub bar: f32,
+    pub bar_gap: f32,
     /// Radius around a point that takes a press: `GRAB_TARGETS` hit targets. The graph's rect reaches this far past
     /// the value area on every side.
-    hit: f32,
+    pub hit: f32,
     /// How far outside the plot a dragged interior point is removed.
-    drag_off: f32,
+    pub drag_off: f32,
     /// The side of a point's handle.
-    handle: f32,
-    point_fill: StyleColor,
-    point_edge: StyleColor,
-    chosen_fill: StyleColor,
-    halo: StyleColor,
+    pub handle: f32,
+    pub point_fill: StyleColor,
+    pub point_edge: StyleColor,
+    pub chosen_fill: StyleColor,
+    pub halo: StyleColor,
     /// The light end of the tone bars per channel, in `ChannelColor::ALL` order. Image data, so a data colour.
-    bar_ends: [DataColor; ChannelColor::ALL.len()],
+    pub bar_ends: [DataColor; ChannelColor::ALL.len()],
 }
 
 fn bar_end(color: ChannelColor, cx: &StyleCx<'_>) -> DataColor {

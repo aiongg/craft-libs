@@ -56,18 +56,20 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorRampStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The edge round the bar and the boxes.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// The side of an end box.
-    boxes: f32,
+    pub boxes: f32,
     /// The gap between the bar and the boxes.
-    boxes_gap: f32,
+    pub boxes_gap: f32,
     /// The cursor cell's marker.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
 }
 
 /// Which colours the ramp shows.

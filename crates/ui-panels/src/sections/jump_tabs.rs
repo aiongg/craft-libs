@@ -40,8 +40,9 @@ impl<K> JumpSection<K> {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct JumpTabsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// A `TabStrip` of the sections of a panel, for the panel's strip (`Panel::strip`). The lit tab is the pinned section

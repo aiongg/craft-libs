@@ -157,18 +157,21 @@ impl<'a> ZoneText<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct HeaderFooterZonesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The space between a section and the band's top and bottom.
-    inset: f32,
-    hint: StyleColor,
-    editing: StyleColor,
-    neighbour: StyleColor,
-    faint: StyleColor,
-    dash: f32,
-    gap: f32,
+    pub inset: f32,
+    pub hint: StyleColor,
+    pub editing: StyleColor,
+    pub neighbour: StyleColor,
+    pub faint: StyleColor,
+    pub dash: f32,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// What the zones report.

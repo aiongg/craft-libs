@@ -145,27 +145,29 @@ const KEY: PartKey = PartKey::new("keyframe");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct KeyframeLaneStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: craft_ui::style::FocusLook,
+    pub focus: craft_ui::style::FocusLook,
     /// A key.
-    key: StyleColor,
+    pub key: StyleColor,
     /// A selected key.
-    selected: StyleColor,
+    pub selected: StyleColor,
     /// A key on a disabled lane.
-    disabled: StyleColor,
+    pub disabled: StyleColor,
     /// The side of a key's hit area.
-    glyph: f32,
+    pub glyph: f32,
     /// The side of a key's drawn mark, inside its hit area: the hit area's own, or FilmCraft's small grey diamonds
     /// (`KeyframeLook::Video`).
-    mark: f32,
+    pub mark: f32,
     /// How near the playhead or another key a Shift-dragged key snaps, in points.
-    snap_reach: f32,
+    pub snap_reach: f32,
     /// The marquee's fill, on a lane shown on its own.
-    marquee_fill: StyleColor,
+    pub marquee_fill: StyleColor,
     /// The marquee's outline, on a lane shown on its own.
-    marquee_edge: StyleColor,
+    pub marquee_edge: StyleColor,
 }
 
 /// A key drag under way: the keys it moves and the press it measures from.

@@ -270,16 +270,17 @@ pub struct PanelDrag {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SplitAreaStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring around the handle that has keyboard focus.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The docking sizes: the dividers' gap, reach and key steps, and the groups' least extent and strip.
-    sizes: DockSizes,
+    pub sizes: DockSizes,
     /// The side of the fold button, as its disclosure face measures ([`Disclosure::side`]): a pair with a fold lays its
     /// handle out this thick.
-    fold: f32,
+    pub fold: f32,
 }
 
 /// What a split area reports: the layout's edits.

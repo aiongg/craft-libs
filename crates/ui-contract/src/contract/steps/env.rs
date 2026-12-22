@@ -22,6 +22,7 @@ pub(crate) struct EnvStep {
     /// The bound command gave the label.
     pub label_from_command: bool,
     pub command: Option<Arc<ResolvedCommand>>,
+    pub adjust: Option<&'static dyn crate::style::AnyAdjust>,
 }
 
 /// The variant `asked` for, else `C`'s default in `env`, else the style's first, and the variant `C` accepts for it.
@@ -59,6 +60,7 @@ pub(crate) fn env(
         label,
         label_from_command,
         command,
+        adjust: common.adjust,
     }
 }
 

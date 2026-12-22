@@ -42,38 +42,40 @@ pub(crate) const ROW: PartKey = PartKey::new("row");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ThumbRowStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// A thumb's fill when its `Thumb` gives no face.
-    face: Stateful<StyleColor>,
+    pub face: Stateful<StyleColor>,
     /// A thumb's edge.
-    edge: Stateful<StyleColor>,
+    pub edge: Stateful<StyleColor>,
     /// The ring round a thumb while a press at the pointer would move it.
-    ring: ThumbRing,
+    pub ring: ThumbRing,
     /// How far from a thumb's centre a press grabs it.
-    hit: f32,
+    pub hit: f32,
     /// The width and height of a thumb's triangle.
-    thumb: Vec2,
+    pub thumb: Vec2,
     /// The track a track face paints.
-    track: TrackLook,
+    pub track: TrackLook,
     /// The length a row asks for along its axis.
-    length: f32,
+    pub length: f32,
     /// The ink of a [`SpanInk::Faint`] span.
-    span_faint: StyleColor,
+    pub span_faint: StyleColor,
     /// The ink of a [`SpanInk::Muted`] span.
-    span_muted: StyleColor,
+    pub span_muted: StyleColor,
     /// The thickness of a span.
-    span: f32,
+    pub span: f32,
     /// The height of [`SpanFace::Blocks`].
-    block: f32,
+    pub block: f32,
     /// The line a [`SpanFace::Blocks`] thumb draws: `stroke.medium`, `stroke.thick` under the pointer and pressed.
-    block_line: Stateful<f32>,
+    pub block_line: Stateful<f32>,
     #[style(text)]
-    caption: TextLook,
-    series: [DataColor; 8],
-    caption_gap: f32,
+    pub caption: TextLook,
+    pub series: [DataColor; 8],
+    pub caption_gap: f32,
 }
 
 /// How a thumb's value is kept among the row's other values.

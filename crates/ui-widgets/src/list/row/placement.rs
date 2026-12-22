@@ -22,50 +22,50 @@ const MIN_LABEL_HEIGHTS: f32 = 3.0;
 
 /// The sizes a row takes from its control size and the tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Sizes {
-    pub(super) row: f32,
+pub struct Sizes {
+    pub row: f32,
     /// The slot of an icon or a toggle cell's mark.
-    pub(super) icon: f32,
+    pub icon: f32,
     /// A level of indent (`TreeIndent`, else `ThumbRows`).
-    indent: f32,
+    pub indent: f32,
     /// The side the row's icon and its toggle marks draw at in their slots: the control's icon side, the small
     /// control's in a sub-row.
-    pub(super) mark: f32,
-    pad: f32,
-    pub(super) gap: f32,
-    trailing_pad: f32,
-    pub(super) min_label: f32,
-    thumbs: [f32; 3],
-    thumb_pad: f32,
+    pub mark: f32,
+    pub pad: f32,
+    pub gap: f32,
+    pub trailing_pad: f32,
+    pub min_label: f32,
+    pub thumbs: [f32; 3],
+    pub thumb_pad: f32,
     /// The width of the frame drawn on a thumbnail slot's edge, inside which the picture lies.
-    pub(super) thumb_frame: f32,
+    pub thumb_frame: f32,
     /// The least height of a row with a thumbnail.
-    thumb_row: f32,
+    pub thumb_row: f32,
     /// The square boxes a fitted thumbnail's picture fits into (`size.thumb.fit`), inside the frame.
-    fits: [f32; 3],
+    pub fits: [f32; 3],
     /// The room a fitted thumbnail row adds to its box: `space.gap.row` above and below and the thin rule between rows.
-    fit_pad: f32,
-    pub(super) tight: f32,
+    pub fit_pad: f32,
+    pub tight: f32,
     /// The room `space_above` adds: `space.gap.row`.
-    pub(super) gap_row: f32,
+    pub gap_row: f32,
     /// The room a job card ([`ProgressLayout::Card`]) leaves above itself, parting it from the card or row before:
     /// `space.gap.item`.
-    pub(super) card_gap: f32,
-    pub(super) label_line: f32,
-    pub(super) detail_line: f32,
+    pub card_gap: f32,
+    pub label_line: f32,
+    pub detail_line: f32,
     /// The room a text cell keeps free at each side of its text.
-    pub(super) cell_inset: f32,
+    pub cell_inset: f32,
     /// The vertical room around a wrapped cell's text, in total.
-    pub(super) cell_pad: f32,
+    pub cell_pad: f32,
     /// The side of a corner mark: `size.handle.sm`.
-    pub(super) handle: f32,
+    pub handle: f32,
     /// A `StripeLook::Bar` stripe's inset: `space.gap.inline` from the content's start, `space.pad.control` from the
     /// row's top and bottom.
-    pub(super) bar_inset: Vec2,
+    pub bar_inset: Vec2,
     /// A `StripeLook::Bar` stripe's corners: `radius.sm`.
-    pub(super) bar_corner: CornerRadius,
+    pub bar_corner: CornerRadius,
     /// The line widths, for the room a `StripeLook::Bar` stripe takes.
-    stroke: StrokeTokens,
+    pub stroke: StrokeTokens,
 }
 
 /// The width of a table's leading label column (`ListRow::chip_column`): the chip's slot and the gap after it.

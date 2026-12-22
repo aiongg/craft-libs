@@ -647,14 +647,15 @@ fn settled(held: TaskBarPlace, shown: Rect, area: Rect, moved: Option<Rect>, pic
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GripBarStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The bar's width and height.
-    size: Vec2,
+    pub size: Vec2,
     /// The bar's ink: the line colour at rest, muted text under the pointer.
-    ink: Stateful<StyleColor>,
+    pub ink: Stateful<StyleColor>,
     /// The ink while the bar moves.
-    moving: StyleColor,
+    pub moving: StyleColor,
 }
 
 /// The [`TaskBarGrip::Bar`] grip: one rounded upright bar centred on the members' line. It senses only hover, so a
@@ -711,8 +712,9 @@ impl Component for GripBar {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TaskBarLayerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What the task bar's layer reports: its response, the move that ended in this pass and why it closed.

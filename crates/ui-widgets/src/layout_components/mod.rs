@@ -17,8 +17,9 @@ pub(crate) mod stories;
 /// `space.pad.regular` per level of indent.
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 pub struct LayoutStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 impl LayoutStyle {

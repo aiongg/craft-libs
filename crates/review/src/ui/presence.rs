@@ -178,13 +178,14 @@ impl Outcome for PeopleBarOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CursorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The pointer arrow's edge.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The pointer arrow's size.
-    pointer: f32,
-    bubble: BubbleLook,
+    pub pointer: f32,
+    pub bubble: BubbleLook,
 }
 
 fn cursor_style(cx: &StyleCx<'_>) -> CursorStyle {

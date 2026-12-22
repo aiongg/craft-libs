@@ -165,13 +165,14 @@ impl FrameExtras {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TextFrameMarksStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The side of a port.
-    port: f32,
+    pub port: f32,
     /// How far along its edge a port's centre lies.
-    port_inset: f32,
-    overset: StyleColor,
+    pub port_inset: f32,
+    pub overset: StyleColor,
 }
 
 /// The marks and extras of the frames on screen, painted over the page after its content.

@@ -474,45 +474,47 @@ enum Hold {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GraphEditorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    well: StyleColor,
+    pub focus: FocusLook,
+    pub well: StyleColor,
     /// A key; the on state is a selected key's.
-    key: Stateful<StyleColor>,
-    handle: StyleColor,
-    playhead: StyleColor,
-    marquee_fill: StyleColor,
-    marquee_edge: StyleColor,
-    bar_fill: StyleColor,
+    pub key: Stateful<StyleColor>,
+    pub handle: StyleColor,
+    pub playhead: StyleColor,
+    pub marquee_fill: StyleColor,
+    pub marquee_edge: StyleColor,
+    pub bar_fill: StyleColor,
     /// The inks of the dimensions in order (`GraphInks`).
-    dimensions: [StyleColor; 4],
+    pub dimensions: [StyleColor; 4],
     /// The ink of a speed curve (`GraphInks`).
-    speed: StyleColor,
-    label: TextLook,
+    pub speed: StyleColor,
+    pub label: TextLook,
     /// A dragged key's value readout, in the scrubbable value's ink.
-    readout: TextLook,
+    pub readout: TextLook,
     /// Whether the editor draws a drag's keys where it puts them (`GraphKeyDrag::Preview`).
-    preview: bool,
+    pub preview: bool,
     /// The height of the bottom bar and the side of its buttons.
-    button: f32,
+    pub button: f32,
     /// The plot's height where the editor is shown in a flow rather than over a given rect.
-    plot: f32,
+    pub plot: f32,
     /// The control height, which an inline plot's height counts in ([`inline_plot`]).
-    control: f32,
+    pub control: f32,
     /// The side of a key's square, and the diameter of a handle's dot.
-    key_side: f32,
+    pub key_side: f32,
     /// A key's and a handle's pointer reach.
-    hit: f32,
+    pub hit: f32,
     /// Between the buttons of a group, and between groups.
-    gap: f32,
-    section_gap: f32,
+    pub gap: f32,
+    pub section_gap: f32,
     /// Between the plot's edge and a value label.
-    pad: f32,
+    pub pad: f32,
     /// The reference graph's dashes.
-    dash: f32,
-    dash_gap: f32,
+    pub dash: f32,
+    pub dash_gap: f32,
 }
 
 /// The inks of a graph's dimensions in order, by the app's [`GraphInks`]: its curves' and its scale's legend's.

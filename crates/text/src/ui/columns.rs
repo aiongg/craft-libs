@@ -763,24 +763,26 @@ impl StackDialog for TextColumnsDialog {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColumnsPreviewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The page.
-    page: StyleColor,
+    pub page: StyleColor,
     /// The page's edge.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// A text line.
-    line: StyleColor,
+    pub line: StyleColor,
     /// The line between columns.
-    separator: StyleColor,
+    pub separator: StyleColor,
     /// The side of the pane.
-    pane: f32,
+    pub pane: f32,
     /// The distance between text lines.
-    pitch: f32,
+    pub pitch: f32,
     /// The heavy edge round a preset tile that matches the settings.
-    ring: StyleColor,
+    pub ring: StyleColor,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
 }
 
 impl ColumnsPreviewStyle {

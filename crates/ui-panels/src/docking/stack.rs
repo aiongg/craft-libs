@@ -97,12 +97,13 @@ pub fn section_heights(sections: &[StackSection], total: f32, header: f32) -> Ve
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct StackSectionsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring around the divider that has keyboard focus.
     #[style(focus)]
-    focus: FocusLook,
-    sizes: DockSizes,
+    pub focus: FocusLook,
+    pub sizes: DockSizes,
 }
 
 /// What the stack dividers report.

@@ -13,57 +13,60 @@ const OUTLINE_MIN: (f64, f64) = (3.0, 4.5);
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ListRowStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    pub(super) surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    pub(super) metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    pub(super) focus: FocusLook,
+    pub focus: FocusLook,
     /// The label.
     #[style(text)]
-    pub(super) text: TextLook,
+    pub text: TextLook,
     /// The row's icon.
     #[style(icon)]
-    pub(super) icon: IconLook,
+    pub icon: IconLook,
     /// The row's trailing icons.
     #[style(icon)]
-    pub(super) trailing_icon: IconLook,
+    pub trailing_icon: IconLook,
     /// The ink of a strong trailing text part by the part's own state (`part_enabled`): none of its own while enabled,
     /// so the part reads in the row's muted ink, and `text.disabled` while disabled.
-    pub(super) part_text: Stateful<Option<StyleColor>>,
+    pub part_text: Stateful<Option<StyleColor>>,
     /// The glyph of a toggle cell that is on and of a link between thumbnails that links: `text.muted` at rest, the
     /// normal ink under the pointer.
     #[style(icon)]
-    pub(super) toggle: IconLook,
+    pub toggle: IconLook,
     /// The glyph of a toggle cell that is off or mixed and of a link that does not link: `text.faint` at rest, the
     /// normal ink under the pointer.
     #[style(icon)]
-    pub(super) toggle_off: IconLook,
+    pub toggle_off: IconLook,
     /// The detail line.
     #[style(text)]
-    pub(super) detail: TextLook,
+    pub detail: TextLook,
     /// A text cell.
     #[style(text)]
-    pub(super) cell: TextLook,
+    pub cell: TextLook,
     /// A text cell of a column that reads muted.
     #[style(text)]
-    pub(super) cell_muted: TextLook,
+    pub cell_muted: TextLook,
 
     /// `accent.text`: the ink of a lead column's time line ([`LeadColumn::time`](super::LeadColumn::time)), as every
     /// time value reads, and of an accent trailing text ([`ListRow::trailing_short`](super::ListRow::trailing_short)).
-    pub(super) accent_text: StyleColor,
+    pub accent_text: StyleColor,
     /// The edge of an off toggle cell's empty box (`ToggleCell::off_box`): `line.control_edge`, `stroke.thin` wide.
-    pub(super) toggle_box: StyleColor,
+    pub toggle_box: StyleColor,
     /// The inside of that box: `surface.sunken`, a little darker than the row.
-    pub(super) toggle_box_fill: StyleColor,
+    pub toggle_box_fill: StyleColor,
     /// The frame at the edge of each thumbnail's slot, around its picture: `line.frame`, `stroke.thin` wide.
-    pub(super) thumb_frame: StyleColor,
+    pub thumb_frame: StyleColor,
     /// The rule of a separator row and its room, as a menu's separator has.
-    pub(super) separator: SeparatorRule,
+    pub separator: SeparatorRule,
     /// A job card's fill ([`ProgressLayout::Card`](super::ProgressLayout::Card)), which it paints under the room it
     /// keeps above itself; `None` for every other row, whose surface is its fill.
-    pub(super) card_fill: Option<Stateful<StyleColor>>,
-    pub(super) sizes: Sizes,
+    pub card_fill: Option<Stateful<StyleColor>>,
+    pub sizes: Sizes,
 }
 
 /// Which rules a row's fill and ink follow.

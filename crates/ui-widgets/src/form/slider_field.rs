@@ -81,14 +81,15 @@ pub enum FieldDecimals {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SliderFieldStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The gap between the number field and the slider on one line.
-    inline_gap: f32,
+    pub inline_gap: f32,
     /// The height of the caption line.
-    row: f32,
+    pub row: f32,
     /// The width of a stacked row with no more room offered: the same for every row, so a column of rows lines up.
-    width: f32,
+    pub width: f32,
 }
 
 /// A caption and number field over a full-width slider, on one value. A drag on the slider, a step key, typing in the field or a

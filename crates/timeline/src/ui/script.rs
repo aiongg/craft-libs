@@ -753,13 +753,15 @@ impl Outcome for LinedScriptOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LinedScriptStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    sizes: Sizes,
-    bar: ScrollBarLook,
-    radius: CornerRadius,
+    pub focus: FocusLook,
+    pub sizes: Sizes,
+    pub bar: ScrollBarLook,
+    pub radius: CornerRadius,
 }
 
 /// What a part of the script is.

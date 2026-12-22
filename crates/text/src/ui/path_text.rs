@@ -109,13 +109,14 @@ pub enum PathGrab {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PathTextMarkersStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
-    line: StyleColor,
-    halo: StyleColor,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
+    pub line: StyleColor,
+    pub halo: StyleColor,
     /// The hit radius of a mark.
-    hit: f32,
+    pub hit: f32,
 }
 
 /// The press the markers are dragging with, kept from the press to its release.

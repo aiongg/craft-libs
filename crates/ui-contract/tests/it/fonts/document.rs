@@ -25,7 +25,7 @@ const ARABIC: &[u8] = include_bytes!("../../fonts/NotoSansArabic-test.ttf");
 #[non_exhaustive]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What the probes asked for: how often a face was loaded, on which threads, and the state each key was last given.

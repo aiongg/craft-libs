@@ -252,43 +252,44 @@ struct Anim {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TimelineViewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    look: ScrollBarLook,
+    pub metrics: Metrics,
+    pub look: ScrollBarLook,
     /// The playhead's line over the panes.
-    playhead: StyleColor,
+    pub playhead: StyleColor,
     /// The line at the time a drag snapped to.
-    snap: StyleColor,
+    pub snap: StyleColor,
     /// The width of the triangles that end the snap line at the panes' top and bottom.
-    snap_end: f32,
+    pub snap_end: f32,
     /// Between a placeholder's ghost box and its label.
-    tag_pad: f32,
+    pub tag_pad: f32,
     /// The width of a placeholder's ghost box (`size.drop.ghost`).
-    ghost: f32,
+    pub ghost: f32,
     /// The time area's fill: the lane surface, square and with no edge, as the headers beside it sit on the panel.
-    well: StyleColor,
+    pub well: StyleColor,
     /// A hovering drop's bands and labels.
-    drop_fill: StyleColor,
-    drop_edge: StyleColor,
+    pub drop_fill: StyleColor,
+    pub drop_edge: StyleColor,
     /// The room a fitted strip ([`fit_origin`](TimelineView::fit_origin)) leaves before its origin and past its end:
     /// half the ruler's playhead head, so a head or a marker flag at either end shows whole.
-    end_room: f32,
+    pub end_room: f32,
     /// The room a fit leaves past the sequence's end, as a share of the width.
-    fit_margin: f32,
+    pub fit_margin: f32,
     /// What the fit leaves out of the time area's width at its end edge: under [`TimelineLook::Video`] the panes'
     /// vertical bar's gutter, as thick as the zoom bar's row, so the fit scales time as a video editor whose bars
     /// stand in a gutter beside the lanes does; else none.
-    fit_gutter: f32,
+    pub fit_gutter: f32,
     /// The bar takes its own row under the panes ([`TimelineLook::Video`]); else it floats over the time area's
     /// bottom edge.
-    own_row: bool,
+    pub own_row: bool,
     /// The snap line ends in a triangle at each edge of the panes ([`TimelineLook::Video`]).
-    snap_ends: bool,
+    pub snap_ends: bool,
     /// The marquee is marching ants ([`TimelineLook::Video`]); else a rect filled and edged in the accent.
-    ants: bool,
+    pub ants: bool,
     /// The fill and the edge of a filled marquee.
-    marquee_fill: StyleColor,
-    marquee_edge: StyleColor,
+    pub marquee_fill: StyleColor,
+    pub marquee_edge: StyleColor,
 }
 
 /// The room a fitted strip leaves before its origin and past its end: half the ruler's playhead head (`head_width`),

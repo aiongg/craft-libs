@@ -115,9 +115,10 @@ impl TipFalloff {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FalloffPreviewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    tint: StyleColor,
+    pub metrics: Metrics,
+    pub tint: StyleColor,
 }
 
 /// A tip's falloff centred at a document point, with the circle of the brush's size round it: the preview a brush

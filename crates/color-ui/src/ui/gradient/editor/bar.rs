@@ -82,36 +82,38 @@ pub enum StopDrop {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GradientBarStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The width a bar asks for when the layout offers none.
-    length: f32,
+    pub length: f32,
     /// Height of the ramp.
-    ramp_height: f32,
+    pub ramp_height: f32,
     /// Inset of the ramp at both ends of the bar.
-    inset: f32,
+    pub inset: f32,
     /// Side of a stop marker's square.
-    marker: f32,
+    pub marker: f32,
     /// Height of a stop marker's pointer.
-    pointer: f32,
+    pub pointer: f32,
     /// Radius of a midpoint diamond.
-    diamond: f32,
+    pub diamond: f32,
     /// How far from a marker and a diamond a press takes it.
-    hit: f32,
+    pub hit: f32,
     /// How far above or below the ramp a dragged stop is removed.
-    tear_off: f32,
+    pub tear_off: f32,
     /// Marker outlines, pointers and diamonds.
-    edge: Stateful<StyleColor>,
+    pub edge: Stateful<StyleColor>,
     /// The outline of a hovered marker.
-    hovered: StyleColor,
+    pub hovered: StyleColor,
     /// The outline of the selected marker and the fill of the selected diamond.
-    selected: StyleColor,
+    pub selected: StyleColor,
     /// The one-point edge round the ramp.
-    ramp_edge: Stateful<StyleColor>,
+    pub ramp_edge: Stateful<StyleColor>,
     /// The line that marks a drop place.
-    drop: StyleColor,
+    pub drop: StyleColor,
 }
 
 /// The selection and the drag the bar remembers.

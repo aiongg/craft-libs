@@ -269,28 +269,30 @@ pub fn triangle_sv([hue, white, black]: [Pos2; 3], p: Pos2) -> Option<(f32, f32)
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorWheelStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The least ring width, and the largest.
-    ring_min: f32,
-    ring_max: f32,
+    pub ring_min: f32,
+    pub ring_max: f32,
     /// The gap between the area's edge and the ring.
-    outer_inset: f32,
+    pub outer_inset: f32,
     /// The gap between the ring's inner edge and the circle round the triangle's corners or the square's.
-    triangle_inset: f32,
+    pub triangle_inset: f32,
     /// A press this far outside the ring still takes it, and this far inside its inner edge.
-    grab: f32,
+    pub grab: f32,
     /// How far past the triangle's corners a press still takes the triangle, at most half the ring's width.
-    corner_reach: f32,
+    pub corner_reach: f32,
     /// The edge round the ring and the triangle.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// The knobs.
-    knob: MarkerLook,
+    pub knob: MarkerLook,
     /// The least side of the picture, and the most it takes of the width it is given.
-    least: f32,
-    most: f32,
+    pub least: f32,
+    pub most: f32,
 }
 
 /// A hue ring round a saturation and brightness triangle, editing a colour's HSB values.

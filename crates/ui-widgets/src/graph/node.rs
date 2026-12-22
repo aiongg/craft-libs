@@ -29,48 +29,50 @@ const VEIL_STEPS: u8 = 16;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct NodeStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
-    role: TypeRole,
-    handle: HandleLook,
+    pub surface: SurfaceLook,
+    pub role: TypeRole,
+    pub handle: HandleLook,
     /// How far from a port's centre a press or drop still reaches it.
-    reach: f32,
-    pad: f32,
-    title_height: f32,
+    pub reach: f32,
+    pub pad: f32,
+    pub title_height: f32,
     /// The edge at rest and hovered, thin: the Card's surface border and the Dot's circle.
-    edge: Stateful<StyleColor>,
+    pub edge: Stateful<StyleColor>,
     /// The ring one weight wider than `edge`, the accent when selected: clear otherwise, so it is painted always.
-    ring: Stateful<StyleColor>,
+    pub ring: Stateful<StyleColor>,
     /// How far a port's name stands from the port.
-    label_gap: f32,
+    pub label_gap: f32,
     /// The plate's margin around a port's name.
-    label_pad: f32,
+    pub label_pad: f32,
     /// A Dot's fill: the raised surface's.
-    dot_fill: StyleColor,
+    pub dot_fill: StyleColor,
     /// A failed node's edge and a bypassed node's strike.
-    failed: StyleColor,
+    pub failed: StyleColor,
     /// The width of a bypassed node's strike.
-    strike: StrokeWidth,
+    pub strike: StrokeWidth,
     /// The sizes of the title's and the footer's roles, which `NodeTextBounds` keeps on screen.
-    text_sizes: (f32, f32),
+    pub text_sizes: (f32, f32),
     /// The look of a dimmed node; `None` for one that is not.
-    dimmed: Option<DimmedLook>,
+    pub dimmed: Option<DimmedLook>,
 }
 
 /// What a dimmed node paints apart from its own look: a veil over its surface, and the inks that read on the veiled
 /// surface, for what is painted over the veil.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct DimmedLook {
+pub struct DimmedLook {
     /// The canvas under the theme's scrim, half opaque, so every colour under it moves halfway toward a dark neutral
     /// and shows desaturated and darkened.
-    veil: StyleColor,
-    title: StyleColor,
-    footer: StyleColor,
+    pub veil: StyleColor,
+    pub title: StyleColor,
+    pub footer: StyleColor,
     /// The accent edge of a selected node, which is how the graph shows the node the keys are on.
-    ring: StyleColor,
-    failed: StyleColor,
+    pub ring: StyleColor,
+    pub failed: StyleColor,
 }
 
 impl DimmedLook {

@@ -196,33 +196,34 @@ const MARKER_RANGE: PartKey = PartKey::new("markerRange");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct MarkerStripStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The marker's name.
-    name: StyleColor,
+    pub name: StyleColor,
     /// The box behind a name.
-    name_fill: StyleColor,
+    pub name_fill: StyleColor,
     /// The outline of that box.
-    name_edge: StyleColor,
+    pub name_edge: StyleColor,
     /// The bin's glyph, idle and while a marker is dragged out of it.
-    bin_idle: StyleColor,
-    bin_hot: StyleColor,
+    pub bin_idle: StyleColor,
+    pub bin_hot: StyleColor,
     /// Where the names show.
-    names: MarkerNames,
+    pub names: MarkerNames,
     /// The flag's width and the strip's height.
-    flag_width: f32,
-    height: f32,
+    pub flag_width: f32,
+    pub height: f32,
     /// How far from a marker's time a press still takes it, and how near a snap target a dragged time snaps.
-    reach: f32,
+    pub reach: f32,
     /// The room around a name, and the gap before a range marker's end cap.
-    pad: f32,
-    cap_gap: f32,
+    pub pad: f32,
+    pub cap_gap: f32,
     /// The width of a range marker's end cap.
-    cap: f32,
-    radius: CornerRadius,
+    pub cap: f32,
+    pub radius: CornerRadius,
     /// The flag's point: its sides at 45 degrees under [`TimelineLook::Video`](super::TimelineLook::Video), as
     /// production's flags, else at [`MARKER_POINT`] of the height.
-    square_tip: bool,
+    pub square_tip: bool,
 }
 
 /// A marker drag under way: which marker, whether it sets the duration, and the marker's start and duration when it

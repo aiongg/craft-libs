@@ -932,8 +932,9 @@ impl RowsCollection {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct RowsCollectionStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 impl Component for RowsCollection {
@@ -976,21 +977,22 @@ impl Collection for RowsCollection {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct RowItemStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The row's name.
     #[style(text)]
-    name: TextLook,
+    pub name: TextLook,
     /// A group's icon (a mask's shape), in the accent ink as the shape is drawn over the picture.
-    icon: StyleColor,
+    pub icon: StyleColor,
     /// The side of a group's icon, centred in its button-sized place.
-    icon_side: f32,
+    pub icon_side: f32,
     /// A selected row's fill.
-    selected: StyleColor,
+    pub selected: StyleColor,
     /// The rule above a row that starts a section.
-    accent: StyleColor,
+    pub accent: StyleColor,
     /// The accent rule's thickness.
-    rule: f32,
+    pub rule: f32,
 }
 
 /// One row: the name, the selection fill and the rules in its cells. Its controls and lane are shown over it by

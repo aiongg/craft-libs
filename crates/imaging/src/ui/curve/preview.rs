@@ -14,11 +14,12 @@ use egui::{Rect, Response, Vec2};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CurvePreviewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    look: PlotLook,
+    pub metrics: Metrics,
+    pub look: PlotLook,
     /// The side of the preview.
-    side: f32,
+    pub side: f32,
 }
 
 /// A curve drawn read-only: the plot, the quarter grid, the diagonal and the curve in its channel colour, without

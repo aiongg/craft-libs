@@ -30,21 +30,22 @@ const LINE: PartKey = PartKey::new("line");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct RulerOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The length of each arm of a cross, from its point.
-    arm: f32,
+    pub arm: f32,
     /// The radius of the dot on a protractor's vertex: the small handle's half, so about 6 screen points across
     /// (the reference application measures about 7; the handle tokens sm 6 and md 8 tie for that, and the smaller
     /// was chosen).
-    dot: f32,
+    pub dot: f32,
     /// The marks' line per state: the line's colour at rest, the accent while hovered or dragged.
-    line: Stateful<StyleColor>,
+    pub line: Stateful<StyleColor>,
     /// The halo under the cross, so it reads on any image.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// A press within this many screen points of a point on either axis grabs it; within as many of the line, the
     /// line.
-    reach: f32,
+    pub reach: f32,
 }
 
 /// What a drag in progress moves, kept until the button comes up.

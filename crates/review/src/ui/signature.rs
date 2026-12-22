@@ -222,13 +222,15 @@ fn pixels(image: &SignatureImage) -> ColorImage {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct DrawPadStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    ink: StyleColor,
+    pub focus: FocusLook,
+    pub ink: StyleColor,
     /// How far a shown signature sits in from the paper's edge.
-    inset: f32,
+    pub inset: f32,
 }
 
 const PAD: PartKey = PartKey::new("pad");

@@ -462,33 +462,36 @@ fn cell_of(part: PartRef) -> Option<i32> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CalendarStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The page title.
     #[style(text)]
-    title: TextLook,
+    pub title: TextLook,
     /// The weekday names.
     #[style(text)]
-    weekday: TextLook,
+    pub weekday: TextLook,
     /// A cell's text.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The text of a cell outside the bounds: the faint ink of the theme's pair table.
     #[style(text)]
-    unavailable: TextLook,
+    pub unavailable: TextLook,
     /// The fill of a cell: clear, the hover fill, and the selection fill with its hover shade for the value's cell.
-    fill: Stateful<StyleColor>,
+    pub fill: Stateful<StyleColor>,
     /// The ring around the cell that holds today.
-    today: StyleColor,
-    radius: CornerRadius,
+    pub today: StyleColor,
+    pub radius: CornerRadius,
     /// A cell's height and least width, the gap between cells and the height of the title strip and its buttons.
-    cell: f32,
-    gap: f32,
-    strip: f32,
+    pub cell: f32,
+    /// The gap between parts.
+    pub gap: f32,
+    pub strip: f32,
     /// The width of the page: seven cells and six gaps.
-    width: f32,
+    pub width: f32,
 }
 
 /// What a calendar reports this pass.

@@ -38,11 +38,12 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct WarpBendStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
     /// How far from the handle a press takes it.
-    reach: f32,
+    pub reach: f32,
 }
 
 /// The host's way to turn a drag into a bend: [`WarpBend::rule`].

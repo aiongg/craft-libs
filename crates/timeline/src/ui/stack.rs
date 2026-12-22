@@ -671,8 +671,9 @@ pub struct MovePointer {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TrackStackStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// The tracks of one pane. The video pane keeps its last track nearest the divider by anchoring its scroll at the end.
@@ -844,38 +845,40 @@ fn divider_reach(cx: &StyleCx<'_>) -> f32 {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TrackRowStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The track name.
     #[style(text)]
-    name: TextLook,
+    pub name: TextLook,
     /// The detail line under the switches (`HeaderLayout::LabelTarget`).
-    detail: StyleColor,
+    pub detail: StyleColor,
     /// The badge of a track with no targeting switch under `HeaderLayout::LabelTarget`: its name's ink on the fill
     /// its clips take, the gap it stands in from its cell, and its corners.
-    badge: (StyleColor, f32, f32),
+    pub badge: (StyleColor, f32, f32),
     /// The badge's fill while the track has no label: the caption clip colour, as its unlabelled clips take.
-    badge_fill: StyleColor,
+    pub badge_fill: StyleColor,
     /// The colour strip while the track has no label and the pointer is over it.
-    hover: StyleColor,
+    pub hover: StyleColor,
     /// Under `TimelineLook::Video`, the sync lock's bare glyph while on and while off: muted, and faint off.
-    sync_lock: (StyleColor, StyleColor),
+    pub sync_lock: (StyleColor, StyleColor),
     /// Under `TimelineLook::Video`, a host's plain toggle button's bare glyph (the keyframe lane switch) while on and
     /// while off: the track keyframe line's yellow, and the disabled ink off.
-    lane_switch: (StyleColor, StyleColor),
+    pub lane_switch: (StyleColor, StyleColor),
     /// The room after the colour strip in its column ([`HeaderColumns::spread`]), left unpainted.
-    strip_spread: f32,
+    pub strip_spread: f32,
     /// Between the strip and the name, and the indent of one level of depth.
-    pad: f32,
+    pub pad: f32,
     /// The reach of a height edge each side of the row's boundary.
-    edge: f32,
+    pub edge: f32,
     /// How far the hit bar of the divider between the panes reaches into the row beside it.
-    divider_reach: f32,
-    sizes: TrackSizes,
+    pub divider_reach: f32,
+    pub sizes: TrackSizes,
     /// The clips' fills and strokes.
-    clip: ClipLook,
+    pub clip: ClipLook,
 }
 
 /// One track: its header in the header cells, its clips as parts of the lane cell.

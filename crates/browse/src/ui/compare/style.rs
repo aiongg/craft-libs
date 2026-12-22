@@ -9,14 +9,15 @@ use super::CompareTile;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CompareTileStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The veil over a rejected picture (`surface.scrim`).
-    pub(super) veil: StyleColor,
+    pub veil: StyleColor,
     /// The active ring (`accent.indicator`).
-    pub(super) ring: StyleColor,
+    pub ring: StyleColor,
     /// The ring's halo (`overlay.halo`).
-    pub(super) halo: StyleColor,
+    pub halo: StyleColor,
 }
 
 impl CompareTile<'_> {

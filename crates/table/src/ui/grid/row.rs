@@ -12,10 +12,11 @@ use super::{CellAt, GridModel, edges};
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GridRowStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    background: StyleColor,
-    tint: Stateful<StyleColor>,
+    pub metrics: Metrics,
+    pub background: StyleColor,
+    pub tint: Stateful<StyleColor>,
 }
 
 /// The tint of a cell by its flags: the selection's tint on a selected cell, clear on the lead cell. A row's cells and

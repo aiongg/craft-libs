@@ -8,28 +8,30 @@ use craft_ui::style::{ComponentStyle, FocusLook, HandleLook, StyleColor, StyleCx
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BezierStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The outline of a path that has no colour of its own, and the fill of a selected anchor.
-    pub(crate) line: StyleColor,
+    pub line: StyleColor,
     /// The halo under a segment the hover mark shows, and the ring just outside an anchor's or a handle end's rim.
-    pub(crate) halo: StyleColor,
+    pub halo: StyleColor,
     /// The width of the ring around an anchor or a handle end: with it the white fill reads on a light canvas and the
     /// rim on a dark one, so the marks show on any colour (photocraft#22332).
-    pub(crate) halo_width: f32,
+    pub halo_width: f32,
     /// An anchor: a hollow square.
-    pub(crate) anchor: HandleLook,
+    pub anchor: HandleLook,
     /// The end of a direction handle: its size and outline. Its fill follows the Path Options' handle style.
-    pub(crate) control: HandleLook,
+    pub control: HandleLook,
     /// The anchor or handle end under the pointer, which a click would take.
-    pub(crate) close: HandleLook,
-    pub(crate) focus: FocusLook,
+    pub close: HandleLook,
+    /// The focus ring.
+    pub focus: FocusLook,
     /// The width of an outline.
-    pub(crate) line_width: f32,
+    pub line_width: f32,
     /// The width of the selected segment and of the hover mark's line.
-    pub(crate) segment_width: f32,
+    pub segment_width: f32,
     /// How far from a part's centre a press still takes it.
-    pub(crate) reach: f32,
+    pub reach: f32,
 }
 
 impl BezierStyle {

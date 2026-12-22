@@ -114,37 +114,39 @@ impl PairWell {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SwatchPairStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The side of a well: `size.icon.lg`.
-    well: f32,
+    pub well: f32,
     /// The offset of the secondary well from the primary one on both axes: `size.icon.sm`.
-    step: f32,
+    pub step: f32,
     /// The corners of a well at its own side: the swatch's, or half the side where the theme's wells are round
     /// (`shape.wells`). A drawn well takes [`SwatchPairStyle::corners`].
-    radius: CornerRadius,
+    pub radius: CornerRadius,
     /// Whether the wells are round (`shape.wells`): they take the pointer inside their circle only.
-    round: bool,
+    pub round: bool,
     /// The gap in the panel's colour round the front well: `space.gap.tight`.
-    gap: f32,
+    pub gap: f32,
     /// The side of a button: the icon slot of a control.
-    buttons: f32,
+    pub buttons: f32,
     /// The outline just outside a well.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// The outline's width: `stroke.thin`.
-    outline: f32,
+    pub outline: f32,
     /// The frame round the active well where the pair frames it (`frame_active`).
-    frame: StyleColor,
+    pub frame: StyleColor,
     /// The light line just inside a well's edge, so any colour reads against the surface.
-    mark: StyleColor,
+    pub mark: StyleColor,
     /// A swatch's look, for the lines that stand out from a ring well's colour.
-    swatch: SwatchStyle,
+    pub swatch: SwatchStyle,
     /// The No Color well's fill: the paint chip's.
-    none_fill: StyleColor,
+    pub none_fill: StyleColor,
     /// The No Color well's diagonal: the paint chip's.
-    none_mark: StyleColor,
+    pub none_mark: StyleColor,
 }
 
 impl SwatchPairStyle {

@@ -155,24 +155,27 @@ const INNER: [EdgeKey; 2] = [EdgeKey::InsideHorizontal, EdgeKey::InsideVertical]
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct EdgePickerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The side of the square.
-    side: f32,
+    pub side: f32,
     /// The side of the square at [`EdgeSize::Sample`].
-    sample_side: f32,
+    pub sample_side: f32,
     /// How far the outer lines sit inside the square, and how near a line the pointer picks it.
-    inset: f32,
+    pub inset: f32,
     /// The area inside the lines.
-    fill: StyleColor,
+    pub fill: StyleColor,
     /// A chosen line.
-    on: Stateful<StyleColor>,
+    pub on: Stateful<StyleColor>,
     /// A line that is not chosen.
-    off: Stateful<StyleColor>,
+    pub off: Stateful<StyleColor>,
 }
 
 /// The picker, editing a [`BorderEdges`] in place.

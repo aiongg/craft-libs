@@ -199,28 +199,29 @@ impl<P: Value + Hash + 'static> Outcome for IconicColumnOutput<P> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct IconicColumnStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The ring around the chevron, the icon cell or the edge divider that has keyboard focus.
     #[style(focus)]
-    focus: FocusLook,
-    sizes: IconicSizes,
+    pub focus: FocusLook,
+    pub sizes: IconicSizes,
     /// The ink of a panel's name in a wide column.
-    name: StyleColor,
+    pub name: StyleColor,
     /// The ink of the name of the panel whose flyout is open.
-    name_open: StyleColor,
+    pub name_open: StyleColor,
     /// The room between an icon and its name.
-    name_gap: f32,
+    pub name_gap: f32,
     /// The marks of a group's grip.
-    grip: GripMarks,
+    pub grip: GripMarks,
     /// What marks the icon groups apart.
-    separator: IconGroupSeparator,
+    pub separator: IconGroupSeparator,
     /// How far short of the column's sides a [`IconGroupSeparator::Rule`] stops.
-    rule_inset: f32,
+    pub rule_inset: f32,
     /// The card of a column shown as one ([`card`](IconicColumn::card)).
-    card: SurfaceStyle,
+    pub card: SurfaceStyle,
     /// The bar across a card's top beside block tabs.
-    card_bar: SurfaceStyle,
+    pub card_bar: SurfaceStyle,
 }
 
 /// A column collapsed to icons: the column bar over icon groups, one cell per panel. A panel without an icon shows the

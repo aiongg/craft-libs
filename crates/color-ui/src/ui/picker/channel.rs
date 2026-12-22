@@ -156,12 +156,13 @@ pub(crate) fn channel_name(model: &dyn ColorModel, channel: usize, visible: &[&d
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TrackRampStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: craft_behavior::Metrics,
-    edge: StyleColor,
+    pub metrics: craft_behavior::Metrics,
+    pub edge: StyleColor,
     /// The ramp's own size when nothing sets it: a value track's length and groove.
-    length: f32,
-    thickness: f32,
+    pub length: f32,
+    pub thickness: f32,
 }
 
 /// The look of a slider's track that shows colours: stops spread evenly from the start to the end, over the
@@ -379,12 +380,14 @@ const UNITS: PartKey = PartKey::new("units");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct UnitsCellStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The cell's size: `size.icon.glyph_sm` wide, a control high, so it fills the row's line.
-    size: Vec2,
+    pub size: Vec2,
 }
 
 /// The blank cell after a channel row's number field ([`ChannelRow::show_with_units`]): highlighted under the pointer, it

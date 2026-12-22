@@ -121,6 +121,15 @@ impl UiTokens {
         Self::with_icons(Arc::new(tokens), self.mode, self.contrast, self.density, self.icons.clone(), self.app_icons.clone())
     }
 
+    /// This set with `adjustments` run on it, in order.
+    pub(crate) fn adjusted(&self, adjustments: &[&'static super::TokenAdjust]) -> Self {
+        let mut tokens = (*self.tokens).clone();
+        for adjust in adjustments {
+            adjust.run(&mut tokens);
+        }
+        Self::with_icons(Arc::new(tokens), self.mode, self.contrast, self.density, self.icons.clone(), self.app_icons.clone())
+    }
+
     /// What SVG icons are drawn from.
     pub(crate) fn icons(&self) -> &Icons {
         &self.icons

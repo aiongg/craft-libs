@@ -256,15 +256,15 @@ pub struct TextSelectState {
 
 /// The colours and radii of the selection and the find marks.
 #[derive(Clone, Debug, PartialEq)]
-struct MarkLook {
-    selection: StyleColor,
-    found: StyleColor,
-    current: StyleColor,
-    radius: CornerRadius,
+pub struct MarkLook {
+    pub selection: StyleColor,
+    pub found: StyleColor,
+    pub current: StyleColor,
+    pub radius: CornerRadius,
     /// How far the current match grows past its glyphs.
-    current_grow: f32,
+    pub current_grow: f32,
     /// The accent stroke: the column selection's outline and the underline of spoken text.
-    column_outline: StyleColor,
+    pub column_outline: StyleColor,
 }
 
 impl MarkLook {
@@ -663,9 +663,10 @@ fn line_step(text: &dyn PageTextSource, head: usize, forward: bool) -> usize {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TextMarksStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    look: MarkLook,
+    pub metrics: Metrics,
+    pub look: MarkLook,
 }
 
 /// The find marks of the document's pages, one fill per match and a stronger one for the current match, painted over

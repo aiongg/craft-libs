@@ -127,23 +127,25 @@ pub fn patch_at(hue: f32, radial: f32) -> (f32, f32) {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorDiscStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The distance from the area's edge to the disc.
-    inset: f32,
+    pub inset: f32,
     /// The markers; the selected one, the set's base colour, is large.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
     /// A press within this of a marker grabs it.
-    grab: f32,
+    pub grab: f32,
     /// The disc's edge.
-    edge: StyleColor,
+    pub edge: StyleColor,
     /// The line from the centre to a marker.
-    spoke: StyleColor,
+    pub spoke: StyleColor,
     /// The least side of the picture, and the most it takes of the width it is given.
-    least: f32,
-    most: f32,
+    pub least: f32,
+    pub most: f32,
 }
 
 /// What [`ColorDisc`] returns.

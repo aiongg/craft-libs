@@ -210,15 +210,17 @@ impl Glyph for DisclosureGlyph {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct DisclosureStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The triangle.
     #[style(icon)]
-    glyph: IconLook,
+    pub glyph: IconLook,
     /// The side of the square the disclosure measures ([`Disclosure::side`]).
-    side: f32,
+    pub side: f32,
 }
 
 /// How a [`Disclosure`] turns between closed and open.

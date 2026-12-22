@@ -21,19 +21,22 @@ const CHORD: PartKey = PartKey::new("chord");
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CommandSearchStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The placeholder.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// The search glyph.
     #[style(icon)]
-    icon: IconLook,
-    face: FaceLook,
+    pub icon: IconLook,
+    pub face: FaceLook,
 }
 
 /// The command-search opener: a search field's face showing the search glyph, a placeholder and the chord of its

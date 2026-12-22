@@ -176,39 +176,39 @@ const RATING_REASON: &str = "In a tile grid with rating keys, the digits rate th
 
 /// The sizes a tile takes from its control size and the tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Sizes {
-    card: bool,
-    text: CardText,
+pub struct Sizes {
+    pub card: bool,
+    pub text: CardText,
     /// The caption is one line under the picture (`CaptionPlace::BelowInline`), set from the reading start.
-    inline: bool,
-    inset: f32,
-    tight: f32,
+    pub inline: bool,
+    pub inset: f32,
+    pub tight: f32,
     /// How far under the picture a selection ring reaches: its stand-off and width, or 0 when there is none. A caption
     /// below the picture starts under it.
-    ring_out: f32,
-    bar: f32,
-    glyph: f32,
+    pub ring_out: f32,
+    pub bar: f32,
+    pub glyph: f32,
     /// A mark under a start caption: a glyph that reads below the caption's cap height.
-    mark: f32,
-    band: f32,
-    dot: f32,
-    range_bar: f32,
-    face: f32,
+    pub mark: f32,
+    pub band: f32,
+    pub dot: f32,
+    pub range_bar: f32,
+    pub face: f32,
     /// The side of a glyph badge on a plate.
-    plate_badge: f32,
+    pub plate_badge: f32,
     /// The side of an icon face that `Tile::large_icon` asks for: the large thumbnail step.
-    face_large: f32,
+    pub face_large: f32,
     /// The lines the caption keeps for the name, and their height.
-    name_lines: u8,
-    name_line: f32,
-    detail_line: f32,
-    start: f32,
+    pub name_lines: u8,
+    pub name_line: f32,
+    pub detail_line: f32,
+    pub start: f32,
     /// The picture width of a tile measured on its own: least, and ideal (a grid's card thumbnail at zoom 1).
-    thumbs: [f32; 2],
+    pub thumbs: [f32; 2],
     /// How far each sheet of a stack shown as sheets lies from the one in front of it.
-    sheet: f32,
+    pub sheet: f32,
     /// What the picture gives up at its reading end and bottom for the two sheets behind it.
-    sheet_room: f32,
+    pub sheet_room: f32,
 }
 
 /// What a tile adds around its picture for each caption arrangement, from the sizes: the grid sizes its cards with it.
@@ -375,89 +375,92 @@ impl Sizes {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TileStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The name.
     #[style(text)]
-    name: TextLook,
+    pub name: TextLook,
     /// The text face in the picture area.
     #[style(text)]
-    glyph: TextLook,
+    pub glyph: TextLook,
     /// The name of an offline tile.
     #[style(text)]
-    name_failed: TextLook,
+    pub name_failed: TextLook,
     /// The detail line.
     #[style(text)]
-    detail: TextLook,
+    pub detail: TextLook,
     /// The text of the offline band.
     #[style(text)]
-    band_text: TextLook,
+    pub band_text: TextLook,
     /// The glyph of the offline band.
     #[style(icon)]
-    band_icon: IconLook,
+    pub band_icon: IconLook,
     /// A mark under a start caption.
     #[style(icon)]
-    mark: IconLook,
+    pub mark: IconLook,
     /// The stars of the badge bar, which the rating face reads as its host ink.
     #[style(icon)]
-    stars: IconLook,
+    pub stars: IconLook,
     /// The pick flag.
     #[style(icon)]
-    picked: IconLook,
+    pub picked: IconLook,
     /// The reject flag.
     #[style(icon)]
-    rejected: IconLook,
+    pub rejected: IconLook,
     /// The glyph in the picture area of a folder tile or a tile with an icon face.
     #[style(icon)]
-    face: IconLook,
+    pub face: IconLook,
     /// The glyph of a glyph badge.
     #[style(icon)]
-    pill_icon: IconLook,
+    pub pill_icon: IconLook,
     /// The glyph of a glyph badge on a plate (`BadgeLook::Plate`).
     #[style(icon)]
-    plate_icon: IconLook,
+    pub plate_icon: IconLook,
     /// The glyph ink of a glyph badge in each tone of `Tone::ALL`, in its order: a badge in a tone other than the
     /// neutral one draws its glyph in that tone's ink ([`TileBadge::tone`]).
-    tone_glyphs: [StyleColor; 6],
+    pub tone_glyphs: [StyleColor; 6],
     /// The fill of a picture that shows nothing yet, and of one on a sunken surface, where the sunken fill would vanish.
-    placeholder: StyleColor,
-    placeholder_on_sunken: StyleColor,
+    pub placeholder: StyleColor,
+    pub placeholder_on_sunken: StyleColor,
     /// The veil over a dimmed, rejected or hidden picture, and over one on a sunken surface: the scrim, or for a
     /// framed picture the surface under the grid, which the picture fades into.
-    dim: StyleColor,
-    dim_on_sunken: StyleColor,
+    pub dim: StyleColor,
+    pub dim_on_sunken: StyleColor,
     /// The ring outside the picture: the accent when selected or current, the muted ink under the pointer, the frame
     /// line at rest round a framed picture.
-    ring: Stateful<StyleColor>,
+    pub ring: Stateful<StyleColor>,
     /// The ring's width: thick when selected or current, thin under the pointer, none at rest (thin round a framed
     /// picture).
-    ring_width: Stateful<f32>,
+    pub ring_width: Stateful<f32>,
     /// The corner radius of the ring and its halo: rounded while a framed picture is selected or current, else square.
-    ring_radius: Stateful<f32>,
+    pub ring_radius: Stateful<f32>,
     /// How far the ring stands off the picture: a tight gap while a framed picture is selected or current, else none.
-    ring_gap: Stateful<f32>,
+    pub ring_gap: Stateful<f32>,
     /// The halo outside a selected ring, so it reads on any background.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The halo's width: thin when selected or current, none otherwise.
-    halo_width: Stateful<f32>,
+    pub halo_width: Stateful<f32>,
     /// The fill under the badge bar and the check box, over the picture.
-    plate: StyleColor,
-    pill: StyleColor,
-    band: StyleColor,
-    range: StyleColor,
-    scrub: StyleColor,
-    dot_edge: StyleColor,
+    pub plate: StyleColor,
+    pub pill: StyleColor,
+    pub band: StyleColor,
+    pub range: StyleColor,
+    pub scrub: StyleColor,
+    pub dot_edge: StyleColor,
     /// The fill of the sheets behind a stack shown as sheets.
-    sheet: StyleColor,
+    pub sheet: StyleColor,
     /// The edge of those sheets: the frame a picture has.
-    sheet_edge: StyleColor,
-    pill_radius: CornerRadius,
-    plate_radius: CornerRadius,
-    sizes: Sizes,
+    pub sheet_edge: StyleColor,
+    pub pill_radius: CornerRadius,
+    pub plate_radius: CornerRadius,
+    pub sizes: Sizes,
 }
 
 /// The paper of a page picture (`Tile::page`): a document's blank page, which is data, not a theme surface.

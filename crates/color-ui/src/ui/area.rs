@@ -32,12 +32,13 @@ const GRID: usize = 16;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ColorAreaStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The fill of a cell the gamut moves (`surface.scrim`).
-    scrim: StyleColor,
+    pub scrim: StyleColor,
     /// The marker look: its halo is the dark edge line and its ring the light one.
-    marker: MarkerLook,
+    pub marker: MarkerLook,
 }
 
 /// The 2D field of a colour picker: two components of the colour across and down, the others fixed, as an

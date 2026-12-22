@@ -89,16 +89,17 @@ type Takes<'a, K> = Rc<dyn Fn(&K) -> bool + 'a>;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FreeBinStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The picture side of a card at zoom 1: the card thumbnail.
-    thumb: f32,
+    pub thumb: f32,
     /// What a tile adds around its picture.
-    around: Around,
+    pub around: Around,
     /// The space between flowed cards and from the view's edges.
-    gap: f32,
+    pub gap: f32,
     /// The grid lines: a quiet separator on the view's surface, under the cards, not an overlay grid over a picture.
-    grid: DataColor,
+    pub grid: DataColor,
 }
 
 impl FreeBinStyle {

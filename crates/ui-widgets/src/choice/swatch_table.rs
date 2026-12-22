@@ -649,10 +649,12 @@ impl SwatchRoom {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SwatchRoomStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    cell: f32,
-    gap: f32,
+    pub metrics: Metrics,
+    pub cell: f32,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 impl Component for SwatchRoom {
@@ -699,10 +701,12 @@ impl Component for SwatchRoom {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SwatchTableStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
 }
 
 impl Component for SwatchTable<'_> {

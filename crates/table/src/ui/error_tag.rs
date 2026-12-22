@@ -32,17 +32,20 @@ craft_ui::words! {
 #[style(variants = [Variant::SECONDARY])]
 #[non_exhaustive]
 pub struct ErrorTagStyle {
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The warning diamond.
     #[style(icon)]
-    glyph: IconLook,
+    pub glyph: IconLook,
     /// The tag's side. It does not follow the sheet's zoom.
-    side: f32,
+    pub side: f32,
 }
 
 /// What the tag did this pass.

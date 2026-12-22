@@ -79,14 +79,15 @@ pub enum OutlineAround {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PreviewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The status line under the frame.
     #[style(text)]
-    status: TextLook,
-    outline: Option<StyleColor>,
-    around: OutlineAround,
-    letterbox: Letterbox,
+    pub status: TextLook,
+    pub outline: Option<StyleColor>,
+    pub around: OutlineAround,
+    pub letterbox: Letterbox,
 }
 
 /// A preview panel: the frame fitted on black (or on the surface under the app's [`Letterbox::Surface`]) and, under it, a status line in the caption role ("Movie.mov \u{b7}

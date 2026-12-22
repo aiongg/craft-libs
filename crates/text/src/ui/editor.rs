@@ -464,12 +464,13 @@ pub enum EditorSelectionFill {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TextEditorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    selection: StyleColor,
-    caret: StyleColor,
-    halo: StyleColor,
-    underline: StyleColor,
+    pub metrics: Metrics,
+    pub selection: StyleColor,
+    pub caret: StyleColor,
+    pub halo: StyleColor,
+    pub underline: StyleColor,
 }
 
 /// How an editing session ended ([`TextEditorOutput::ended`]).

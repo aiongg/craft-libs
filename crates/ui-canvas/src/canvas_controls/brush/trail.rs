@@ -212,14 +212,15 @@ impl TrailTone {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct StrokeTrailStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The colour of a [`TrailTone::Light`] footprint.
-    light: StyleColor,
+    pub light: StyleColor,
     /// The colour of a [`TrailTone::Shade`] footprint.
-    shade: StyleColor,
+    pub shade: StyleColor,
     /// The colour of a [`TrailTone::Danger`] footprint.
-    danger: StyleColor,
+    pub danger: StyleColor,
 }
 
 /// The footprint of the stroke being painted, drawn from a [`CoverageMask`] as one textured quad over the mask's

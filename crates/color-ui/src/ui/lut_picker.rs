@@ -108,8 +108,9 @@ impl Outcome for LutPickerOutput {
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LutPickerStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// A row of the select: Load 3D LUT… or a choice.

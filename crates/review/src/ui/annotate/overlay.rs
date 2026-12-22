@@ -186,13 +186,14 @@ fn ring(rect: egui::Rect) -> PaintShape {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct AnnotationOverlayStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    handle: HandleLook,
-    line: StyleColor,
-    text_size: f32,
+    pub metrics: Metrics,
+    pub handle: HandleLook,
+    pub line: StyleColor,
+    pub text_size: f32,
     /// The side of a note, attachment or caret icon on screen, whatever the zoom.
-    icon_side: f32,
+    pub icon_side: f32,
 }
 
 /// Draws a page's annotations over it: markups as translucent quads (highlight at the annotation's opacity, lines

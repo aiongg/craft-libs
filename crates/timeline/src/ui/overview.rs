@@ -88,18 +88,19 @@ pub fn overview_runs(tracks: &[Vec<(TimeRange, Color32)>], end: Tick, width: f32
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct OverviewStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The outline of the box that marks the visible window.
-    window: StyleColor,
+    pub window: StyleColor,
     /// The playhead's line.
-    playhead: StyleColor,
+    pub playhead: StyleColor,
     /// The window box's corners.
-    radius: CornerRadius,
+    pub radius: CornerRadius,
     /// How far the window box reaches above and below the runs.
-    overhang: f32,
+    pub overhang: f32,
     /// The overview's height.
-    height: f32,
+    pub height: f32,
 }
 
 /// Pro Tools' Universe (SoundCraft): the runs, the visible window as a box, the playhead while playing; a click or

@@ -63,14 +63,15 @@ impl From<GuideLine> for GridLine {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct GridStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The line colour when the host gives none.
-    color: StyleColor,
+    pub color: StyleColor,
     /// The side of a crossing square.
-    crossing: f32,
+    pub crossing: f32,
     /// What the lines read from the tokens.
-    look: GridLook,
+    pub look: GridLook,
 }
 
 /// What the shapes of a grid are built from: when none of it changed, the shapes of the last build are the shapes to

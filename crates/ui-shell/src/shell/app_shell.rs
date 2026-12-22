@@ -230,8 +230,9 @@ fn show_page<S>(ui: &mut Ui, room: Rect, content_extent: bool, scope: CommandSco
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct ShellRegionStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 /// What a shell region reports.

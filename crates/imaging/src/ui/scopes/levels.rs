@@ -128,24 +128,26 @@ impl LevelScale {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct LevelPlotStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
-    well: StyleColor,
-    ring: StyleColor,
+    pub metrics: Metrics,
+    pub well: StyleColor,
+    pub ring: StyleColor,
     /// The lines between a parade's channels.
-    divider: StyleColor,
-    caption: StyleColor,
+    pub divider: StyleColor,
+    pub caption: StyleColor,
     /// The size of the name inside the plot.
-    name_font: f32,
-    warn: StyleColor,
-    tints: [StyleColor; 4],
+    pub name_font: f32,
+    pub warn: StyleColor,
+    pub tints: [StyleColor; 4],
     /// The histogram's ribbons, for a plot of a histogram.
-    inks: HistogramInks,
-    radius: CornerRadius,
-    font: f32,
-    height: [f32; 2],
-    inset: Vec2,
-    gap: f32,
+    pub inks: HistogramInks,
+    pub radius: CornerRadius,
+    pub font: f32,
+    pub height: [f32; 2],
+    pub inset: Vec2,
+    /// The gap between parts.
+    pub gap: f32,
 }
 
 /// What a [`LevelPlot`] draws inside its graticule.

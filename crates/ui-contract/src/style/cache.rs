@@ -1,5 +1,6 @@
 //! The style cache and variant acceptance.
 
+use super::adjust;
 use super::cx::StyleCx;
 use super::key::{EnvKey, StyleKey};
 use super::look::ComponentStyle;
@@ -106,7 +107,11 @@ pub fn resolve_style<K: StyleKey, S: ComponentStyle>(
         return hit;
     }
     let build = Frozen::of::<K, S>(ctx).unwrap_or(default);
-    let style = Arc::new(build(&cx.with_variant(accepted.variant), key));
+    let cx_of = cx.with_variant(accepted.variant);
+    let mut style = build(&cx_of, key);
+    adjust::run(&Frozen::adjustments(ctx), &mut style, &cx_of);
+    cx_of.run_adjustments(&mut style);
+    let style = Arc::new(style);
     let entry =
         Entry { ty: TypeId::of::<K>(), style_ty: TypeId::of::<S>(), key: Box::new(key), env, variant: accepted.variant, size, style: style.clone() };
     pass_state::with::<StyleCache, _>(ctx, |cache| {

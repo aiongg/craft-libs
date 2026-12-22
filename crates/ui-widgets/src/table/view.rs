@@ -40,12 +40,14 @@ pub enum LabelChips {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TableStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The width of the leading label column (`label_chip_column`): a row's chip slot and the gap after it.
-    chip_column: f32,
+    pub chip_column: f32,
 }
 
 /// A table: one Tab stop, a header row over the columns, the selection rules of the collection contract, type-ahead on

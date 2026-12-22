@@ -172,15 +172,16 @@ pub struct CanvasStyle {
     /// The canvas surface. It paints in the paint step, before the canvas reserves its picture slot, so the picture
     /// lies on the surface and under every canvas control of the body.
     #[style(surface)]
-    surface: Option<SurfaceLook>,
+    pub surface: Option<SurfaceLook>,
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// How far the rulers' strips push the view's rect in from the canvas's top-left corner, while they show.
-    rulers: Vec2,
+    pub rulers: Vec2,
     /// The middle-button autoscroll mark's fill and ink: the overlay handle colours, so it reads on any page.
-    mark: Option<(StyleColor, StyleColor)>,
+    pub mark: Option<(StyleColor, StyleColor)>,
     /// The room editor fitting leaves around the document at each side (`space.inset.fit`).
-    fit_margin: f32,
+    pub fit_margin: f32,
 }
 
 /// A canvas: a pasteboard the caller's canvas controls and the active tool share.

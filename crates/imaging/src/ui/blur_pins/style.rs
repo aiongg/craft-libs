@@ -16,27 +16,29 @@ const ROUND_CORNER: f32 = 1.0;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BlurPinsStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The handles' look; a shape handle is half its side in radius.
-    pub(super) handle: HandleLook,
+    pub handle: HandleLook,
     /// How near a press grabs each mark.
-    pub(super) reach: PinReach,
+    pub reach: PinReach,
     /// A dash's length and the gap after it.
-    pub(super) dash: f32,
-    pub(super) dash_gap: f32,
+    pub dash: f32,
+    pub dash_gap: f32,
     /// A feather handle's extra radius.
-    pub(super) feather_extra: f32,
+    pub feather_extra: f32,
     /// A turn handle's extra radius.
-    pub(super) turn_extra: f32,
+    pub turn_extra: f32,
     /// The rounding handle's corner radius.
-    pub(super) round_corner: f32,
+    pub round_corner: f32,
     /// The pins, the ring and the lines: the marker's ring over its halo; a handle is filled with the ring colour and
     /// edged with the halo.
-    pub(super) marker: MarkerLook,
+    pub marker: MarkerLook,
     /// The ring's amount arc.
-    pub(super) amount: StyleColor,
-    pub(super) focus: FocusLook,
+    pub amount: StyleColor,
+    /// The focus ring.
+    pub focus: FocusLook,
 }
 
 impl BlurPinsStyle {

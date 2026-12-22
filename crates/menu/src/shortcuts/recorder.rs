@@ -52,16 +52,20 @@ impl Outcome for RecorderOutput {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct FieldStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The surface: fill, border and corners.
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
+    /// The text.
     #[style(text)]
-    text: TextLook,
+    pub text: TextLook,
     /// Around the text.
-    pad: f32,
+    pub pad: f32,
 }
 
 fn field_style(cx: &StyleCx<'_>, recording: bool) -> FieldStyle {

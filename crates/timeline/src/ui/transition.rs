@@ -596,14 +596,16 @@ impl<'a> TransitionSpans<'a> {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TransitionLaneStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    clip: ClipLook,
-    row_height: f32,
-    row_step: f32,
-    height: f32,
+    pub focus: FocusLook,
+    pub clip: ClipLook,
+    pub row_height: f32,
+    pub row_step: f32,
+    pub height: f32,
 }
 
 /// What a transition lane reports in a pass.

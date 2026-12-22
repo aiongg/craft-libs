@@ -110,12 +110,14 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct TrimMonitorStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    step: f32,
-    ink: StyleColor,
+    pub focus: FocusLook,
+    pub step: f32,
+    pub ink: StyleColor,
 }
 
 /// What [`TrimMonitor`] returns.

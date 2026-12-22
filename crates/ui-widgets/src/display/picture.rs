@@ -52,10 +52,11 @@ pub enum PictureSize {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PictureStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The picture's height.
-    height: f32,
+    pub height: f32,
 }
 
 /// A content painter that paints into the picture's rect.

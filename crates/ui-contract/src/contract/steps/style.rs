@@ -12,6 +12,7 @@ pub(crate) fn style_cx<'a>(ctx: &'a Context, env: &'a Env, step: &EnvStep) -> St
     StyleCx::new(ctx, &env.tokens, &env.values, step.size, step.requested, env.direction, env.scale, env.os, env.active, env.key, env.line_ratio)
         .surface_ink(env.ink)
         .with_glyphs(step.glyphs)
+        .adjusted(step.adjust)
 }
 
 /// Step 2, style: `&C::Style` from the cache, keyed `(TypeId of StyleKey, key, EnvKey, variant, size)`.

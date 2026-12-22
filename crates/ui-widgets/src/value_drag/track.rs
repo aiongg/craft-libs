@@ -179,7 +179,7 @@ impl<'a> TrackFace<'a> {
 /// The room marks keep: the gap below a tick before its label and between two labels side by side, and how near a
 /// mark a drag snaps to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MarkSpace {
+pub struct MarkSpace {
     pub label_gap: f32,
     pub snap: f32,
     /// The least clear room between two labels' glyphs down a vertical track, so no two labels touch.
@@ -851,7 +851,7 @@ impl Press {
 /// The ring round a thumb that takes the hover look: the thumb a press at the pointer would move, or the one a drag
 /// moves.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ThumbRing {
+pub struct ThumbRing {
     pub color: Stateful<StyleColor>,
     /// The ring's width.
     pub width: f32,

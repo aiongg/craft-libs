@@ -81,40 +81,42 @@ impl StaleMark {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct HistogramStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The marker captions.
     #[style(text)]
-    caption: TextLook,
+    pub caption: TextLook,
     /// The stale mark.
     #[style(icon)]
-    stale: IconLook,
+    pub stale: IconLook,
     /// The colours of the bars.
-    inks: HistogramInks,
+    pub inks: HistogramInks,
     /// The plot's well and edge.
-    frame: PlotFrame,
+    pub frame: PlotFrame,
     /// The selected range's band: `accent.indicator` at [`SELECTION_ALPHA`].
-    selection: Color32,
+    pub selection: Color32,
     /// The transfer line: `accent.indicator`.
-    transfer: Color32,
+    pub transfer: Color32,
     /// The colour of the quarter guides' labels: `text.muted`.
-    guide_label: StyleColor,
+    pub guide_label: StyleColor,
     /// The height of the label row under the plot: a caption row with [`QuarterGuides::Labelled`], else none.
-    label_row: f32,
+    pub label_row: f32,
     /// Over the bins outside the kept range: `surface.scrim`.
-    scrim: Color32,
+    pub scrim: Color32,
     /// The distance between the diagonals that hatch the unused levels: `space.gap.inline`.
-    hatch: f32,
+    pub hatch: f32,
     /// The ink of the markers and their ticks: `text.normal`, or the sum of the ribbons on the scope.
-    marker: Color32,
+    pub marker: Color32,
     /// Width of a marker tick and of the selection's edges: `stroke.medium`.
-    marker_width: f32,
+    pub marker_width: f32,
     /// Height of a marker tick, from the bottom of the plot: `size.icon.sm`.
-    marker_height: f32,
+    pub marker_height: f32,
     /// The room between a tick and its caption, and between the stale mark and the plot's corner.
-    gap: f32,
+    pub gap: f32,
 }
 
 /// The sizes of the marks on the plot, copied out of the style so `parts` can place them while it declares.

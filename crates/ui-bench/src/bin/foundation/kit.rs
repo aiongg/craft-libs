@@ -20,7 +20,7 @@ pub const CELL_W: f32 = 80.0;
 #[derive(Clone, Debug, Default, PartialEq, ComponentStyle)]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
 }
 
 impl PlainStyle {

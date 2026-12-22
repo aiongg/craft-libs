@@ -224,16 +224,17 @@ pub enum CylinderHandle {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct CylinderWarpStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The cylinder's outline and its grid.
-    line: StyleColor,
+    pub line: StyleColor,
     /// Under the lines, so they read over any picture.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The five handles.
-    handle: HandleLook,
+    pub handle: HandleLook,
     /// How far from a handle a press takes it.
-    reach: f32,
+    pub reach: f32,
 }
 
 /// A press the editor owns: the handle, where it began and the values then, which every move is applied to.

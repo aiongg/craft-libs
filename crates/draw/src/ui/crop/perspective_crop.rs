@@ -56,24 +56,25 @@ fn outside_mods(at: u64) -> Mods {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct PerspectiveCropStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The corner squares.
-    handle: HandleLook,
+    pub handle: HandleLook,
     /// The outline of a quad that can be committed.
-    line: StyleColor,
+    pub line: StyleColor,
     /// Under the outline.
-    halo: StyleColor,
+    pub halo: StyleColor,
     /// The outline of a quad that cannot be committed.
-    invalid: StyleColor,
+    pub invalid: StyleColor,
     /// A perspective grid line: the white of the handles on the document, faded towards the canvas.
-    grid: StyleColor,
+    pub grid: StyleColor,
     /// Reach of a corner in screen points.
-    reach: f32,
+    pub reach: f32,
     /// Screen points of the longest side per grid step.
-    grid_step: f32,
+    pub grid_step: f32,
     /// The canvas colour the shield may match.
-    canvas: StyleColor,
+    pub canvas: StyleColor,
 }
 
 /// Screen points of the longest side per grid step: the one scale of the quad's grid and the tool's preview grid.

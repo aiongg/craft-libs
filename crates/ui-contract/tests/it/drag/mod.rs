@@ -35,7 +35,7 @@ const NAME: &str = "Layers";
 #[non_exhaustive]
 pub struct PlainStyle {
     #[style(metrics)]
-    metrics: craft_behavior::Metrics,
+    pub metrics: craft_behavior::Metrics,
 }
 
 /// What the payload is: the number the source drags.

@@ -27,10 +27,11 @@ const HANDLE: u64 = 1;
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct SymmetryHandlesStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// A press within this radius of the centre or the rotation handle takes it.
-    hit: f32,
+    pub hit: f32,
 }
 
 /// The drag a part is held with, kept from the press to the release.

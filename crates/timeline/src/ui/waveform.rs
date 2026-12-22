@@ -64,18 +64,21 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct WaveformStripStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    shade: StyleColor,
-    wave: StyleColor,
-    head: StyleColor,
+    pub focus: FocusLook,
+    pub shade: StyleColor,
+    pub wave: StyleColor,
+    pub head: StyleColor,
     /// The centre line.
-    centre: StyleColor,
+    pub centre: StyleColor,
     /// The room the centre line leaves on each side of a pending or silent strip's label.
-    label_gap: f32,
-    text: TextLook,
+    pub label_gap: f32,
+    /// The text.
+    pub text: TextLook,
 }
 
 /// What [`WaveformStrip`] returns.

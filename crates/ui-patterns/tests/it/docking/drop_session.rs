@@ -32,7 +32,7 @@ const AREA: Vec2 = Vec2::new(400.0, 300.0);
 #[non_exhaustive]
 pub struct HostStyle {
     #[style(metrics)]
-    metrics: craft_behavior::Metrics,
+    pub metrics: craft_behavior::Metrics,
 }
 
 /// The dock area: it registers the dock's drop target over the whole area, as a `DockArea` does.

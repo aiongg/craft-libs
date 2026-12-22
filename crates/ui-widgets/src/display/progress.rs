@@ -28,15 +28,16 @@ const DASH_GAP: f32 = 1.0;
 #[style(variants = [Variant::look(Emphasis::Solid, Tone::Accent), Variant::look(Emphasis::Solid, Tone::Good), Variant::look(Emphasis::Solid, Tone::Warn), Variant::DANGER])]
 #[non_exhaustive]
 pub struct ProgressStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     /// The track: a sunken surface, its edge the control edge on a flat theme.
-    bar: SurfaceLook,
-    thickness: f32,
+    pub bar: SurfaceLook,
+    pub thickness: f32,
     /// The filled part: the solid fill of the variant's tone.
-    fill: Stateful<StyleColor>,
-    radius: CornerRadius,
-    length: f32,
+    pub fill: Stateful<StyleColor>,
+    pub radius: CornerRadius,
+    pub length: f32,
 }
 
 /// What a bar shows.

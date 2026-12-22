@@ -34,20 +34,23 @@ craft_ui::words! {
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
 #[non_exhaustive]
 pub struct BalanceWheelStyle {
+    /// Padding, the least size and the gap between parts.
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
+    /// The focus ring.
     #[style(focus)]
-    focus: FocusLook,
-    ring_min: f32,
-    ring_max: f32,
-    inset: f32,
-    slider_width: f32,
-    gap: f32,
-    most: f32,
-    cross_size: f32,
-    well: StyleColor,
-    cross: StyleColor,
-    knob: MarkerLook,
+    pub focus: FocusLook,
+    pub ring_min: f32,
+    pub ring_max: f32,
+    pub inset: f32,
+    pub slider_width: f32,
+    /// The gap between parts.
+    pub gap: f32,
+    pub most: f32,
+    pub cross_size: f32,
+    pub well: StyleColor,
+    pub cross: StyleColor,
+    pub knob: MarkerLook,
 }
 
 /// The edits reported by a balance wheel.

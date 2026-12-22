@@ -29,13 +29,13 @@ fn over_picture_look(tokens: &craft_theme::Tokens) -> craft_theme::VariantLook {
 
 /// The marker dot's look: the one reading of the tokens that `IconButton` and `Tab` paint it from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MarkerStyle {
+pub struct MarkerStyle {
     /// The dot's diameter.
-    pub(crate) side: f32,
+    pub side: f32,
     /// The dot's fill.
-    pub(crate) color: StyleColor,
+    pub color: StyleColor,
     /// The dot's edge.
-    pub(crate) edge: StyleColor,
+    pub edge: StyleColor,
 }
 
 impl MarkerStyle {
@@ -74,33 +74,33 @@ pub(crate) fn paint_marker_on(draw: &Draw<'_>, glyph: egui::Rect, rtl: bool, sty
 #[non_exhaustive]
 pub struct IconButtonStyle {
     #[style(surface)]
-    surface: SurfaceLook,
+    pub surface: SurfaceLook,
     #[style(metrics)]
-    metrics: Metrics,
+    pub metrics: Metrics,
     #[style(focus)]
-    focus: FocusLook,
+    pub focus: FocusLook,
     /// The glyph: its side, and its colour per state (the on look takes the accent text).
     #[style(icon)]
-    glyph: IconLook,
+    pub glyph: IconLook,
     /// The marker dot's diameter.
-    marker: f32,
+    pub marker: f32,
     /// The marker dot of a marked command.
-    marker_color: StyleColor,
+    pub marker_color: StyleColor,
     /// The ring around the marker dot.
-    marker_edge: StyleColor,
+    pub marker_edge: StyleColor,
     /// The side of the tool group's triangle at the end-bottom corner.
-    mark: f32,
+    pub mark: f32,
     /// The triangle's inset from the corner.
-    mark_inset: f32,
+    pub mark_inset: f32,
     /// The side of the square the menu arrow is drawn in.
-    arrow: f32,
+    pub arrow: f32,
     /// The color of the menu arrow.
-    mark_color: StyleColor,
+    pub mark_color: StyleColor,
     /// The tool group's triangle uses the selected face's ink while selected and tool rail ink otherwise.
     /// Its ink stays enabled when the shown tool is disabled.
-    group_mark_color: Stateful<StyleColor>,
+    pub group_mark_color: Stateful<StyleColor>,
     /// The state layer over the scrim, below the glyph.
-    overlay: Option<Stateful<StyleColor>>,
+    pub overlay: Option<Stateful<StyleColor>>,
 }
 
 /// The mark an icon button shows for the popup it opens.
