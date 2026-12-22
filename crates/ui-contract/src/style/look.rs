@@ -459,12 +459,18 @@ pub struct TextLook {
     pub color: Stateful<StyleColor>,
     /// The fill the text is painted on when that is not the component's surface fill.
     pub ground: Option<Stateful<StyleColor>>,
+    /// How the letters are set; `None` sets them as the role does. The accessible name stays as written.
+    pub case: Option<craft_theme::LetterCase>,
+    /// Set in the role's semibold face.
+    pub strong: bool,
+    /// A factor on the role's size.
+    pub scale: f32,
 }
 
 impl TextLook {
     /// A text look.
     pub fn new(role: TypeRole, color: Stateful<StyleColor>) -> Self {
-        TextLook { role, color, ground: None }
+        TextLook { role, color, ground: None, case: None, strong: false, scale: 1.0 }
     }
 
     /// Declares the fill the text is painted on, for a text that sits on a part's own fill.

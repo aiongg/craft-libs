@@ -5,8 +5,9 @@ use craft_ui::InstallSpec;
 use craft_ui::buttons::{Button, ButtonStyle};
 use craft_ui::contract::{Looks, Props as _, Show as _, ShowContainer as _};
 use craft_ui::layout_components::Stack;
+use craft_ui::menu::{MenuItem, MenuItemStyle};
 use craft_ui::runtime::env::with_env;
-use craft_ui::style::{Adjust, TokenAdjust};
+use craft_ui::style::{Adjust, LetterCase, TokenAdjust};
 use craft_ui::testing::windows::FakeSystem;
 use craft_ui::testing::{Fixture, trial};
 use std::cell::RefCell;
@@ -152,4 +153,27 @@ fn an_app_wide_adjustment_reaches_every_instance_and_a_scope_adds_to_it() {
     let (shared, adjusted) = (run(Looks::new()), run(looks));
     assert!(adjusted[0] > shared[0], "every button of the app");
     assert!(adjusted[1] - adjusted[0] > shared[1] - shared[0], "the scope doubles the app's wider edge");
+}
+
+/// Menu headings in small capitals.
+static CAPITALS: Adjust<MenuItemStyle> = Adjust::new("test.capitals", |style, _| style.heading.case = Some(LetterCase::Upper));
+
+#[trial]
+fn an_app_sets_menu_headings_in_capitals_and_keeps_their_name() {
+    let mut fixture = Fixture::new(|ui| {
+        with_env(
+            ui,
+            |scope| drop(scope.adjust(&CAPITALS)),
+            |ui| {
+                Stack::new().show(ui, |ui, _| {
+                    MenuItem::heading("Add effect").show(ui);
+                    MenuItem::new("Blur").show(ui);
+                });
+            },
+        );
+    });
+    fixture.room(egui::vec2(300.0, 200.0)).settle();
+    let painted: Vec<&str> = fixture.texts().iter().map(|text| text.text.as_str()).collect();
+    assert!(painted.contains(&"ADD EFFECT") && painted.contains(&"Blur"), "only the heading is in capitals: {painted:?}");
+    assert!(fixture.by_label("Add effect").is_some(), "its name stays as written");
 }

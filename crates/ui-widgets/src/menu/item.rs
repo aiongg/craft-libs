@@ -205,6 +205,9 @@ pub struct MenuItemStyle {
     /// The detail line under the label, in `text.muted`.
     #[style(text)]
     pub detail: TextLook,
+    /// The label of a heading row.
+    #[style(text)]
+    pub heading: TextLook,
     /// The least space between the label and the shortcut, and between the label and a sample: `space.gap.section`.
     pub shortcut_gap: f32,
     /// The gap between a submenu and its parent menu: `space.gap.tight`.
@@ -525,7 +528,7 @@ impl<'a> MenuItem<'a> {
 
     /// The look of the label: a heading's is the detail's.
     fn label_look<'s>(&self, style: &'s MenuItemStyle) -> &'s TextLook {
-        if self.heading { &style.detail } else { &style.text }
+        if self.heading { &style.heading } else { &style.text }
     }
 
     /// The icon a bound command names, when it names one with a static name.
@@ -692,7 +695,7 @@ impl<'a> MenuItem<'a> {
     fn detail_size(&self, cx: &MeasureCx<'_, Self>) -> Vec2 {
         self.detail.as_ref().map_or(Vec2::ZERO, |detail| {
             let detail = cx.env.resolve(detail);
-            cx.layout_at(&TextRun::new(detail.as_str()).role(cx.style.detail.role), f32::INFINITY).size()
+            cx.layout_at(&TextRun::new(detail.as_str()).look(&cx.style.detail), f32::INFINITY).size()
         })
     }
 }
@@ -742,6 +745,7 @@ impl Component for MenuItem<'_> {
             text: TextLook::new(TypeRole::Body, ink(normal)),
             icon: IconLook::new(control.icon, ink(normal)),
             detail: TextLook::new(TypeRole::Caption, ink(muted)),
+            heading: TextLook::new(TypeRole::Caption, ink(muted)),
             shortcut_gap: tokens.space.gap.section,
             submenu_gap: tokens.space.gap.tight,
             shortcut_in_label_type: cx.env::<MenuShortcutType>() == MenuShortcutType::Label,
@@ -756,7 +760,7 @@ impl Component for MenuItem<'_> {
         }
         let detail = self.detail_size(cx);
         let text = Self::shown_label(cx.resolved, &cx.env);
-        let run = TextRun::new(text.as_str()).role(self.label_look(cx.style).role);
+        let run = TextRun::new(text.as_str()).look(self.label_look(cx.style));
         let label = if text.is_empty() { Vec2::ZERO } else { cx.layout_at(&run, f32::INFINITY).size() };
         let metrics = &cx.style.metrics;
         let padding = metrics.padding;
@@ -938,8 +942,7 @@ impl Component for MenuItem<'_> {
         let mark = self.mark(command, &level);
         let draw = ui.draw();
         let detail = self.detail.as_ref().map(|detail| cx.env.resolve(detail));
-        let detail_run =
-            detail.as_ref().map(|detail| TextRun::new(detail.as_str()).role(cx.style.detail.role).color(cx.resolve(&cx.style.detail.color)));
+        let detail_run = detail.as_ref().map(|detail| TextRun::new(detail.as_str()).look(&cx.style.detail).color(cx.resolve(&cx.style.detail.color)));
         let detail_height = detail_run.as_ref().map_or(0.0, |run| draw.layout(run, f32::INFINITY).size().y);
         let trail = self.trail_width(side, end, || cx.part_if_declared(SHORTCUT).map_or(0.0, |part| part.rect.width()));
         let line = label_line(cx.content_rect, detail_height);
@@ -973,7 +976,7 @@ impl Component for MenuItem<'_> {
         }
         let mnemonic = if level.keyboard() || cx.modifiers().alt { level.mnemonic_of(cx.id).and_then(|(_, at)| at) } else { None };
         let look = self.label_look(cx.style);
-        let run = TextRun::mnemonic(text.as_str(), mnemonic).elide().role(look.role).color(cx.resolve(&look.color));
+        let run = TextRun::mnemonic(text.as_str(), mnemonic).elide().look(look).color(cx.resolve(&look.color));
         // A sample-only row draws no label: the label stays its accessible name and its mnemonic source.
         if !self.sample_replaces_label() {
             let layout = draw.layout(&run, placed.label.width());

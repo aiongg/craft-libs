@@ -221,6 +221,8 @@ pub struct DisclosureStyle {
     pub glyph: IconLook,
     /// The side of the square the disclosure measures ([`Disclosure::side`]).
     pub side: f32,
+    /// Icons in place of the triangle, closed and open. `None` draws the triangle.
+    pub icons: Option<[craft_behavior::IconId; 2]>,
 }
 
 /// How a [`Disclosure`] turns between closed and open.
@@ -284,7 +286,7 @@ impl Component for Disclosure<'_> {
     fn style(cx: &StyleCx<'_>, _: DisclosureStyleKey) -> DisclosureStyle {
         let side = Self::side(cx.control());
         let metrics = Metrics::new().min_size(Vec2::splat(side));
-        DisclosureStyle { metrics, focus: cx.focus_look(), glyph: IconLook::new(side, cx.quiet_ink()), side }
+        DisclosureStyle { metrics, focus: cx.focus_look(), glyph: IconLook::new(side, cx.quiet_ink()), side, icons: None }
     }
 
     fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
@@ -316,6 +318,11 @@ impl Component for Disclosure<'_> {
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let open = cx.anim_bool("open", cx.value().copied().unwrap_or(false), spec::OPEN_RISE);
         let rect = Rect::from_center_size(cx.rect.center(), Vec2::splat(cx.style.glyph.side));
+        if let Some([closed, opened]) = &cx.style.icons {
+            let icon = if cx.value().copied().unwrap_or(false) { opened } else { closed };
+            ui.draw().icon(rect, &crate::primitives::IconSpec::svg(icon.clone()).color(cx.resolve(&cx.style.glyph.color)));
+            return;
+        }
         let points = DisclosureGlyph::new(open).turned(self.turn).path(rect, cx.env.direction());
         ui.draw().fill(&PaintShape::Polygon(points), cx.resolve(&cx.style.glyph.color));
     }

@@ -206,6 +206,12 @@ impl<C: Component> MeasureCx<'_, C> {
         crate::contract::measure_under(child, self.ui, Some(id), proposal, Some(&self.under()))
     }
 
+    /// [`child`](Self::child) for a child built for this call: it is measured with the changes the app makes to it
+    /// (`Change`), as `PaintUi::child` shows it.
+    pub fn built_child<D: Show>(&self, key: impl Hash + Debug, child: D, proposal: Proposal) -> Vec2 {
+        self.child(key, &mut crate::contract::changed(child, self.scope), proposal)
+    }
+
     /// Measures a container child with its body under `key`, through the measure memo, as a leaf child is measured.
     pub fn container<D: crate::contract::ShowContainer, R>(
         &self,
@@ -254,6 +260,7 @@ impl<C: Component> MeasureCx<'_, C> {
         if let Some(sizing) = self.resolved.sizing {
             face.set_sizing(sizing, crate::contract::Internal::new());
         }
+        let mut face = crate::contract::changed(face, self.scope);
         let id = self.id.with("face");
         let proposal = if self.proposal == Proposal::Min { Proposal::Min } else { Proposal::Ideal };
         crate::contract::run::measure_face(&mut face, self.ui, id, proposal, &self.under())

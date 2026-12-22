@@ -252,6 +252,8 @@ pub struct Scoped {
     /// (`MemoKey::follows`): its content version. A body inside measures under it (`EnvFacts`), so a run of the view
     /// with other inputs measures afresh instead of taking a transcript its last inputs left.
     pub(crate) view_version: Option<u128>,
+    /// A scope around changes the options of components (`Overrides::change`).
+    pub(crate) has_changes: bool,
     /// Ambient control size; the root default is `Md`.
     pub size: ControlSize,
     /// How the icon-only buttons of the scope show their glyph; the root default and a layer's is `Control`.
@@ -1079,6 +1081,7 @@ impl Env {
                 ink: Ink::default(),
                 surface: SurfaceKind::Background,
                 panel_rect: None,
+                has_changes: false,
                 size: ControlSize::Md,
                 glyphs: GlyphRole::Control,
                 enabled: true,

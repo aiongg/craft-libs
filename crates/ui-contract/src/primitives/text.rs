@@ -103,6 +103,21 @@ impl<'a> TextRun<'a> {
         self
     }
 
+    /// Sets the role, the letter case, the weight and the size of `look`: everything a style says about a text but its
+    /// colour, which depends on the state (`cx.resolve(&look.color)`).
+    pub fn look(mut self, look: &crate::style::TextLook) -> Self {
+        self.role = look.role;
+        self.size_scale *= look.scale;
+        let upper = look.case.unwrap_or(look.role.letter_case()) == LetterCase::Upper;
+        for span in &mut self.spans {
+            span.strong |= look.strong;
+            if upper {
+                span.text = Cow::Owned(craft_i18n::to_display_upper(&span.text));
+            }
+        }
+        self
+    }
+
     /// Sets the colour of the run's link spans.
     pub fn link_color(mut self, color: Color32) -> Self {
         self.link_color = Some(color);

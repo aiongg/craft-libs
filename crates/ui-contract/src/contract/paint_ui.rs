@@ -361,6 +361,7 @@ impl PaintUi<'_> {
     /// label the child is the control of.
     fn child_with<C: Show>(&mut self, id: Id, rect: Rect, child: C, tip: Option<TipFn<'_>>, inside: Option<Arc<InsideLabel>>) -> C::Output {
         self.note_shown(rect);
+        let child = super::changed(child, self.env);
         self.in_kids(inside, |kids, env| run::show_leaf(&mut Some(super::Props::id(child, id)), kids, (ShowAt::Rect(rect), env), tip))
     }
 
@@ -445,6 +446,7 @@ impl PaintUi<'_> {
             sized = self.env.derive_local(|scoped| scoped.size = size);
             &sized
         };
+        let face = super::changed(face, env);
         let focus = self.active.filter(|(active, _)| *active == part).map(|(_, visible)| visible);
         let source = FaceSource {
             id: self.id,
