@@ -758,6 +758,23 @@ fn a_refusal_under_a_modal_shown_in_the_release_pass_is_not_reported() {
     assert_eq!(seen.borrow().refused, [Some("full"), None], "a modal shown in the release pass holds the slot, so it names nothing");
 }
 
+/// The source reads the refusal of a zone target under a release no target took, as it reads a component's own.
+#[trial]
+fn a_zone_targets_refusal_is_reported() {
+    let seen = RefCell::new(Seen::default());
+    let mut show = |ui: &mut Ui| {
+        Chip { common: Common::new(), seen: &seen, preview: DragPreview::None }.id_salt("chip").show_at(ui, CHIP);
+        let zone = craft_ui::contract::DropZone::new(ui.layer_id(), SLOT);
+        let _ = drag::zone_target(ui, egui::Id::unique("refusing zone"), zone, &Refuses);
+    };
+    let mut frames = Frames::new();
+    drag_chip_to(&mut frames, SLOT.center(), &mut show);
+    frames.idle(1, &mut show);
+    frames.frame(vec![release(SLOT.center())], &mut show);
+    frames.idle(2, &mut show);
+    assert_eq!(seen.borrow().refused, [Some("full")], "the zone under the release names its refusal");
+}
+
 /// The picture an item drag of the ghost trial shows: a texture id no other shape uses.
 const PICTURE: egui::TextureId = egui::TextureId::User(7);
 

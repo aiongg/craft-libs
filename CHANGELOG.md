@@ -5,6 +5,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
 ## Unreleased
 
 ### craft-stream-codecs, craft-pdf: CCITT Group 3 encoding
+### craft-ui-contract: a refused drop on a zone target says why
+
+- `drag::zone_target` passes `DropTarget::refusal` of its target on, so the source of the drag reads the reason as
+  `DragEnd::refused`, as it does for a component's own target. The reason used to be lost.
+
 
 - `encode_g3` encodes rows of 1-bit samples as one-dimensional CCITT Group 3 for `CCITTFaxDecode` with `/K 0` and
   `/Columns`, the other parameters at their defaults. `craft_pdf::filters` re-exports it beside `encode_g4`.
