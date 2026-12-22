@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-pdf: a form that shares its page's resources is drawn with them
+
+- A form, tiling pattern or Type 3 font that names a `/Resources` object it was itself reached through, most often its
+  page's, was drawn without fonts, color spaces and graphics states: its text was missing, spot colors turned gray, and
+  overprint and opacity were ignored. It is drawn with them now, on screen and on plates.
+
 ### craft-font-catalog: a link put in a confined folder after the scan gives no font from outside it
 
 - A font file found in a folder set with `Catalog::set_confined_dirs` is checked again once it is open, by the scan and

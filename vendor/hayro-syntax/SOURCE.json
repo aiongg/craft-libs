@@ -230,7 +230,7 @@
       "path": "src/object/dict.rs",
       "source_sha256": "bcfefabe931614b79ea54940d02fce534eb2363f1b75a03d6428fd7a04c57981",
       "source_git_blob": "1e016b567e8ec17801fa8282c47f653092839cb5",
-      "sha256": "ddbae50715b9e3845eb491fd1152823e78476b4c9996a44b7b8ca01579b35d21"
+      "sha256": "dba914d170eec42b3991bae1af14304753f3b044296e7019f85334533ed87d5a"
     },
     {
       "path": "src/object/indirect.rs",
@@ -296,7 +296,7 @@
       "path": "src/page.rs",
       "source_sha256": "17be32b2eaa03a3367f1f20040556f7ee5b207588cf44a1af3e5253386fb46f9",
       "source_git_blob": "d7f0ec953722a938508f1f31f0adaecc0a181d20",
-      "sha256": "fd5107c8eda51a034bf9cb95aeb60883787072ec8335cc05bf20869eb948f61c"
+      "sha256": "58f4f52e24cdd570382c850a20675aec7e100a1fd6499e103f68d3f95bc94394"
     },
     {
       "path": "src/pdf.rs",
@@ -308,7 +308,7 @@
       "path": "src/reader.rs",
       "source_sha256": "f2f10a5cddecd70dae36304f432d052f4d7fdf5113dc4473a06de502375c4f2e",
       "source_git_blob": "818f767f7b982bbe759f9c81dc91f0ddce335d25",
-      "sha256": "9730728810ca2a37026805f66d6ffd83484338733eb4ad8990591ee4357c72f7"
+      "sha256": "ad68b41e940a4ecb2e17536a984f4544079bf4f509f83ae9b2e340c0fb12034f"
     },
     {
       "path": "src/sync.rs",
@@ -338,7 +338,7 @@
       "path": "src/xref.rs",
       "source_sha256": "51ffeeb7d4ac035bae2cd5ba9288c180088ae06cdcefe2b29dfeda560a793aa0",
       "source_git_blob": "20e33a410489d42e438a3f2b87d70c7bb8d66eae",
-      "sha256": "f3ea09998fa9023d206669a0e89fd2c6ebfa4a1c569ca6725bc7ec006053182f"
+      "sha256": "9ed75435a724d734ee5f80c46048bd3429a0159926ce30847bf5dc1bd0a109ef"
     },
     {
       "path": "src/decode_limits_tests.rs",

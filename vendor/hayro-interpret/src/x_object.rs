@@ -87,7 +87,7 @@ impl<'a> FormXObject<'a> {
         // PdfCraft patch: retain absence; present malformed dictionaries stay local-empty.
         let resources = dict
             .contains_key(RESOURCES)
-            .then(|| dict.get::<Dict<'_>>(RESOURCES).unwrap_or_default());
+            .then(|| dict.get_shared::<Dict<'_>>(RESOURCES).unwrap_or_default());
 
         let matrix = Affine::new(
             dict.get::<[f64; 6]>(MATRIX)

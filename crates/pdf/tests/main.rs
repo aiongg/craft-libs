@@ -17,6 +17,7 @@ mod knockout_backdrop;
 mod plates;
 mod print_color;
 mod settings;
+mod shared_resources;
 mod structure_types;
 mod testing_pdf;
 mod unicode_writing;

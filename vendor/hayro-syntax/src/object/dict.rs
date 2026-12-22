@@ -82,6 +82,20 @@ impl<'a> Dict<'a> {
         self.get_raw::<T>(key.as_ref())?.resolve(self.ctx())
     }
 
+    /// Craft patch (shared resources): [`Self::get`] for a `/Resources` dictionary, or one of the
+    /// dictionaries in it. The same one can serve a page and the art drawn from it, so this
+    /// dictionary having been read through it is no cycle. The other objects it was read through,
+    /// such as the form being drawn, still count for what is read from the result.
+    pub fn get_shared<T>(&self, key: impl AsRef<[u8]>) -> Option<T>
+    where
+        T: ObjectLike<'a>,
+    {
+        match self.get_raw::<T>(key.as_ref())? {
+            MaybeRef::Ref(r) => self.ctx().xref().get_shared(r.into(), self.ctx()),
+            MaybeRef::NotRef(value) => Some(value),
+        }
+    }
+
     /// Get the object reference linked to a key.
     pub fn get_ref(&self, key: impl AsRef<[u8]>) -> Option<ObjRef> {
         let offset = *self.offsets()?.get(key.as_ref())?;

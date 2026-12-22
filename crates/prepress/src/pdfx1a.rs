@@ -733,7 +733,7 @@ impl Scan {
         if !self.seen.insert(form.obj_id()) {
             return;
         }
-        let res = Resources::from_parent(form.dict().get::<Dict<'_>>(b"Resources").unwrap_or_default(), parent.clone());
+        let res = Resources::from_parent(form.dict().get_shared::<Dict<'_>>(b"Resources").unwrap_or_default(), parent.clone());
         if let Some(group) = form.dict().get::<Dict<'_>>(b"Group") {
             self.group(&group);
         }
@@ -804,7 +804,7 @@ impl Scan {
             self.add("content was not fully checked because nested Type 3 glyphs exceed the scan limit".into());
             return;
         }
-        let res = Resources::from_parent(font.get::<Dict<'_>>(b"Resources").unwrap_or_default(), parent.clone());
+        let res = Resources::from_parent(font.get_shared::<Dict<'_>>(b"Resources").unwrap_or_default(), parent.clone());
         let Some(procs) = font.get::<Dict<'_>>(b"CharProcs") else { return };
         for key in procs.keys() {
             if let Some(glyph) = procs.get::<Stream<'_>>(key.as_ref())

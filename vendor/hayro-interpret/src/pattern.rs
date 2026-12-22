@@ -337,7 +337,7 @@ impl<'a> TilingPattern<'a> {
         // Tiling patterns have their own required resource scope, even when malformed
         // input omits the dictionary. They never borrow names from their caller.
         let resources = Resources::from_scope(
-            Some(self.stream.dict().get(RESOURCES).unwrap_or_default()),
+            Some(self.stream.dict().get_shared(RESOURCES).unwrap_or_default()),
             self.parent_resources.clone(),
         );
         let iter = TypedIter::new(decoded.as_ref());

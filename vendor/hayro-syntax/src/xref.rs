@@ -805,6 +805,26 @@ impl XRef {
         None
     }
 
+    /// Craft patch (shared resources): [`Self::get_with`], also when `ctx` was read through `id` or
+    /// an object that only refers to what holds the value.
+    #[allow(private_bounds)]
+    pub(crate) fn get_shared<'a, T>(&'a self, id: ObjectIdentifier, ctx: &ReaderContext<'a>) -> Option<T>
+    where
+        T: ObjectLike<'a>,
+    {
+        crate::cancel::check(ctx.control())?;
+        let mut id = id;
+        for _ in 0..=MAX_REFERENCE_HOPS {
+            match self.fetch::<T>(id, &ctx.without_parent(&id))? {
+                Fetched::Object(object) => return Some(object),
+                Fetched::Reference(next) => id = next,
+            }
+        }
+        warn!("references lead on past the limit, or in a cycle: {id:?}");
+
+        None
+    }
+
     /// PdfCraft patch: (hayro-syntax (33)) the object stream `id`. It has to be a stream stored as
     /// that object (ISO 32000-2 7.5.7), so this follows no reference: the check of where it is stored
     /// is of that object, and one reached through a reference could be a stream stored inside

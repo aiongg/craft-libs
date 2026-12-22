@@ -804,7 +804,7 @@ impl<'a> Resources<'a> {
     // PdfCraft patch: ISO 32000-2, 7.8.3 and Table 93 require the page origin.
     pub fn for_form(resources: Option<Dict<'a>>, parent: Self) -> Self {
         let properties =
-            resources.as_ref().map_or_else(|| parent.page_properties.clone(), |dict| dict.get::<Dict<'_>>(PROPERTIES).unwrap_or_default());
+            resources.as_ref().map_or_else(|| parent.page_properties.clone(), |dict| dict.get_shared::<Dict<'_>>(PROPERTIES).unwrap_or_default());
         let mut result = Self::from_parent(resources.unwrap_or_default(), parent);
         result.properties = properties;
         result
@@ -812,13 +812,13 @@ impl<'a> Resources<'a> {
 
     /// Create a new `Resources` object.
     pub(crate) fn new(resources: Dict<'a>, parent: Option<Self>, ctx: &ReaderContext<'a>) -> Self {
-        let ext_g_states = resources.get::<Dict<'_>>(EXT_G_STATE).unwrap_or_default();
-        let fonts = resources.get::<Dict<'_>>(FONT).unwrap_or_default();
-        let color_spaces = resources.get::<Dict<'_>>(COLORSPACE).unwrap_or_default();
-        let x_objects = resources.get::<Dict<'_>>(XOBJECT).unwrap_or_default();
-        let patterns = resources.get::<Dict<'_>>(PATTERN).unwrap_or_default();
-        let shadings = resources.get::<Dict<'_>>(SHADING).unwrap_or_default();
-        let properties = resources.get::<Dict<'_>>(PROPERTIES).unwrap_or_default();
+        let ext_g_states = resources.get_shared::<Dict<'_>>(EXT_G_STATE).unwrap_or_default();
+        let fonts = resources.get_shared::<Dict<'_>>(FONT).unwrap_or_default();
+        let color_spaces = resources.get_shared::<Dict<'_>>(COLORSPACE).unwrap_or_default();
+        let x_objects = resources.get_shared::<Dict<'_>>(XOBJECT).unwrap_or_default();
+        let patterns = resources.get_shared::<Dict<'_>>(PATTERN).unwrap_or_default();
+        let shadings = resources.get_shared::<Dict<'_>>(SHADING).unwrap_or_default();
+        let properties = resources.get_shared::<Dict<'_>>(PROPERTIES).unwrap_or_default();
 
         // PdfCraft patch: generic child resources retain the page origin.
         let page_properties = parent.as_ref().map_or_else(|| properties.clone(), |parent| parent.page_properties.clone());

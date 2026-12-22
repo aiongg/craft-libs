@@ -257,6 +257,17 @@ impl<'a> ReaderContext<'a> {
         }
     }
 
+    /// Craft patch (shared resources): this context as if it had not been read through `id`.
+    pub(crate) fn without_parent(&self, id: &ObjectIdentifier) -> Self {
+        let mut ctx = self.clone();
+        if let ReaderContextInner::Shared(inner) = &mut ctx.0
+            && inner.parent_chain.contains(id)
+        {
+            Arc::make_mut(inner).parent_chain.retain(|parent| parent != id);
+        }
+        ctx
+    }
+
     #[inline]
     pub(crate) fn parent_chain_push(&mut self, id: ObjectIdentifier) {
         match &mut self.0 {
