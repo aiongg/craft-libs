@@ -8,3 +8,4 @@ pub use super::panel::body::LayerRows;
 pub use super::panel::context::LayerRowAt;
 pub use super::panel::parts::{FIRST_APP_PART, LayerListMemory, LayerListOutput, LayerParts};
 pub use super::panel::row::{EYE as EYE_COLUMN, LOCK as LOCK_COLUMN, NAME as NAME_COLUMN};
+pub use super::rows::{LayerControl, LayerControlOutput};

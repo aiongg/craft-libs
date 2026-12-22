@@ -14,7 +14,7 @@ use craft_ui::pickers::{Select, SelectLook};
 use craft_ui::runtime::env::{Env, Label, UnitKind};
 use craft_ui::runtime::focus::{self, FocusTarget};
 use craft_ui::text::NumberField;
-use egui::{Id, Response, Ui};
+use egui::{Response, Ui};
 
 use super::tree::{LayerProperties, LockKind};
 
@@ -156,27 +156,14 @@ impl<'a> BlendRows<'a> {
     /// Draws the rows over the available width.
     pub fn show(self, ui: &mut Ui) -> BlendRowsOutput {
         let Self { properties, blend_modes, locks, background_percent_hover_only, enabled, lock_buttons_enabled, fill_enabled } = self;
-        let words = Env::of(ui).words::<BlendRowsWords>();
-        let fallback = LayerProperties::new("normal");
-        let live = properties.is_some();
-        let props = properties.unwrap_or(&fallback);
-        let editable = live && props.editable;
-        let no_layer = words.no_layer.clone();
-        let unavailable = if !live {
-            no_layer.clone()
-        } else if !enabled {
-            words.unavailable.clone()
-        } else {
-            words.background.clone()
+        let editable = properties.is_some_and(|held| held.editable);
+        // A host that turns the whole block off explains every control with that.
+        let off = (properties.is_some() && !enabled).then(|| Env::of(ui).words::<BlendRowsWords>().unavailable.clone());
+        let part = |control: LayerControl<'a>| match &off {
+            Some(reason) => control.reason(reason.clone()),
+            None => control,
         };
-        let percent_tooltip = |caption: &Label| {
-            if background_percent_hover_only && !editable {
-                // A disabled-text reason keeps an editor focusable. The Background values only need a hover explanation.
-                TooltipSpec::new(unavailable.clone())
-            } else {
-                TooltipSpec::new(caption.clone()).disabled_text(unavailable.clone())
-            }
-        };
+        let percent = |control: LayerControl<'a>| part(control).percent_hover_only(background_percent_hover_only);
 
         let mut events = Vec::new();
         let (mut opacity, mut fill) = (None, None);
@@ -186,74 +173,21 @@ impl<'a> BlendRows<'a> {
         // lock strip and the grid stacks only where that and the percentage column do not fit.
         const COLUMNS: &[ColumnWidth] = &[ColumnWidth::fill(1.0), ColumnWidth::Content];
         let block = Grid::new(COLUMNS).fill_width().gap(Gap::Item).enabled(enabled).show(ui, |ui, _| {
-            let blend_name = words.blend_mode.clone();
-            let picked = Select::new(blend_name.clone(), Bind::given(props.blend_key.clone()), blend_modes)
-                .preview()
-                .look(SelectLook::Fitted)
-                .sizing(Sizing::FillWidth)
-                .enabled(editable)
-                .tooltip(TooltipSpec::new(blend_name).disabled_text(unavailable.clone()))
-                .show(ui);
-            events.extend(picked.events.into_iter().map(LayerPropertyEdit::Blend));
-            let caption = words.opacity.clone();
-            let field = percent_field(ui, &caption, props.opacity, editable, percent_tooltip(&caption));
-            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Opacity));
-            opacity = Some((field.id, field.left_by_tab));
+            events.extend(part(LayerControl::blend_mode(properties, blend_modes)).show(ui).events);
+            let shown = percent(LayerControl::opacity(properties)).show(ui);
+            events.extend(shown.events);
+            opacity = Some((shown.response.id, shown.left_by_tab));
             if !locks {
                 return;
             }
-            // Measure the lock strip with its own caption, independently of the Grid's field labels.
-            Row::new().show(ui, |ui, _| {
-                ColumnGroup::barrier(ui, |ui| {
-                    Field::new(words.lock.clone()).sizing(Sizing::Content).enabled(lock_buttons_enabled).show(ui, |ui, _| {
-                        Row::new().gap(Gap::None).show(ui, |ui, _| {
-                            let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
-                            let icons = ["grid", "brush", "move", "scan", "lock"];
-                            for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
-                                let held = props.locks;
-                                let included = kind != LockKind::All && held.all;
-                                let unavailable = live && !props.locks_enabled;
-                                let reason = if unavailable {
-                                    Some(&words.locks_unavailable)
-                                } else if included {
-                                    Some(&words.all_included)
-                                } else if kind == LockKind::Transparency && held.pixels {
-                                    Some(&words.transparency_included)
-                                } else {
-                                    None
-                                };
-                                let disabled_reason = reason.unwrap_or(if live { &words.unavailable } else { &no_layer });
-                                let name = name.clone();
-                                let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
-                                    .icon(IconId::new(icon))
-                                    .icon_only()
-                                    .size(ControlSize::Sm)
-                                    .enabled(live && lock_buttons_enabled && reason.is_none())
-                                    .tooltip(TooltipSpec::new(name).disabled_text(disabled_reason.clone()));
-                                // Where the document takes no locks a screen reader hears why, not only the tooltip.
-                                let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
-                                let button = button.show(ui);
-                                if let Some(on) = button.value() {
-                                    events.push(LayerPropertyEdit::Lock { kind, on: *on });
-                                }
-                            }
-                        });
-                    });
-                });
-            });
-            let caption = words.fill.clone();
-            let tooltip = if fill_enabled || !editable || !enabled {
-                percent_tooltip(&caption)
-            } else {
-                TooltipSpec::new(caption.clone()).disabled_text(words.unavailable.clone())
-            };
-            let field = percent_field(ui, &caption, props.fill, editable && fill_enabled, tooltip);
-            events.extend(field.edits.into_iter().map(LayerPropertyEdit::Fill));
-            fill = Some((field.id, field.left_by_tab));
+            events.extend(part(LayerControl::locks(properties)).enabled(lock_buttons_enabled).show(ui).events);
+            let shown = percent(LayerControl::fill(properties)).enabled(fill_enabled).show(ui);
+            events.extend(shown.events);
+            fill = Some((shown.response.id, shown.left_by_tab));
         });
         // Tab and Shift+Tab off one of the two fields go to the other, not to the next stop in the panel. A group or a
         // layer with a lock on keeps the panel's Tab order.
-        let cycles = editable && fill_enabled && !props.group && !props.locks.any();
+        let cycles = editable && fill_enabled && properties.is_some_and(|held| !held.group && !held.locks.any());
         if let (true, Some((opacity, off_opacity)), Some((fill, off_fill))) = (cycles, opacity, fill) {
             if off_opacity {
                 focus::request(ui.ctx(), FocusTarget::Id(fill));
@@ -265,12 +199,210 @@ impl<'a> BlendRows<'a> {
     }
 }
 
+/// Which control a [`LayerControl`] is.
+#[derive(Clone, Copy)]
+enum Control<'a> {
+    BlendMode(&'a [Entry<String>]),
+    Opacity,
+    Locks,
+    Fill,
+}
+
+/// One control of the active layer's blend rows by itself: the blend mode, Opacity, the locks or Fill, for an app that
+/// arranges them its own way. [`BlendRows`] is the four of them in a grid, with Tab going between Opacity and Fill.
+///
+/// ```ignore
+/// Row::new().show(ui, |ui, _| {
+///     let opacity = LayerControl::opacity(properties).show(ui);
+///     let fill = LayerControl::fill(properties).enabled(!quick_mask).show(ui);
+///     app.apply(opacity.events.into_iter().chain(fill.events));
+/// });
+/// ```
+///
+/// With no `properties`, or on a Background layer for all but the locks, a control shows its value, takes no edit and
+/// says why in its tooltip.
+///
+/// Experimental: it may change in any release.
+#[must_use = "show the control with `show`"]
+pub struct LayerControl<'a> {
+    control: Control<'a>,
+    properties: Option<&'a LayerProperties>,
+    enabled: bool,
+    reason: Option<Label>,
+    percent_hover_only: bool,
+}
+
+/// What [`LayerControl::show`] returns.
+///
+/// Experimental: it may change in any release.
+#[derive(Debug)]
+#[non_exhaustive]
+#[must_use = "the host applies the edits"]
+pub struct LayerControlOutput {
+    /// The control: the select, the field's editor or the row of lock buttons.
+    pub response: Response,
+    /// The edits of this pass, in order.
+    pub events: Vec<LayerPropertyEdit>,
+    /// Tab or Shift+Tab moved the focus off an Opacity or Fill field in this pass.
+    pub left_by_tab: bool,
+}
+
+impl<'a> LayerControl<'a> {
+    fn new(control: Control<'a>, properties: Option<&'a LayerProperties>) -> Self {
+        LayerControl { control, properties, enabled: true, reason: None, percent_hover_only: false }
+    }
+
+    /// The blend mode select, offering `blend_modes`.
+    pub fn blend_mode(properties: Option<&'a LayerProperties>, blend_modes: &'a [Entry<String>]) -> Self {
+        Self::new(Control::BlendMode(blend_modes), properties)
+    }
+
+    /// The Opacity caption, which scrubs, and its percent field with the pop-up slider.
+    pub fn opacity(properties: Option<&'a LayerProperties>) -> Self {
+        Self::new(Control::Opacity, properties)
+    }
+
+    /// The Lock caption and the five lock buttons.
+    pub fn locks(properties: Option<&'a LayerProperties>) -> Self {
+        Self::new(Control::Locks, properties)
+    }
+
+    /// The Fill caption, which scrubs, and its percent field with the pop-up slider.
+    pub fn fill(properties: Option<&'a LayerProperties>) -> Self {
+        Self::new(Control::Fill, properties)
+    }
+
+    /// Takes edits (default on). Off, the control shows its value greyed.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Why the control takes no edits, in its tooltip, in place of the default words.
+    pub fn reason(mut self, reason: impl Into<Label>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    /// Keeps a disabled percent field out of the keyboard path: its reason shows on hover alone.
+    fn percent_hover_only(mut self, on: bool) -> Self {
+        self.percent_hover_only = on;
+        self
+    }
+
+    /// Draws the control.
+    pub fn show(self, ui: &mut Ui) -> LayerControlOutput {
+        let words = Env::of(ui).words::<BlendRowsWords>();
+        let fallback = LayerProperties::new("normal");
+        let props = self.properties.unwrap_or(&fallback);
+        match self.control {
+            Control::BlendMode(modes) => {
+                let (enabled, reason) = self.edits(&words);
+                let name = words.blend_mode.clone();
+                let picked = Select::new(name.clone(), Bind::given(props.blend_key.clone()), modes)
+                    .preview()
+                    .look(SelectLook::Fitted)
+                    .sizing(Sizing::FillWidth)
+                    .enabled(enabled)
+                    .tooltip(TooltipSpec::new(name).disabled_text(reason))
+                    .show(ui);
+                let events = picked.events.into_iter().map(LayerPropertyEdit::Blend).collect();
+                LayerControlOutput { response: picked.response, events, left_by_tab: false }
+            }
+            Control::Opacity => self.show_percent(ui, &words, &words.opacity, props.opacity, LayerPropertyEdit::Opacity),
+            Control::Fill => self.show_percent(ui, &words, &words.fill, props.fill, LayerPropertyEdit::Fill),
+            Control::Locks => self.show_locks(ui, &words, props),
+        }
+    }
+
+    /// Whether the control takes edits, and why it doesn't when it doesn't.
+    fn edits(&self, words: &BlendRowsWords) -> (bool, Label) {
+        let editable = self.properties.is_some_and(|held| held.editable);
+        let reason = match &self.reason {
+            Some(reason) => reason,
+            None if self.properties.is_none() => &words.no_layer,
+            None if editable && !self.enabled => &words.unavailable,
+            None => &words.background,
+        };
+        (editable && self.enabled, reason.clone())
+    }
+
+    fn show_percent(
+        &self,
+        ui: &mut Ui,
+        words: &BlendRowsWords,
+        caption: &Label,
+        value: f64,
+        edit: fn(EditEvent<f64>) -> LayerPropertyEdit,
+    ) -> LayerControlOutput {
+        let (enabled, reason) = self.edits(words);
+        let tooltip = if self.percent_hover_only && !self.properties.is_some_and(|held| held.editable) {
+            // A disabled-text reason keeps an editor focusable. The Background values only need a hover explanation.
+            TooltipSpec::new(reason)
+        } else {
+            TooltipSpec::new(caption.clone()).disabled_text(reason)
+        };
+        let field = percent_field(ui, caption, value, enabled, tooltip);
+        LayerControlOutput { response: field.response, events: field.edits.into_iter().map(edit).collect(), left_by_tab: field.left_by_tab }
+    }
+
+    fn show_locks(&self, ui: &mut Ui, words: &BlendRowsWords, props: &LayerProperties) -> LayerControlOutput {
+        let live = self.properties.is_some();
+        let otherwise = match &self.reason {
+            Some(reason) => reason,
+            None if live => &words.unavailable,
+            None => &words.no_layer,
+        };
+        let mut events = Vec::new();
+        // Measure the lock strip with its own caption, independently of the Grid's field labels.
+        let strip = Row::new().show(ui, |ui, _| {
+            ColumnGroup::barrier(ui, |ui| {
+                Field::new(words.lock.clone()).sizing(Sizing::Content).enabled(self.enabled).show(ui, |ui, _| {
+                    Row::new().gap(Gap::None).show(ui, |ui, _| {
+                        let names = [&words.lock_transparency, &words.lock_pixels, &words.lock_position, &words.lock_artboard, &words.lock_all];
+                        let icons = ["grid", "brush", "move", "scan", "lock"];
+                        for ((kind, name), icon) in LockKind::ALL.into_iter().zip(names).zip(icons) {
+                            let held = props.locks;
+                            let included = kind != LockKind::All && held.all;
+                            let unavailable = live && !props.locks_enabled;
+                            let reason = if unavailable {
+                                Some(&words.locks_unavailable)
+                            } else if included {
+                                Some(&words.all_included)
+                            } else if kind == LockKind::Transparency && held.pixels {
+                                Some(&words.transparency_included)
+                            } else {
+                                None
+                            };
+                            let disabled_reason = reason.unwrap_or(otherwise);
+                            let name = name.clone();
+                            let button = ToggleButton::new(name.clone(), Bind::given(held.get(kind) || included))
+                                .icon(IconId::new(icon))
+                                .icon_only()
+                                .size(ControlSize::Sm)
+                                .enabled(live && self.enabled && reason.is_none())
+                                .tooltip(TooltipSpec::new(name).disabled_text(disabled_reason.clone()));
+                            // Where the document takes no locks a screen reader hears why, not only the tooltip.
+                            let button = if unavailable { button.description(words.locks_unavailable.as_str()) } else { button };
+                            let button = button.show(ui);
+                            if let Some(on) = button.value() {
+                                events.push(LayerPropertyEdit::Lock { kind, on: *on });
+                            }
+                        }
+                    });
+                });
+            });
+        });
+        LayerControlOutput { response: strip.output, events, left_by_tab: false }
+    }
+}
+
 /// What [`percent_field`] returns.
 struct PercentField {
     /// The field's edits of this pass.
     edits: EditEvents<f64>,
-    /// The field, for a focus request.
-    id: Id,
+    /// The field's editor, for a focus request.
+    response: Response,
     /// Tab or Shift+Tab moved the focus off the field in this pass.
     left_by_tab: bool,
 }
@@ -279,8 +411,7 @@ struct PercentField {
 /// as the reference application's Opacity and Fill do: a typed fraction rounds to the nearest whole percent, and a
 /// double-click, which selects a word, selects the whole value (photocraft#19893).
 fn percent_field(ui: &mut Ui, caption: &Label, value: f64, enabled: bool, tooltip: TooltipSpec) -> PercentField {
-    let mut out = PercentField { edits: EditEvents::new(), id: Id::NULL, left_by_tab: false };
-    Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
+    let shown = Field::new(caption.clone()).side(SideLabel::new().scrub(true)).sizing(Sizing::Content).show(ui, |ui, _| {
         let field = percent_base(caption, value, enabled, tooltip.clone())
             .commit_decimals(0)
             .commit_typed(true)
@@ -289,9 +420,10 @@ fn percent_field(ui: &mut Ui, caption: &Label, value: f64, enabled: bool, toolti
             .pointer_caret_on_focus(true)
             .popup_slider(PERCENT)
             .show(ui);
-        out = PercentField { id: field.response.id, left_by_tab: field.edit.left_by_tab.is_some(), edits: percent_events(field.edit.events, value) };
+        PercentField { left_by_tab: field.edit.left_by_tab.is_some(), edits: percent_events(field.edit.events, value), response: field.response }
     });
-    out
+    let (container, inner) = (shown.output, shown.inner);
+    inner.unwrap_or_else(|| PercentField { edits: EditEvents::new(), response: container, left_by_tab: false })
 }
 
 /// The range of a percent field and of its pop-up slider.
