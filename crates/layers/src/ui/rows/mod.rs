@@ -420,7 +420,8 @@ fn percent_field(ui: &mut Ui, caption: &Label, value: f64, enabled: bool, toolti
             .pointer_caret_on_focus(true)
             .popup_slider(PERCENT)
             .show(ui);
-        PercentField { left_by_tab: field.edit.left_by_tab.is_some(), edits: percent_events(field.edit.events, value), response: field.response }
+        let (response, left_by_tab) = (field.response.clone(), field.edit.left_by_tab.is_some());
+        PercentField { edits: percent_events(field.edit.events, value), response, left_by_tab }
     });
     let (container, inner) = (shown.output, shown.inner);
     inner.unwrap_or_else(|| PercentField { edits: EditEvents::new(), response: container, left_by_tab: false })
