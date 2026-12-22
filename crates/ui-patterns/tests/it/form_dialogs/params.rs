@@ -2,10 +2,11 @@
 //! text and tooltips.
 
 use craft_behavior::{EditEvent, GesturePhase, IconId};
+use craft_ui::buttons::Button;
 use craft_ui::contract::tooltip::DELAY;
-use craft_ui::contract::{Bind, LabelScheme, Role};
+use craft_ui::contract::{Bind, LabelScheme, Outcome as _, Role, Show as _, TooltipSpec};
 use craft_ui::dialog::{Alert, DialogHost, HostedAlert, StackDialog as _};
-use craft_ui::form::AfterSlider;
+use craft_ui::form::{AfterSlider, SliderFieldLayout};
 use craft_ui::list::ThumbAspect;
 use craft_ui::patterns::blend_keys::{BlendKeyEntry, BlendShortcut};
 use craft_ui::patterns::form_dialogs::{
@@ -2672,6 +2673,7 @@ fn a_browse_turned_off_is_disabled_and_its_field_still_edits() {
     assert_eq!(buttons.len(), 2, "each row shows its Browse button");
     assert!(!fixture.tree().is_disabled_key(buttons[0]), "the first row's Browse takes input");
     assert!(fixture.tree().is_disabled_key(buttons[1]), "the turned-off Browse is disabled");
+    assert!(fixture.tree().description_of(buttons[1]).is_some_and(|text| !text.is_empty()), "and says why to assistive technology");
     let target = fixture.by_label("Target").expect("the turned-off row's field");
     assert!(!fixture.tree().is_disabled_key(target.node), "its field still edits");
 }
@@ -3463,4 +3465,123 @@ fn an_extended_range_does_not_round_a_clamped_number_past_its_numeric_bound() {
             "the editor's accepted boundary survives remembering"
         );
     }
+}
+
+const WHY: &str = "Not used by this layout";
+
+/// The descriptions of the disabled nodes `fixture` shows with `role`, each of which must be there.
+fn dimmed(fixture: &Fixture, role: Role) -> Vec<String> {
+    let tree = fixture.tree();
+    let nodes = fixture.by_role(role).into_iter().map(|target| target.node).filter(|node| tree.is_disabled_key(*node));
+    nodes.map(|node| tree.description_of(node).unwrap_or_default().to_owned()).collect()
+}
+
+/// The reason a dimmed row gives as its tooltip is part of the description of every control in it, once, whatever
+/// arranges the row and whatever the control says of itself.
+#[trial]
+fn every_control_of_a_dimmed_row_says_why_the_row_is_dimmed() {
+    let options = || vec![("up".to_owned(), Label::from("Up")), ("down".to_owned(), Label::from("Down"))];
+    let radio = || Param::new("row", "Row", ParamKind::radio(options(), Some("up".to_owned())));
+    let range = || Param::new("row", "Row", ParamKind::range(0.0, 100.0, 50.0, SliderScale::Linear));
+    let text = || Param::new("row", "Row", ParamKind::text(""));
+    let custom = |label: &'static str| Param::custom("row", label, |ui, _, _| Button::new("Inside").show(ui).response().clone());
+    let units = vec![NumberUnit::new("pt", UnitKind::Points, "Points", 1.0), NumberUnit::new("in", UnitKind::Inches, "Inches", 72.0)];
+    let modes = vec![
+        (BlendKeyEntry::new("normal".to_owned(), BlendShortcut::Normal), "Normal".into()),
+        (BlendKeyEntry::new("multiply".to_owned(), BlendShortcut::Multiply), "Multiply".into()),
+    ];
+    let radios = || vec![Role::RADIO_GROUP, Role::RADIO_BUTTON];
+    let cases: Vec<(&str, Param, Vec<Role>)> = vec![
+        ("range", range(), vec![Role::SLIDER, Role::SPIN_BUTTON]),
+        ("range with a popup slider", range().popup_slider(), vec![Role::SPIN_BUTTON]),
+        ("number", Param::number("row", "Row", 1.0, 1.0, 0), vec![Role::SPIN_BUTTON]),
+        ("number with units", Param::number_with_units("row", "Row", 72.0, 1.0, 2, units), vec![Role::SPIN_BUTTON, Role::COMBO_BOX]),
+        ("int", Param::new("row", "Row", ParamKind::int(Some(0), Some(9), 1)), vec![Role::SPIN_BUTTON]),
+        ("optional number", Param::new("row", "Row", ParamKind::optional_number(0.0, 9.0, None, 1.0, 0)), vec![Role::CHECK_BOX, Role::SPIN_BUTTON]),
+        ("check", Param::new("row", "Row", ParamKind::bool(true)), vec![Role::CHECK_BOX]),
+        ("captioned check", Param::new("row", "Row", ParamKind::bool(true)).check_caption("Caption"), vec![Role::CHECK_BOX]),
+        ("choice", Param::new("row", "Row", ParamKind::choice(options(), Some("up".to_owned()))), vec![Role::COMBO_BOX]),
+        ("channel", Param::new("row", "Row", ParamKind::channel(vec!["Red".to_owned(), "Green".to_owned()], 0)), vec![Role::COMBO_BOX]),
+        ("blend", Param::new("row", "Row", ParamKind::blend(modes, Some("normal".to_owned()))), vec![Role::COMBO_BOX]),
+        ("radio", radio(), radios()),
+        ("radio in a row", radio().options_in_row(), radios()),
+        ("radio after its caption", radio().options_after_caption(), radios()),
+        ("radio under its caption", radio().options_under_caption(), radios()),
+        ("angle", Param::new("row", "Row", ParamKind::angle(30.0)), vec![Role::SLIDER, Role::SPIN_BUTTON]),
+        ("colour", Param::new("row", "Row", ParamKind::color_with_alpha(Some([1.0, 0.0, 0.0, 1.0]))), vec![Role::COLOR_WELL, Role::SPIN_BUTTON]),
+        ("grid", Param::new("row", "Row", ParamKind::grid(9, 0)), vec![Role::SPIN_BUTTON]),
+        ("point", Param::new("row", "Row", ParamKind::point([50.0, 50.0])), vec![Role::SPIN_BUTTON]),
+        ("text", text(), vec![Role::TEXT_INPUT]),
+        ("text across the form", text().full_width(), vec![Role::TEXT_INPUT]),
+        ("text with Browse", text().browse(craft_ui::runtime::requests::PathKind::Folder), vec![Role::TEXT_INPUT, Role::BUTTON]),
+        ("read-only text with a button", Param::read_only_text("row", "", "Words").action("open", "Open").full_width(), vec![Role::BUTTON]),
+        ("custom", custom("Row"), vec![Role::BUTTON]),
+        ("custom across the form", custom("").full_width(), vec![Role::BUTTON]),
+    ];
+    for (name, param, roles) in cases {
+        let fixture = rows(vec![param.disabled().tooltip(WHY)], &Rc::new(RefCell::new(DialogFields::new())));
+        for role in roles {
+            let descriptions = dimmed(&fixture, role);
+            assert!(!descriptions.is_empty(), "{name}: a dimmed {role:?} shows");
+            assert!(descriptions.iter().all(|text| text.matches(WHY).count() == 1), "{name}: each {role:?} gives the reason once: {descriptions:?}");
+        }
+    }
+
+    // The slider stands apart from its number field.
+    let params = vec![range().disabled().tooltip(WHY)];
+    let mut stacked = Fixture::new(move |ui| {
+        let mut fields = DialogFields::new();
+        let _ = ParamRows::new("Form", &params, Bind::bound(&mut fields)).sliders(SliderFieldLayout::Stacked).show(ui);
+    });
+    stacked.settle();
+    for role in [Role::SLIDER, Role::SPIN_BUTTON] {
+        let descriptions = dimmed(&stacked, role);
+        assert!(!descriptions.is_empty() && descriptions.iter().all(|text| text.matches(WHY).count() == 1), "stacked {role:?}: {descriptions:?}");
+    }
+
+    // A row that stands after its option shows no caption, and says its own reason while the option's row is enabled.
+    let nested = Param::number("amount", "Amount", 3.0, 1.0, 0).under_option("up").disabled().tooltip(WHY);
+    let fixture = rows(vec![radio().options_in_row(), nested], &Rc::new(RefCell::new(DialogFields::new())));
+    assert_eq!(dimmed(&fixture, Role::SPIN_BUTTON), [WHY], "the nested field");
+    assert!(dimmed(&fixture, Role::RADIO_BUTTON).is_empty(), "the options take input");
+}
+
+/// The reason follows what a control says of itself, an enabled row keeps its descriptions, and a tooltip with other
+/// words for a disabled row gives those.
+#[trial]
+fn a_dimmed_rows_reason_follows_its_controls_own_descriptions() {
+    const OWN: &str = "Needs a second page";
+    let show = |param: Param| rows(vec![param], &Rc::new(RefCell::new(DialogFields::new())));
+    let described = |fixture: &Fixture, label: &str| {
+        let node = fixture.by_label(label).unwrap_or_else(|| panic!("{label} shows")).node;
+        fixture.tree().description_of(node).unwrap_or_default().to_owned()
+    };
+    let options = || vec![("up".to_owned(), Label::from("Up")), ("down".to_owned(), Label::from("Down"))];
+    let choice = || Param::new("way", "Way", ParamKind::choice(options(), Some("up".to_owned()))).tooltip(WHY);
+    let enabled = described(&show(choice()), "Way");
+    assert!(!enabled.contains(WHY), "the reason is a dimmed row's: {enabled:?}");
+    let disabled = described(&show(choice().disabled()), "Way");
+    assert!(disabled.starts_with(&enabled) && disabled.contains(WHY), "the select still describes its value: {disabled:?}");
+
+    let radio = Param::new("way", "Way", ParamKind::radio(options(), Some("up".to_owned()))).disabled_option("down", OWN);
+    let down = described(&show(radio.clone().tooltip(WHY)), "Down");
+    assert_eq!(down, OWN, "in an enabled row the dimmed option gives its own reason alone");
+    let down = described(&show(radio.tooltip(WHY).disabled()), "Down");
+    assert!(down.starts_with(OWN) && down.contains(WHY), "in a dimmed row the option's own reason comes first: {down:?}");
+
+    let check = |tip: TooltipSpec| Param::new("bleed", "Bleed", ParamKind::bool(false)).tooltip(tip);
+    let tip = || TooltipSpec::new("Prints past the edge").disabled_text(WHY);
+    assert_eq!(described(&show(check(tip())), "Bleed"), "Prints past the edge");
+    assert_eq!(described(&show(check(tip()).disabled()), "Bleed"), WHY, "the words the tooltip shows while disabled");
+}
+
+/// A dimmed row across the form has no field to show its tooltip: the control under the pointer shows it, once.
+#[trial]
+fn a_dimmed_row_across_the_form_shows_its_reason_on_hover() {
+    let row = Param::new("note", "Note", ParamKind::text("")).full_width().disabled().tooltip(WHY);
+    let mut fixture = rows(vec![row], &Rc::new(RefCell::new(DialogFields::new())));
+    let field = fixture.by_role(Role::TEXT_INPUT).into_iter().next().expect("the text field");
+    fixture.frame(vec![pointer::moved(field.center())]);
+    fixture.advance(DELAY).settle();
+    assert_eq!(fixture.texts().iter().filter(|run| run.text == WHY).count(), 1, "one tooltip gives the reason");
 }

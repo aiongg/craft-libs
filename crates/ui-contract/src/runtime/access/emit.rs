@@ -25,6 +25,9 @@ pub(crate) struct Own<'a> {
     pub tooltip: Option<&'a str>,
     /// The tooltip of the field around a component with none of its own (`scope::field_tooltip`).
     pub field_tooltip: Option<&'a str>,
+    /// Why the scope around the disabled component is disabled (`tooltip::with_disabled_reason`): it follows whatever
+    /// else describes the node.
+    pub disabled_reason: Option<&'a str>,
     /// The full text of the first elided run: the name when nothing else names the node, else, with no tooltip given,
     /// the description, as it is the tooltip.
     pub elided: Option<&'a str>,
@@ -149,6 +152,21 @@ fn one_line(text: String) -> String {
         return text;
     }
     text.split('\n').map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// `first`, then `second`. A text that ends its own sentence is not given a second full stop.
+fn sentences(first: &str, second: &str) -> String {
+    let first = first.trim_end();
+    format!("{}. {second}", first.strip_suffix('.').unwrap_or(first))
+}
+
+/// `description`, then the `reason` the node is disabled, unless the description reads it already (a tooltip that gives
+/// the same reason).
+fn with_reason(description: Option<String>, reason: Option<&str>) -> Option<String> {
+    match (description, reason) {
+        (Some(description), Some(reason)) if !description.contains(reason) => Some(sentences(&description, reason)),
+        (description, reason) => description.or_else(|| reason.map(str::to_owned)),
+    }
 }
 
 /// The expanded state of a node: an explicit value, else open when `OPEN` or `EXPANDED` is shown this pass. A
@@ -323,14 +341,12 @@ pub(crate) fn report(ctx: &Context, own: &Own<'_>) {
         .map(str::trim)
         .filter(|cut| !cut.is_empty() && ![name.text.as_deref(), described].into_iter().flatten().any(|read| read.contains(cut)));
     let description = match (described, cut) {
-        // A description that ends its own sentence is not given a second full stop.
-        (Some(described), Some(cut)) => {
-            let described = described.trim_end();
-            let described = described.strip_suffix('.').unwrap_or(described);
-            Some(format!("{described}. {cut}"))
-        }
+        (Some(described), Some(cut)) => Some(sentences(described, cut)),
         (described, cut) => described.or(cut).map(str::to_owned),
     };
+    // Static text is no control: it takes no input anyway.
+    let reason = own.disabled_reason.filter(|_| !own.display);
+    let description = with_reason(description, reason.filter(|reason| name.text.as_deref() != Some(*reason)));
     let popup = own.popups.first();
     let expanded = expanded_of(own.flags, access.expanded.or_else(|| popup.filter(|_| !own.popups_by_part).map(|popup| popup.open)));
     let mut relations = access.relations.clone();
@@ -383,7 +399,7 @@ pub(crate) fn report(ctx: &Context, own: &Own<'_>) {
     write_node(ctx, own.id, &spec);
     // The flag rides beside the node, not in it: the description merges the tip with other texts and hides whether
     // one was there.
-    if [own.tooltip, own.hint, own.field_tooltip].iter().flatten().any(|text| !text.is_empty()) {
+    if [own.tooltip, own.hint, own.field_tooltip, reason].iter().flatten().any(|text| !text.is_empty()) {
         crate::runtime::egui::access::note_hinted(ctx, own.id);
     }
     if inspect::recording(ctx) {

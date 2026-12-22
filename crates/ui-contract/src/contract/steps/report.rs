@@ -4,6 +4,7 @@ use super::ShapeKind;
 use super::stops::takes_focus;
 use crate::contract::cx::{CxCore, Decls, PartExtras};
 use crate::contract::run::{ErasedPass, TypeFacts};
+use crate::contract::tooltip::disabled_reason;
 use crate::contract::{Resolved, Tooltip, Validity};
 use crate::primitives::FaceRecord;
 use crate::primitives::sensing::PartDecl;
@@ -205,6 +206,9 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
     let tooltip = tooltip_text.as_ref().map(Label::as_str);
     let field_tooltip = resolved.tooltip.is_none().then(|| scope::field_tooltip(ctx)).flatten().map(|(_, tooltip)| tooltip);
     let field_tooltip_text = field_tooltip.as_ref().map(|tooltip| core.env.resolve(&tooltip.spec().text));
+    // A plain group around controls is no control: the ones inside say why they are disabled.
+    let grouping = p.shape() == ShapeKind::Body && Role::Node(role) == Role::GROUP;
+    let disabled_reason = (!grouping).then(|| disabled_reason(core)).flatten();
     // A member of a roving group that gives no place of its own takes it from the group's owner, which knows the
     // members of the pass only after they all ran; its item facts' place stands until then.
     let group_place = input.group.filter(|_| access.position.is_none());
@@ -248,6 +252,7 @@ fn report_access(p: &dyn ErasedPass<'_>, facts: &TypeFacts, input: &ReportIn<'_>
         names_nothing: access.value.is_none() && carried.as_deref() == Some(resolved.label),
         tooltip,
         field_tooltip: field_tooltip_text.as_ref().map(Label::as_str),
+        disabled_reason: disabled_reason.as_ref().map(Label::as_str),
         elided: paint.elided.as_deref(),
         description: resolved.description,
         validity: validity.as_deref(),
@@ -390,12 +395,12 @@ pub(crate) fn report_parts(core: &CxCore<'_>, decls: &Decls, nodes: &mut [SubNod
         return;
     }
     let index = PartIndex::new(decls, faces);
-    // A part without a tooltip shows its component's when hovered, or its field's (`tooltip::run`), so it is hinted by
-    // that one (L-196: a slider's keyed thumb says what its slider's tooltip says).
+    // A part without a tooltip shows its component's when hovered, or its field's or its disabled scope's reason
+    // (`tooltip::run`), so it is hinted by that one (L-196: a slider's keyed thumb says what its slider's tooltip says).
     let says = |tip: &Tooltip| !core.env.resolve(&tip.spec().text).as_str().is_empty();
     let hinted = match core.resolved.tooltip {
         Some(tip) => says(tip),
-        None => scope::field_tooltip(&core.ctx).is_some_and(|(_, tip)| says(&tip)),
+        None => scope::field_tooltip(&core.ctx).is_some_and(|(_, tip)| says(&tip)) || disabled_reason(core).is_some(),
     };
     let mut seen = HashSet::with_capacity(nodes.len());
     for node in nodes {
@@ -515,6 +520,7 @@ pub(crate) fn report_inert(core: &CxCore<'_>, facts: &TypeFacts) {
             names_nothing: false,
             tooltip: None,
             field_tooltip: None,
+            disabled_reason: None,
             elided: None,
             description: None,
             validity: None,

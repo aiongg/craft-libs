@@ -17,7 +17,8 @@
 //! the part nor the component has a tooltip: a select narrower than its picked entry.
 //! A field (a container with a side label) shows its tooltip while it is hovered. A control inside that takes the
 //! pointer covers it, so such a control with no text of its own to show (no tooltip, command hint, unpainted label or
-//! cut text) shows the field's, as it does with the keyboard on it.
+//! cut text) shows the field's, as it does with the keyboard on it. A disabled one shows why its scope is
+//! disabled instead, where the scope says ([`with_disabled_reason`]).
 
 use super::cx::{Decls, PartExtras};
 use super::overlay::{self, Anchor, Layer, Overlay, Place};
@@ -28,11 +29,11 @@ use crate::runtime::access::scope::{self, LabelPatch};
 use crate::runtime::access::{Access, Name};
 use crate::runtime::egui::memory as store;
 use crate::runtime::egui::{areas, pass, repaint};
-use crate::runtime::env::Env;
+use crate::runtime::env::{Env, Label};
 use crate::runtime::memory::{self, sub};
 use crate::runtime::motion;
 use crate::runtime::pass_state;
-use crate::runtime::tip::note_hint;
+use crate::runtime::tip::{DisabledReason, note_hint};
 use crate::runtime::{drag, frame, pointer};
 use crate::style::{ComponentStyle, Flags, StyleColor, StyleCx, SurfaceKind, SurfaceLook};
 use craft_behavior::PartRef;
@@ -74,6 +75,8 @@ pub(crate) struct TipIn<'a> {
     pub shows_label: bool,
     /// The type is a canvas control (`Meta::CANVAS_CONTROL`): its label is never its tooltip.
     pub canvas_control: bool,
+    /// The component shows a body: the controls inside show why they are disabled, not it.
+    pub body: bool,
     /// The validity message no enclosing container shows as its status line (step 16's report).
     pub message: Option<String>,
 }
@@ -84,7 +87,29 @@ fn spec_text(ctx: &egui::Context, env: &crate::runtime::env::EnvView<'_>, spec: 
     resolve_spec(env, spec, enabled)
 }
 
-pub use crate::runtime::tip::hovered_hint;
+pub use crate::runtime::tip::{hovered_hint, with_disabled_reason};
+
+/// Why the scope around the component disables it ([`with_disabled_reason`]), as a tooltip or a description reads it;
+/// `None` while the component is enabled, and where no scope gives a reason.
+pub(crate) fn disabled_reason(core: &super::CxCore<'_>) -> Option<Label> {
+    if core.resolved.enabled {
+        return None;
+    }
+    let DisabledReason(reason) = core.env.get::<DisabledReason>();
+    reason.map(|reason| core.env.resolve(&reason)).filter(|reason| !reason.as_str().is_empty())
+}
+
+/// The tooltip a component with nothing of its own to show takes from around it: why its scope is disabled, else its
+/// field's. None while the field is hovered, which shows its own. A component with a `body` leaves the reason to the
+/// controls inside.
+fn around(core: &super::CxCore<'_>, body: bool) -> Option<Tooltip> {
+    let field = scope::field_tooltip(&core.ctx);
+    if field.as_ref().is_some_and(|(field, _)| core.ctx.read_response(*field).is_some_and(|response| response.hovered())) {
+        return None;
+    }
+    let reason = if body { None } else { disabled_reason(core) };
+    reason.map(Tooltip::from).or(field.map(|(_, tooltip)| tooltip))
+}
 
 /// Counts a tooltip text built in this pass.
 fn count_text(ctx: &egui::Context) {
@@ -266,16 +291,12 @@ pub(crate) fn run(core: &super::CxCore<'_>, input: TipIn<'_>) {
     let implies = input.parts.parts().is_empty() || core.response.hovered();
     let own = || text_of(core, shows_label, canvas_control, implies, message, cut.as_ref().map(|cut| cut.text.as_str()));
     // A field's tooltip stands in where the component shows nothing of its own and the field, which shows it under the
-    // pointer, is not hovered: the pointer is on a control that takes it, or only the keyboard is on the component.
+    // pointer, is not hovered: the pointer is on a control that takes it, or only the keyboard is on the component. The
+    // reason of a disabled scope stands in the same way, before the field's.
     // That is asked only while the pointer or the keyboard is on the component or its tooltip is still up.
     let up = || hovered || store::exists::<TipState>(&core.ctx, sub(core.id, "tip_state"));
     let bare = part.is_none() && core.resolved.tooltip.is_none() && input.rich.is_none();
-    let field = (bare && up())
-        .then(|| scope::field_tooltip(&core.ctx))
-        .flatten()
-        .filter(|(field, _)| !core.ctx.read_response(*field).is_some_and(|response| response.hovered()))
-        .filter(|_| own().is_none())
-        .map(|(_, tooltip)| tooltip);
+    let field = (bare && up()).then(|| around(core, input.body)).flatten().filter(|_| own().is_none());
     let spec = spec.or(field.as_ref().map(Tooltip::spec));
     let text = || match (&part, &field) {
         (Some(part), _) => Some(spec_text(&core.ctx, &core.env, part.spec, core.resolved.enabled)),

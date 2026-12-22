@@ -14,9 +14,10 @@ use super::path_row::PathRow;
 use super::words::ParamWords;
 use crate::buttons::{Button, IconButton, ToggleButton};
 use crate::choice::{Checkbox, Radio, RadioGroup, Swatch};
+use crate::contract::tooltip::with_disabled_reason;
 use crate::contract::{
     Bind, BodyCx, CanvasGesture, CaptionColumn, Entry, FieldLayout, Gap, LabelKind, LabelScheme, LeastWidth, NoValue, Outcome, Pad, Props as _,
-    Remember as _, Sampler as _, Scroll, Show as _, ShowContainer as _, SideLabel, Sizing, TooltipSpec, Validity, WrapWidth, clicked,
+    Remember as _, Sampler as _, Scroll, Show as _, ShowContainer as _, SideLabel, Sizing, Tooltip, TooltipSpec, Validity, WrapWidth, clicked,
 };
 use crate::dialog::DrawnColors;
 use crate::display::{Divider, Shade, Text};
@@ -596,6 +597,22 @@ struct Line<'r> {
 }
 
 impl Line<'_> {
+    /// Why the row takes no input: a disabled row's tooltip is its reason, in the words the tooltip shows while disabled.
+    fn reason(&self) -> Option<Label> {
+        let spec = self.param.tooltip_text().filter(|_| !self.enabled)?.spec();
+        Some(spec.disabled_text.as_ref().unwrap_or(&spec.text).clone())
+    }
+
+    /// The row's tooltip. A disabled row's reads as its [`reason`](Line::reason) to assistive technology too, which
+    /// takes a tooltip's `text`.
+    fn tooltip(&self) -> Option<Tooltip> {
+        let tip = self.param.tooltip_text()?;
+        let Some(reason) = self.reason() else { return Some(tip.clone()) };
+        let mut spec = tip.spec().clone();
+        spec.text = reason;
+        Some(spec.into())
+    }
+
     /// Shows `body` in a field named by the row: its label beside the control, its tooltip over both, the reset dot
     /// after the label of a resettable row.
     fn show(&self, ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
@@ -616,8 +633,8 @@ impl Line<'_> {
         if self.compact {
             field = field.sizing(Sizing::Content);
         }
-        if let Some(tip) = self.param.tooltip_text() {
-            field = field.tooltip(tip.clone());
+        if let Some(tip) = self.tooltip() {
+            field = field.tooltip(tip);
         }
         // A refused value's reason stands under the control in the error tone; a control that reports the refusal as
         // its own validity (`bind`) shows the same message there instead.
@@ -1161,8 +1178,17 @@ impl<'p> Pass<'p> {
         }));
     }
 
-    /// Shows `line`'s control, chosen by its kind.
+    /// Shows `line`'s row. A disabled one gives its reason to every control in it, whatever arranges them: its label's
+    /// field reaches only the rows that have one, and no control that describes itself.
     fn show_row(&mut self, ui: &mut Ui, line: &Line<'_>) {
+        match line.reason() {
+            Some(reason) => with_disabled_reason(ui, reason, |ui| self.show_kind(ui, line)),
+            None => self.show_kind(ui, line),
+        }
+    }
+
+    /// Shows `line`'s control, chosen by its kind.
+    fn show_kind(&mut self, ui: &mut Ui, line: &Line<'_>) {
         let param = line.param;
         match &param.kind {
             ParamKind::Range { min, max, scale, .. } => self.range(ui, line, *min..=*max, *scale),
@@ -1256,8 +1282,8 @@ impl<'p> Pass<'p> {
             }
             if layout == SliderFieldLayout::Stacked {
                 slider = slider.id_salt(line.key).enabled(line.enabled);
-                if let Some(tip) = line.param.tooltip_text() {
-                    slider = slider.tooltip(tip.clone());
+                if let Some(tip) = line.tooltip() {
+                    slider = slider.tooltip(tip);
                 }
             }
             let shown = slider.show(ui);
@@ -1387,8 +1413,8 @@ impl<'p> Pass<'p> {
                     field = field.unit_placement(UnitPlacement::After);
                 }
                 // The popup is a layer of its own, outside the row's field and its tooltip.
-                if let Some(tip) = line.param.tooltip_text() {
-                    field = field.popup_slider_tooltip(tip.clone());
+                if let Some(tip) = line.tooltip() {
+                    field = field.popup_slider_tooltip(tip);
                 }
                 let field = match option.range_typed_decimals {
                     Some(typed) => field.typing_decimals(typed).commit_typed(true).snap_typed(false),
@@ -1590,8 +1616,8 @@ impl<'p> Pass<'p> {
             if let Some(key) = &line.automation_key {
                 check = check.automation_key(key.clone());
             }
-            if let Some(tip) = line.param.tooltip_text() {
-                check = check.tooltip(tip.clone());
+            if let Some(tip) = line.tooltip() {
+                check = check.tooltip(tip);
             }
             match line.param.access() {
                 Some((letter, Some(at))) => check.access_key_at(letter, at),
@@ -1836,8 +1862,8 @@ impl<'p> Pass<'p> {
         if let Some(key) = &line.automation_key {
             group = group.automation_key(key.clone());
         }
-        if let Some(tip) = line.param.tooltip_text() {
-            group = group.tooltip(tip.clone());
+        if let Some(tip) = line.tooltip() {
+            group = group.tooltip(tip);
         }
         let nested = line.nested;
         let scroll_after = line.param.option().options_scroll_after();

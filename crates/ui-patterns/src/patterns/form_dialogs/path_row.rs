@@ -4,7 +4,7 @@
 pub(crate) mod stories;
 
 use crate::buttons::{Button, IconButton};
-use crate::contract::{Bind, NoValue, Outcome, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
+use crate::contract::{Bind, NoValue, Outcome, Props, Remember as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, clicked};
 use crate::layout_components::Row;
 use crate::runtime::env::{Env, Label};
 use crate::text::TextField;
@@ -304,22 +304,19 @@ impl<'a> PathRow<'a> {
                 Some(reason) => Some(TooltipSpec::new(told).disabled_text(reason.clone())),
                 None => (browse_look == BrowseLook::Icon || browse_tooltip.is_some()).then(|| TooltipSpec::new(told)),
             };
+            let described = browse_reason.as_ref().map(|reason| cx.env.resolve(reason).as_str().to_owned());
             let button_pressed = match browse_look {
                 BrowseLook::Text => {
-                    let mut shown = Button::new(button.clone()).id_salt("browse").enabled(enabled);
-                    if let Some(tooltip) = tooltip {
-                        shown = shown.tooltip(tooltip);
-                    }
+                    let shown = Button::new(button.clone()).id_salt("browse").enabled(enabled);
+                    let mut shown = explained(shown, tooltip, described);
                     if let Some(key) = &browse_key {
                         shown = shown.automation_key(key.clone());
                     }
                     clicked(&shown.show(ui))
                 }
                 BrowseLook::Icon => {
-                    let mut shown = IconButton::new(IconId::new("folder_open")).label(button.clone()).id_salt("browse").enabled(enabled);
-                    if let Some(tooltip) = tooltip {
-                        shown = shown.tooltip(tooltip);
-                    }
+                    let shown = IconButton::new(IconId::new("folder_open")).label(button.clone()).id_salt("browse").enabled(enabled);
+                    let mut shown = explained(shown, tooltip, described);
                     if let Some(key) = &browse_key {
                         shown = shown.automation_key(key.clone());
                     }
@@ -337,5 +334,18 @@ impl<'a> PathRow<'a> {
             }
         });
         PathRowOutput { response: shown.output, edit, browse, browsing, picked, action }
+    }
+}
+
+/// `button` with `tooltip`, and with `reason`, why it is disabled, as its description: assistive technology takes the
+/// words a tooltip shows while the button is enabled.
+fn explained<B: Props>(button: B, tooltip: Option<TooltipSpec>, reason: Option<String>) -> B {
+    let button = match tooltip {
+        Some(tooltip) => button.tooltip(tooltip),
+        None => button,
+    };
+    match reason {
+        Some(reason) => button.description(reason),
+        None => button,
     }
 }

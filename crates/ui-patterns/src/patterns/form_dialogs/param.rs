@@ -1759,7 +1759,9 @@ impl Param {
         self.options.as_deref().and_then(|options| options.access_key)
     }
 
-    /// Hover text for the whole row, label and control, of any kind.
+    /// Hover text for the whole row, label and control, of any kind. A disabled row's is the reason it is disabled: each
+    /// of its controls shows it on hover and says it to assistive technology, after a description of its own. A
+    /// `TooltipSpec`'s `disabled_text` gives a disabled row other words than an enabled one.
     #[must_use]
     pub fn tooltip(mut self, text: impl Into<Tooltip>) -> Self {
         self.texts.get_or_insert_default().tooltip = Some(text.into());

@@ -1672,8 +1672,16 @@ fn report_steps(p: &mut Pass<'_, '_, '_>, ui: &mut Ui, env: &Env, h: &HostStep) 
         },
     );
     let shows_label = e.shows_label();
-    let tip_in =
-        tooltip::TipIn { ui: &*ui, env, rich: p.tip.take(), parts: &h.parts.decls, shows_label, canvas_control: facts.canvas_control, message };
+    let tip_in = tooltip::TipIn {
+        ui: &*ui,
+        env,
+        rich: p.tip.take(),
+        parts: &h.parts.decls,
+        shows_label,
+        canvas_control: facts.canvas_control,
+        body: e.shape() == ShapeKind::Body,
+        message,
+    };
     tooltip::run(e.core_ref(), tip_in);
     // Activations accumulate across the passes of a viewport mount; step 17 fires the bound command once, with the
     // injected source when there is one.

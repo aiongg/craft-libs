@@ -4,6 +4,17 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract, craft-ui-patterns: a dimmed row of a parameter form says why to assistive technology
+
+- A disabled `Param` row's tooltip is the reason it is disabled. Every control in the row now has it in its accessible
+  description, after what the control says of itself: a choice, blend, channel or unit select used to describe its value
+  alone ("Up", now "Up. Not available for this layout"), and the options of a radio row, a row across the form, a row
+  after its radio option and a stacked range row's slider had no reason at all. The controls show it on hover too where
+  they showed nothing. A `TooltipSpec` with a `disabled_text` gives a disabled row those words in both places. Enabled
+  rows keep their descriptions and tooltips. Raw egui widgets in a custom row and static text take no description.
+- The Browse button of a `PathRow` with a `browse_reason` has the reason as its description.
+- New: `contract::tooltip::with_disabled_reason` gives the disabled controls of a body the reason they are disabled.
+
 ### craft-font-catalog: a link put in a confined folder after the scan gives no font from outside it
 
 - A font file found in a folder set with `Catalog::set_confined_dirs` is checked again once it is open, by the scan and

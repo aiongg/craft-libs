@@ -7,6 +7,27 @@ use crate::runtime::frame::{self, PerViewport, Stamped};
 use crate::runtime::pointer;
 use crate::runtime::reads::BindKey;
 
+/// Why the disabled components of a scope are disabled ([`with_disabled_reason`]); `None` where no scope says.
+#[derive(Clone, Debug, Default, PartialEq, crate::runtime::env::EnvValue, crate::contract::MemoProps)]
+pub(crate) struct DisabledReason(pub(crate) Option<Label>);
+
+/// Runs `body` in `ui` itself, as [`with_values`](crate::runtime::env::with_values) does, and gives `reason` as why its
+/// disabled controls take no input. Each one says it to assistive technology after its own description, once: one whose
+/// name or description already reads it says it no second time. A control with no hover text of its own shows it as its
+/// tooltip. Enabled controls, static text and plain groups say nothing of it. It makes no control a Tab stop.
+///
+/// It is for a body that is disabled as a whole and knows why (a form's dimmed row): each control has its own way to
+/// show, and none has to be told.
+pub fn with_disabled_reason<R>(ui: &mut egui::Ui, reason: impl Into<Label>, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    crate::runtime::env::with_values(
+        ui,
+        |values| {
+            values.set(DisabledReason(Some(reason.into())));
+        },
+        body,
+    )
+}
+
 /// A tooltip: one type for components and parts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tooltip(Box<TooltipSpec>);
