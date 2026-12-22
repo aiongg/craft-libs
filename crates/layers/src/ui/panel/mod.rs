@@ -11,6 +11,8 @@ mod events;
 mod filter_rule;
 mod footer;
 mod menu;
+#[cfg(feature = "suite")]
+pub(crate) mod own_panel_story;
 pub(super) mod parts;
 pub(super) mod row;
 #[cfg(feature = "suite")]

@@ -1,22 +1,26 @@
 //! Past requests about the Layers panel, written as an app writes them: with the row hook (`LayersPanel::row`) or with
 //! the public pieces under `craft_layers::ui::experimental`, over a tree of the app's own. Each names its request.
 
-use craft_behavior::{EditEvent, IconId, Mixed};
+use craft_behavior::{EditEvent, IconId, Mixed, SelectionChange};
 use craft_keymap::Mods;
 use craft_layers::ui::experimental::{EYE_COLUMN, LayerControl, LayerListMemory, LayerParts, LayerRows};
 use craft_layers::ui::filter::{FilterBy, LayerFilter, LayerFilterBar};
 use craft_layers::ui::options::LayersSettings;
-use craft_layers::ui::panel::{LayerColumn, LayerToggle, LayersEvent, LayersPanel};
+use craft_layers::ui::panel::{LayerColumn, LayerDrop, LayerMove, LayerPosition, LayerToggle, LayersEvent, LayersPanel};
 use craft_layers::ui::rows::LayerPropertyEdit;
 use craft_layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, MaskInfo, SubRow, SubRowGroup, SubRows,
 };
 use craft_theme::LabelColor;
-use craft_ui::contract::{Bind, Entry, PlainData, Politeness, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce};
+use craft_ui::contract::{
+    Bind, Entry, MemoProps, MemoView, PlainData, Politeness, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce,
+};
+use craft_ui::display::Text;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbSize;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::{ContentPainterCx, IconSpec};
+use craft_ui::runtime::access::Role;
 use craft_ui::runtime::env::with_env;
 use craft_ui::runtime::focus::{self, FocusTarget};
 use craft_ui::runtime::memory::Remember as _;
@@ -277,6 +281,61 @@ fn shorter<'short, 'long: 'short>(panel: LayersPanel<'long, Doc>) -> LayersPanel
     panel
 }
 
+/// What the app's row hook reads besides the layers.
+#[derive(Clone, Debug, Default, PlainData)]
+struct Notes(Vec<u32>);
+
+#[derive(MemoProps)]
+struct Noted<'a> {
+    doc: &'a Tracked<Doc>,
+    notes: &'a Tracked<Notes>,
+}
+
+/// A line of the app's own under some rows, in a memoized view that names what the hook reads.
+fn show_noted(props: &mut Noted<'_>, ui: &mut Ui) {
+    let notes = props.notes;
+    let _ = LayersPanel::new(props.doc)
+        .row(|layer, row| if notes.0.contains(layer.key.layer()) { row.below(Text::new("Approved"), |_| {}) } else { row })
+        .show(ui);
+}
+
+/// A row the hook makes taller: it shows in the next frame, the rows after it make room, and a scrolled list keeps the
+/// row at its top in place.
+#[trial]
+fn a_row_an_app_makes_taller_moves_no_row_above_it() {
+    for scrolled in [false, true] {
+        let mut doc = Doc::default();
+        for id in 1..=60 {
+            doc.add(id, None, LayerInfo::new(format!("Layer {id}"), LayerKind::Pixel));
+        }
+        let doc = Tracked::new(doc);
+        let notes = Rc::new(RefCell::new(Tracked::new(Notes::default())));
+        let read = Rc::clone(&notes);
+        let mut fixture = Fixture::new(move |ui| {
+            MemoView::new("layers", Noted { doc: &doc, notes: &read.borrow() }, show_noted).show(ui);
+        });
+        fixture.room(PANEL).settle();
+        let list_top = target(&fixture, "Layer 1").rect.top();
+        if scrolled {
+            let over = target(&fixture, "Layer 3").center();
+            fixture.frame(vec![pointer::moved(over), pointer::wheel(-600.0)]).settle();
+        }
+        let shown = |fixture: &Fixture| -> Vec<(u32, Rect)> {
+            (1..=60).filter_map(|id| Some((id, fixture.by_label(&format!("Layer {id}"))?.rect))).collect()
+        };
+        let before = shown(&fixture);
+        let (first, held) = *before.iter().find(|(_, rect)| rect.top() >= list_top - 0.5).expect("a row at the top of the list");
+        assert_eq!(first > 1, scrolled, "{before:?}");
+        *notes.borrow_mut() = Tracked::new(Notes((1..=60).collect()));
+        fixture.settle();
+        let now = target(&fixture, &format!("Layer {first}")).rect;
+        assert!((now.top() - held.top()).abs() < 1.0, "scrolled {scrolled}: Layer {first} stays at the top: {held:?}, then {now:?}");
+        assert!(now.height() > held.height() + 8.0, "and is taller: {held:?}, then {now:?}");
+        let next = target(&fixture, &format!("Layer {}", first + 1)).rect;
+        assert!(next.top() >= now.bottom() - 1.0, "the next row makes room: {now:?}, {next:?}");
+    }
+}
+
 // --- A rename the app owns ---------------------------------------------------------------------------------------------
 
 struct Renaming {
@@ -466,9 +525,30 @@ fn own() -> (Fixture, Shared<App>) {
     };
     let app = Rc::new(RefCell::new(app));
     let held = Rc::clone(&app);
-    let mut fixture = Fixture::new(move |ui| own_panel(ui, &mut held.borrow_mut()));
+    let mut fixture = Fixture::new(move |ui| {
+        let app = &mut *held.borrow_mut();
+        let seen = app.events.len();
+        own_panel(ui, app);
+        for event in &app.events[seen..] {
+            let LayersEvent::Select(select) = event else { continue };
+            let mut layers = app.doc.selection.layers.clone();
+            match &select.change {
+                SelectionChange::Set(to) => layers.clone_from(to),
+                SelectionChange::Toggle(id) if layers.contains(id) => layers.retain(|held| held != id),
+                SelectionChange::Toggle(id) => layers.push(*id),
+                _ => layers.clear(),
+            }
+            let active = layers.last().copied();
+            app.doc.selection = LayerSelection::new(layers, active, select.part.unwrap_or(LayerPart::Pixels));
+        }
+    });
     fixture.room(PANEL).settle();
     (fixture, app)
+}
+
+/// The events since the last call.
+fn take(app: &Shared<App>) -> Vec<LayersEvent<u32>> {
+    std::mem::take(&mut app.borrow_mut().events)
 }
 
 #[trial]
@@ -516,8 +596,78 @@ fn an_own_panel_shows_its_own_eye_menu() {
     let hide = target(&fixture, "Hide");
     app.borrow_mut().events.clear();
     fixture.click(&hide).idle(2);
-    let events = std::mem::take(&mut app.borrow_mut().events);
+    let events = take(&app);
     assert!(events.iter().any(|event| matches!(event, LayersEvent::Toggle(toggle) if toggle.rows == [LayerRowKey::Layer(5)])), "{events:?}");
+}
+
+#[trial]
+fn an_own_eye_menu_colours_the_layer_with_the_apps_own_colours() {
+    let (mut fixture, app) = own();
+    let eye = target(&fixture, "Visibility Base").center();
+    fixture.frame(vec![pointer::moved(eye)]);
+    fixture.frame(vec![pointer::secondary(eye, true)]);
+    fixture.frame(vec![pointer::secondary(eye, false)]);
+    fixture.idle(3);
+    let submenu = target(&fixture, "Colour of the stripe");
+    fixture.click(&submenu).idle(3);
+    let (violet, red) = (target(&fixture, "Violet"), target(&fixture, "Red"));
+    assert!(violet.rect.top() < red.rect.top(), "the colours stand in the app's order");
+    assert!(fixture.by_label("Orange").is_none(), "and only the app's");
+    fixture.click(&red).idle(2);
+    assert_eq!(app.borrow().colored, [(5, LabelColor::Red)]);
+}
+
+#[trial]
+fn a_double_click_beside_the_name_renames_in_an_own_panel() {
+    let (mut fixture, app) = own();
+    let fields = fixture.by_role(Role::TEXT_INPUT).len();
+    let row = target(&fixture, "Base").rect;
+    let text = fixture.texts().iter().find(|run| run.text == "Base").map(|run| run.rect).expect("the layer's name is painted");
+    let beside = egui::pos2((text.right() + row.right()) / 2.0, text.center().y);
+    assert!(beside.x > text.right() + 20.0, "room after the name: {text:?} in {row:?}");
+    let _ = take(&app);
+    fixture.click_at(beside).settle();
+    fixture.click_at(beside).settle();
+    assert_eq!(fixture.by_role(Role::TEXT_INPUT).len(), fields + 1, "the rename field opened");
+    fixture.type_text("Rock").settle();
+    fixture.key(Key::Enter, Modifiers::NONE).settle();
+    let events = take(&app);
+    let named = |event: &LayersEvent<u32>| matches!(event, LayersEvent::Rename { row: LayerRowKey::Layer(5), text, .. } if text == "Rock");
+    assert!(events.iter().any(named), "{events:?}");
+}
+
+/// The list's own work in a panel the app assembles: a range by Shift, a drag of the range, an eye sweep.
+#[trial]
+fn an_own_panel_selects_a_range_drags_it_and_sweeps_its_eyes() {
+    let (mut fixture, app) = own();
+    let (base, backdrop) = (target(&fixture, "Base").center(), target(&fixture, "Backdrop").center());
+    fixture.click_at(base).settle();
+    fixture.advance(1.0).idle(1);
+    fixture.hold(Modifiers::SHIFT).click_at(backdrop).hold(Modifiers::NONE).settle();
+    assert_eq!(app.borrow().doc.selection.layers, [5, 6], "Shift picks the range");
+    fixture.advance(1.0).idle(1);
+
+    let _ = take(&app);
+    let frame = target(&fixture, "Frame").rect;
+    let above = egui::pos2(frame.center().x, frame.top() + frame.height() * 0.2);
+    fixture.drag_hold_at(base, above - base).release_at(above).idle(2);
+    let events = take(&app);
+    let moved: Vec<&LayerMove<u32>> = events
+        .iter()
+        .filter_map(|event| match event {
+            LayersEvent::Drop(EditEvent::Set { after: LayerDrop::Layers(moved), .. }) => Some(moved),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moved, [&LayerMove::new(vec![5, 6], 4, LayerPosition::Before, false)], "{events:?}");
+
+    let (from, to) = (target(&fixture, "Visibility Frame").center(), target(&fixture, "Visibility Backdrop").center());
+    fixture.drag_hold_at(from, to - from).release_at(to).idle(2);
+    let events = take(&app);
+    for row in [4, 5, 6] {
+        let swept = |event: &LayersEvent<u32>| matches!(event, LayersEvent::Toggle(toggle) if toggle.column == LayerColumn::Visibility && toggle.rows.contains(&LayerRowKey::Layer(row)));
+        assert!(events.iter().any(swept), "layer {row}: {events:?}");
+    }
 }
 
 #[trial]
@@ -526,7 +676,7 @@ fn alt_on_an_eye_is_the_apps_in_its_own_panel() {
     let eye = target(&fixture, "Visibility Base");
     app.borrow_mut().events.clear();
     fixture.hold(Modifiers::ALT).click(&eye).hold(Modifiers::NONE).settle();
-    let events = std::mem::take(&mut app.borrow_mut().events);
+    let events = take(&app);
     assert!(events.iter().any(|event| matches!(event, LayersEvent::CellClick { .. })), "{events:?}");
     assert!(!events.iter().any(|event| matches!(event, LayersEvent::ShowOnly(_) | LayersEvent::Toggle(_))), "{events:?}");
 }
