@@ -1,13 +1,19 @@
-//! The hosted Save PDF dialog on a `DialogHost`: the fields automation lists and sets, Alt-Reset, and the Summary text.
+//! The hosted Save PDF dialog on a `DialogHost`: the fields automation lists and sets, Alt-Reset, the Summary text, and
+//! what an app adds to it.
 
 use craft_pdf::settings::{Compatibility, PdfPreset, PdfSettings, Standard};
-use craft_ui::dialog::{DialogHost, DialogId};
-use craft_ui::patterns::form_dialogs::{HostedPdfExport, PdfExportMode, PdfExportWords, summary_text};
+use craft_ui::choice::Checkbox;
+use craft_ui::contract::{Bind, Props as _, Role, Show as _};
+use craft_ui::dialog::{DialogHost, DialogId, FieldRefusal};
+use craft_ui::display::Text;
+use craft_ui::patterns::form_dialogs::{
+    HostedPdfExport, PdfArtboards, PdfExportHost, PdfExportMode, PdfExportWords, PdfHostDifference, PdfSection, summary_text,
+};
 use craft_ui::patterns::presets::PresetError;
-use craft_ui::runtime::env::Env;
+use craft_ui::runtime::env::{Env, Label};
 use craft_ui::testing::{Fixture, trial};
-use egui::{Context, Modifiers, Rect, Vec2};
-use serde_json::{Value, json};
+use egui::{Context, Modifiers, Rect, Ui, Vec2};
+use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -380,4 +386,411 @@ fn summary_text_writes_lf_whatever_the_values_hold() {
     assert!(!text.contains('\r'), "no CR in {text:?}");
     assert!(text.ends_with('\n') && !text.ends_with("\n\n"), "one final LF in {text:?}");
     assert!(text.contains("first\nsecond\nthird"), "{text:?}");
+}
+
+const NO_PAGES: &str = "Enter the pages to export.";
+const NO_PASSWORDS: &str = "Passwords need PDF 1.6 or later.";
+
+/// An app with two settings of its own, hyperlinks and pages. The preset `Mine` turns hyperlinks on, every other one off.
+struct App {
+    hyperlinks: bool,
+    pages: String,
+    /// It draws the marks and the pages itself, and leaves out the dialog's artboards.
+    replaces: bool,
+    applied: Vec<String>,
+}
+
+impl PdfExportHost for App {
+    fn before(&mut self, ui: &mut Ui, section: PdfSection, _: &mut PdfSettings) {
+        if section == PdfSection::General {
+            let shown = Checkbox::new(Bind::given(self.hyperlinks)).label("Hyperlinks").id_salt("app-hyperlinks").show(ui);
+            if let Some(on) = shown.value().cloned() {
+                self.hyperlinks = on;
+            }
+        }
+    }
+
+    fn after(&mut self, ui: &mut Ui, section: PdfSection, settings: &mut PdfSettings) {
+        if section == PdfSection::General {
+            let shown = Checkbox::new(Bind::given(settings.marks.page_info)).label("Page details").id_salt("app-details").show(ui);
+            if let Some(on) = shown.value().cloned() {
+                settings.marks.page_info = on;
+            }
+        }
+    }
+
+    fn replaces(&self, path: &str) -> bool {
+        self.replaces && matches!(path, "marks" | "artboards")
+    }
+
+    fn replacement(&mut self, ui: &mut Ui, path: &str, _: &mut PdfSettings) {
+        Text::new(if path == "marks" { "App marks" } else { "App pages" }).show(ui);
+    }
+
+    fn shows(&self, path: &str) -> bool {
+        !self.replaces || path != "artboards"
+    }
+
+    fn disabled(&self, path: &str, settings: &PdfSettings) -> Option<Label> {
+        let old = matches!(settings.compatibility, Compatibility::Pdf13 | Compatibility::Pdf14 | Compatibility::Pdf15);
+        (old && path.starts_with("security.")).then(|| NO_PASSWORDS.into())
+    }
+
+    fn check(&self, _: &PdfSettings) -> Option<Label> {
+        self.pages.is_empty().then(|| NO_PAGES.into())
+    }
+
+    fn preset_applied(&mut self, name: &str, _: &PdfSettings) {
+        self.hyperlinks = name == "Mine";
+        self.applied.push(name.to_owned());
+    }
+
+    fn differences(&self, preset: Option<&str>) -> Vec<PdfHostDifference> {
+        let differs = self.hyperlinks != (preset == Some("Mine"));
+        let line = PdfHostDifference::new(PdfSection::General, "Hyperlinks", if self.hyperlinks { "On" } else { "Off" });
+        differs.then_some(line).into_iter().collect()
+    }
+
+    fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
+        vec![("Pages".into(), self.pages.clone())]
+    }
+
+    // `marks` clashes with the settings' own.
+    fn fields(&self) -> Map<String, Value> {
+        [("hyperlinks", json!(self.hyperlinks)), ("pages", json!(self.pages)), ("marks", json!("the app's"))]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect()
+    }
+
+    fn set_field(&mut self, field: &str, value: Value, _: &mut PdfSettings) -> Result<(), String> {
+        let rejects = || FieldRefusal::Rejects(&value).message(field);
+        match field {
+            "hyperlinks" => self.hyperlinks = value.as_bool().ok_or_else(rejects)?,
+            "pages" => self.pages = value.as_str().ok_or_else(rejects)?.to_owned(),
+            _ => panic!("{field} is not the app's to write"),
+        }
+        Ok(())
+    }
+}
+
+/// The dialog on `Mine` with the app's settings as that preset has them.
+fn app_dialog(replaces: bool) -> HostedPdfExport {
+    dialog().host(App { hyperlinks: true, pages: "1-2".to_owned(), replaces, applied: Vec::new() })
+}
+
+/// `dialog` open and drawn.
+fn open(dialog: HostedPdfExport) -> (Rc<RefCell<DialogHost>>, DialogId, Fixture) {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let id = host.borrow_mut().open(dialog);
+    let shown = Rc::clone(&host);
+    let mut fixture = Fixture::new(move |ui| shown.borrow_mut().run(ui));
+    fixture.room(Vec2::new(1400.0, 1000.0));
+    fixture.idle(10);
+    (host, id, fixture)
+}
+
+fn painted(fixture: &Fixture, text: &str) -> bool {
+    fixture.texts().iter().any(|run| run.text == text)
+}
+
+/// The app's rows stand above and under the section's, write the app's setting and the dialog's, and take the place of
+/// the artboards and the marks. The app's difference marks the preset as modified and is a line of the Summary, which
+/// Save Summary… and `summary_text` write as shown.
+#[trial]
+fn an_apps_rows_stand_in_the_sections_and_write() {
+    let (host, id, mut fixture) = open(app_dialog(true));
+    let top = |fixture: &Fixture, label: &str| fixture.by_label(label).unwrap_or_else(|| panic!("the {label} row")).rect.min.y;
+    assert!(top(&fixture, "Hyperlinks") < top(&fixture, "Embed page thumbnails"));
+    assert!(top(&fixture, "Embed page thumbnails") < top(&fixture, "Page details"));
+    assert!(painted(&fixture, "App pages") && !painted(&fixture, "Artboards"), "{:?}", fixture.texts());
+    assert!(painted(&fixture, "Mine") && !painted(&fixture, "Mine (modified)"), "{:?}", fixture.texts());
+
+    let row = fixture.by_label("Hyperlinks").expect("the app's row");
+    fixture.click(&row).idle(4);
+    assert!(painted(&fixture, "Mine (modified)"), "{:?}", fixture.texts());
+    let row = fixture.by_label("Page details").expect("the app's row");
+    fixture.click(&row).idle(4);
+    {
+        let host = host.borrow();
+        let dialog = host.get_by_id::<HostedPdfExport>(id).expect("open");
+        assert!(!dialog.host_ref::<App>().expect("the app's host").hyperlinks);
+        assert!(dialog.settings().marks.page_info);
+    }
+
+    assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "section", json!("marks")), Ok(()));
+    fixture.idle(4);
+    assert!(painted(&fixture, "App marks") && !painted(&fixture, "Trim marks"), "{:?}", fixture.texts());
+
+    assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "section", json!("summary")), Ok(()));
+    fixture.idle(4);
+    assert!(painted(&fixture, "1-2") && painted(&fixture, "General › Hyperlinks: Off"), "{:?}", fixture.texts());
+    let button = fixture.by_label("Save Summary…").expect("the button");
+    fixture.click(&button).idle(1);
+    let mut host = host.borrow_mut();
+    let dialog = host.get_mut_by_id::<HostedPdfExport>(id).expect("open");
+    let saved = dialog.take_save_summary().expect("the click saves the summary");
+    assert_eq!(saved, dialog.summary_text(&PdfExportWords::default()));
+    assert!(saved.contains("Pages: 1-2\n") && saved.contains("General › Hyperlinks: Off\n"), "{saved:?}");
+}
+
+/// The app's check keeps the button and automation's OK off and says why. A bad artboard range does too, but not while
+/// the app draws its own range, and the answer then names every artboard.
+#[trial]
+fn an_apps_check_keeps_ok_off_and_a_replaced_range_does_not() {
+    for (replaces, pages, range, files) in [(false, "1", "1-2", true), (false, "", "1-2", false), (false, "1", "99", false), (true, "1", "99", true)]
+    {
+        let case = format!("replaces: {replaces}, pages {pages:?}, range {range:?}");
+        let (host, id, mut fixture) = open(app_dialog(replaces).artboards(PdfArtboards::Range(range.to_owned())));
+        assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "pages", json!(pages)), Ok(()), "{case}");
+        fixture.idle(4);
+        assert_eq!(painted(&fixture, NO_PAGES), pages.is_empty(), "{case}: {:?}", fixture.texts());
+        let tree = fixture.tree();
+        let ok = fixture.by_role(Role::BUTTON).into_iter().find(|button| tree.name_of(button.node) == Some("Save PDF")).expect("OK");
+        assert_eq!(!tree.is_disabled_key(ok.node), files, "{case}: the button");
+        host.borrow_mut().confirm_by_id(fixture.ctx(), id);
+        let filed = host.borrow_mut().get_mut_by_id::<HostedPdfExport>(id).expect("open").take_ok();
+        assert_eq!(filed.is_some(), files, "{case}: automation's OK");
+        if let Some(filed) = filed {
+            let own = PdfArtboards::Range(range.to_owned());
+            assert_eq!(filed.result.artboards, if replaces { PdfArtboards::All } else { own }, "{case}");
+        }
+    }
+}
+
+/// Reset is on when only the app's row differs from the preset, and tells the app which preset it put back. A preset
+/// automation applies is told too.
+#[trial]
+fn an_app_follows_the_preset_and_reset() {
+    let (host, id, mut fixture) = open(app_dialog(false));
+    assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "hyperlinks", json!(false)), Ok(()));
+    fixture.idle(4);
+    fixture.hold(Modifiers::ALT).idle(2);
+    let reset = fixture.by_label("Reset").expect("Alt turns Cancel into Reset");
+    fixture.click(&reset).idle(4);
+    assert!(painted(&fixture, "Mine") && !painted(&fixture, "Mine (modified)"), "{:?}", fixture.texts());
+    let seen = |host: &Rc<RefCell<DialogHost>>| {
+        let host = host.borrow();
+        let app = host.get_by_id::<HostedPdfExport>(id).and_then(|dialog| dialog.host_ref::<App>()).expect("the app's host");
+        (app.hyperlinks, app.applied.clone())
+    };
+    assert_eq!(seen(&host), (true, vec!["Mine".to_owned()]));
+
+    assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "preset", json!("Press Quality")), Ok(()));
+    assert_eq!(seen(&host), (false, vec!["Mine".to_owned(), "Press Quality".to_owned()]));
+}
+
+/// Automation lists and sets the app's fields. A name the dialog has stays the dialog's, and the artboard fields are gone
+/// while the app draws its own. Without an app the fields are the settings' and the dialog's five.
+#[trial]
+fn automation_takes_an_apps_fields_and_keeps_the_dialogs() {
+    let ctx = Context::default();
+    let names = |dialog: HostedPdfExport| {
+        let mut host = DialogHost::new();
+        let id = host.open(dialog);
+        let fields = host.open_dialogs().into_iter().find(|open| open.id == id).and_then(|open| open.fields).expect("fields");
+        fields.as_object().expect("an object").keys().cloned().collect::<std::collections::BTreeSet<_>>()
+    };
+    let settings = serde_json::to_value(PdfSettings::default()).expect("the settings serialise");
+    let mut own: std::collections::BTreeSet<String> = settings.as_object().expect("an object").keys().cloned().collect();
+    own.extend(["section", "preset", "artboards", "range", "bleedLinked"].map(str::to_owned));
+    assert_eq!(names(dialog()), own, "without an app");
+    let mut with_app = own.clone();
+    with_app.extend(["hyperlinks", "pages"].map(str::to_owned));
+    assert_eq!(names(app_dialog(false)), with_app);
+    with_app.retain(|name| name != "artboards" && name != "range");
+    assert_eq!(names(app_dialog(true)), with_app, "with its own artboards");
+
+    let mut host = DialogHost::new();
+    let id = host.open(app_dialog(true));
+    let set = |host: &mut DialogHost, field: &str, value: Value| write_field(host, &ctx, id, field, value);
+    assert_eq!(set(&mut host, "pages", json!("3")), Ok(()));
+    assert_eq!(listed(&host, id, "pages"), json!("3"));
+    assert!(set(&mut host, "pages", json!(3)).is_err());
+    assert_eq!(listed(&host, id, "pages"), json!("3"), "a refused value changes nothing");
+    assert!(set(&mut host, "range", json!("1")).is_err());
+    // The app lists a `marks` too.
+    assert_eq!(listed(&host, id, "marks.trim"), json!(true));
+    assert_eq!(set(&mut host, "marks.trim", json!(false)), Ok(()));
+    assert_eq!(listed(&host, id, "marks.trim"), json!(false));
+}
+
+/// A row the app disables is greyed with the app's reason and refuses automation, by its own path and in a write to its
+/// group, until the settings allow it.
+#[trial]
+fn a_row_an_app_disables_says_why_and_takes_no_input() {
+    let (host, id, mut fixture) = open(app_dialog(false));
+    let set = |field: &str, value: Value, ctx: &Context| write_field(&mut host.borrow_mut(), ctx, id, field, value);
+    assert_eq!(set("section", json!("security"), fixture.ctx()), Ok(()));
+    for (compatibility, on) in [("1.5", false), ("1.6", true)] {
+        assert_eq!(set("compatibility", json!(compatibility), fixture.ctx()), Ok(()));
+        fixture.idle(4);
+        let row = fixture.by_label("Require a password to open the document").expect("the row");
+        assert_eq!(!fixture.tree().is_disabled_key(row.node), on, "{compatibility}");
+        assert_eq!(fixture.tree().description_of(row.node) == Some(NO_PASSWORDS), !on, "{compatibility}");
+        assert_eq!(set("security.openPassword", json!("open"), fixture.ctx()).is_ok(), on, "{compatibility}");
+        let mut group = listed(&host.borrow(), id, "security");
+        group["copy"] = json!(false);
+        assert_eq!(set("security", group, fixture.ctx()).is_ok(), on, "{compatibility}: the group");
+        assert_eq!(listed(&host.borrow(), id, "security.copy"), json!(!on), "{compatibility}");
+    }
+}
+
+/// The app's own built-in presets stand in place of the shared ones: the first is the one the dialog opens on, Reset
+/// puts back and the preset editor compares with. Without any, no preset is chosen and OK still works.
+#[trial]
+fn an_apps_built_in_presets_replace_the_shared_ones() {
+    let house = PdfPreset { name: "House".to_owned(), ..mine() };
+    let web = PdfPreset { name: "Web".to_owned(), ..PdfPreset::default() };
+    let own = || HostedPdfExport::new("VectorCraft", house.settings.clone()).builtin_presets(vec![house.clone(), web.clone()]);
+    let (host, id, mut fixture) = open(own().saved_presets(vec![mine()]));
+    assert_eq!(listed(&host.borrow(), id, "preset"), json!("House"));
+    assert!(painted(&fixture, "House (built-in)"), "{:?}", fixture.texts());
+    for (name, there) in [("Press Quality", false), ("Mine", true), ("Web", true), ("House", true)] {
+        assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "preset", json!(name)).is_ok(), there, "{name}");
+    }
+    assert_eq!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "marks.trim", json!(false)), Ok(()));
+    fixture.idle(4);
+    fixture.hold(Modifiers::ALT).idle(2);
+    let reset = fixture.by_label("Reset").expect("Alt turns Cancel into Reset");
+    fixture.click(&reset).idle(4);
+    assert_eq!(host.borrow().get_by_id::<HostedPdfExport>(id).expect("open").settings(), &house.settings);
+    let editor = own().mode(PdfExportMode::PresetEditor);
+    assert_eq!(editor.summary_text(&PdfExportWords::default()), "", "the editor compares with the first one");
+
+    let (host, id, fixture) = open(HostedPdfExport::new("VectorCraft", PdfSettings::default()).builtin_presets(Vec::new()));
+    assert_eq!(listed(&host.borrow(), id, "preset"), Value::Null);
+    assert!(write_field(&mut host.borrow_mut(), fixture.ctx(), id, "preset", json!("Press Quality")).is_err());
+    host.borrow_mut().confirm_by_id(fixture.ctx(), id);
+    assert!(host.borrow_mut().get_mut_by_id::<HostedPdfExport>(id).expect("open").take_ok().is_some());
+}
+
+/// An app that draws some of the dialog's rows itself, and leaves out some settings.
+#[derive(Default)]
+struct Own {
+    draws: &'static [&'static str],
+    leaves_out: &'static [&'static str],
+    /// The setting of its flattener row.
+    flattens: bool,
+}
+
+impl PdfExportHost for Own {
+    fn replaces(&self, path: &str) -> bool {
+        self.draws.contains(&path)
+    }
+
+    fn replacement(&mut self, ui: &mut Ui, path: &str, settings: &mut PdfSettings) {
+        let label = if path == "standard" { "App standard" } else { "App flattener" };
+        let on = if path == "standard" { settings.standard != Standard::None } else { self.flattens };
+        let Some(on) = Checkbox::new(Bind::given(on)).label(label).id_salt(label).show(ui).value().cloned() else { return };
+        if path == "standard" {
+            settings.standard = if on { Standard::PdfX1a } else { Standard::None };
+        } else {
+            self.flattens = on;
+        }
+    }
+
+    fn shows(&self, path: &str) -> bool {
+        !self.leaves_out.contains(&path)
+    }
+
+    fn shows_warning(&self, id: &str) -> bool {
+        id != "fontSubsetThreshold"
+    }
+
+    fn fields(&self) -> Map<String, Value> {
+        [("flattens".to_owned(), json!(self.flattens))].into_iter().collect()
+    }
+}
+
+/// The app's row stands in the place of the dialog's. With that alone the setting is still the dialog's, in automation
+/// and the Summary; left out too, only the app's field and row are there.
+#[trial]
+fn a_row_an_app_draws_stands_in_its_place_and_keeps_the_setting_unless_it_is_left_out() {
+    let nothing: &[&str] = &[];
+    for leaves_out in [nothing, &["flattenerPreset"]] {
+        let kept = leaves_out.is_empty();
+        let (host, id, mut fixture) = open(dialog().host(Own { draws: &["flattenerPreset"], leaves_out, ..Own::default() }));
+        let set = |field: &str, value: &str, ctx: &Context| write_field(&mut host.borrow_mut(), ctx, id, field, json!(value));
+        for (field, value) in [("section", "advanced"), ("compatibility", "1.3")] {
+            assert_eq!(set(field, value, fixture.ctx()), Ok(()), "{field}");
+        }
+        fixture.idle(4);
+        let row = fixture.by_label("App flattener").expect("the app's row");
+        let above = fixture.by_label("Overprint").expect("the row above");
+        assert!(row.rect.min.y > above.rect.max.y, "{:?} under {:?}", row.rect, above.rect);
+        assert!(fixture.by_label("Flattener preset").is_none(), "the dialog's row is not drawn");
+        fixture.click(&row).idle(4);
+        assert_eq!(listed(&host.borrow(), id, "flattens"), json!(true));
+
+        assert_eq!(set("flattenerPreset", "Low Resolution", fixture.ctx()).is_ok(), kept);
+        assert_eq!(listed(&host.borrow(), id, "flattenerPreset"), if kept { json!("Low Resolution") } else { Value::Null });
+        let host = host.borrow();
+        let summary = host.get_by_id::<HostedPdfExport>(id).expect("open").summary_text(&PdfExportWords::default());
+        assert_eq!(summary.contains("Flattener preset"), kept, "{summary:?}");
+    }
+}
+
+/// A standard the app's own row sets brings the version it needs, as a pick in the dialog's list does.
+#[trial]
+fn a_standard_set_in_an_apps_row_brings_its_version() {
+    let (host, id, mut fixture) = open(dialog().host(Own { draws: &["standard"], ..Own::default() }));
+    let row = fixture.by_label("App standard").expect("the app's row");
+    fixture.click(&row).idle(4);
+    assert_eq!(listed(&host.borrow(), id, "standard"), json!("pdfX1a"));
+    assert_eq!(listed(&host.borrow(), id, "compatibility"), json!(Standard::PdfX1a.version().id()));
+}
+
+/// A setting the app leaves out keeps its value and is nowhere in the dialog: not drawn, nor its group when that has no
+/// row left, not in automation or the Summary, and no reason to call the preset modified. A kind of warning it leaves
+/// out is not in the Summary.
+#[trial]
+fn a_setting_an_app_leaves_out_is_kept_and_named_nowhere() {
+    let mut preset = mine();
+    preset.settings.advanced.font_subset_percent = 50.0;
+    let mut settings = preset.settings.clone();
+    settings.output.trapped = true;
+    settings.long_pages_in_points = false;
+    let kept = settings.clone();
+    let leaves_out = &["preserveEditing", "longPagesInPoints", "advanced.overprint", "output.trapped", "marks", "preset.manage"];
+    let plain = HostedPdfExport::new("VectorCraft", settings).saved_presets(vec![preset]).preset("Mine");
+    let warned = |dialog: &HostedPdfExport| dialog.summary_text(&PdfExportWords::default()).contains("subset threshold");
+    assert!(warned(&plain));
+    let (host, id, mut fixture) = open(plain.host(Own { leaves_out, ..Own::default() }));
+    let set = |field: &str, value: Value, ctx: &Context| write_field(&mut host.borrow_mut(), ctx, id, field, value);
+    assert!(painted(&fixture, "Mine") && !painted(&fixture, "Mine (modified)"), "{:?}", fixture.texts());
+    assert!(!painted(&fixture, "New…"), "{:?}", fixture.texts());
+    for (section, here, gone) in [
+        ("general", "Embed page thumbnails", "Preserve editing capabilities"),
+        ("marks", "Marks and Bleeds", "Bleeds"),
+        ("advanced", "Flattener preset", "Overprint"),
+        ("output", "Registry name", "Mark as trapped"),
+    ] {
+        assert_eq!(set("section", json!(section), fixture.ctx()), Ok(()));
+        fixture.idle(4);
+        assert!(fixture.by_label(here).is_some(), "{section}: {here}");
+        assert!(fixture.by_label(gone).is_none(), "{section}: {gone}");
+    }
+
+    for field in ["preserveEditing", "marks", "bleed", "bleedLinked", "output.trapped"] {
+        assert_eq!(listed(&host.borrow(), id, field), Value::Null, "{field} is not listed");
+    }
+    for (field, value) in
+        [("preserveEditing", json!(true)), ("marks.trim", json!(false)), ("bleed.left", json!(3.0)), ("output.trapped", json!(false))]
+    {
+        assert!(set(field, value, fixture.ctx()).is_err(), "{field}");
+    }
+    let mut group = listed(&host.borrow(), id, "output");
+    group["registry"] = json!("http://www.color.org");
+    assert_eq!(set("output", group.clone(), fixture.ctx()), Ok(()), "a group as it is listed");
+    group["trapped"] = json!(false);
+    assert!(set("output", group, fixture.ctx()).is_err(), "a group that names the setting");
+
+    let host = host.borrow();
+    let dialog = host.get_by_id::<HostedPdfExport>(id).expect("open");
+    let mut wanted = kept;
+    wanted.output.registry = "http://www.color.org".to_owned();
+    assert_eq!(dialog.settings(), &wanted);
+    let summary = dialog.summary_text(&PdfExportWords::default());
+    assert!(summary.contains("Registry name") && !summary.contains("trapped") && !warned(dialog), "{summary:?}");
 }
