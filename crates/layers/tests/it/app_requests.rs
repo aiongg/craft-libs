@@ -320,7 +320,7 @@ fn show_noted(props: &mut Noted<'_>, ui: &mut Ui) {
 }
 
 /// A row the hook makes taller: it shows in the next frame, the rows after it make room, and a scrolled list keeps the
-/// row at its top in place.
+/// first whole row in place.
 #[trial]
 fn a_row_an_app_makes_taller_moves_no_row_above_it() {
     for scrolled in [false, true] {
@@ -344,12 +344,14 @@ fn a_row_an_app_makes_taller_moves_no_row_above_it() {
             (1..=60).filter_map(|id| Some((id, fixture.by_label(&format!("Layer {id}"))?.rect))).collect()
         };
         let before = shown(&fixture);
-        let (first, held) = *before.iter().find(|(_, rect)| rect.top() >= list_top - 0.5).expect("a row at the top of the list");
+        // Scrolled, the first row is cut by the list's top edge, and its rect with it: the one after it shows whole.
+        let (first, held) = before[usize::from(scrolled)];
+        assert_eq!(held.top() > list_top + 0.5, scrolled, "{before:?}");
         assert_eq!(first > 1, scrolled, "{before:?}");
         *notes.borrow_mut() = Tracked::new(Notes((1..=60).collect()));
         fixture.settle();
         let now = target(&fixture, &format!("Layer {first}")).rect;
-        assert!((now.top() - held.top()).abs() < 1.0, "scrolled {scrolled}: Layer {first} stays at the top: {held:?}, then {now:?}");
+        assert!((now.top() - held.top()).abs() < 1.0, "scrolled {scrolled}: Layer {first} stays in place: {held:?}, then {now:?}");
         assert!(now.height() > held.height() + 4.0, "and is taller: {held:?}, then {now:?}");
         let next = target(&fixture, &format!("Layer {}", first + 1)).rect;
         assert!(next.top() >= now.bottom() - 1.0, "the next row makes room: {now:?}, {next:?}");
