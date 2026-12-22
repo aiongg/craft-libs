@@ -16,6 +16,10 @@ Prepress for the Craft apps: separations, ink limits and the ink manager.
   and the pixels and regions over a TAC limit.
 - `composite`: an sRGB preview of chosen plates.
 - `output`: the chosen plates as they print, in an output profile (a printer's RGB, gray or CMYK).
+- `halftone`: a plate band turned into dots at a screen frequency and angle, one bit per pixel.
+  `Screen::new(dpi, frequency, angle)` makes round dots, `with_shape` picks another `DotShape`,
+  and `band` screens one ink's plate of a `Band`. Bands of a page join without a seam, and a tint
+  inks its own share of the pixels whatever the shape and angle, averaged over many cells.
 - `cms`: process color conversion into a CMYK printing condition through craft-cms.
 - `marks`: printer's marks for a page with a slug. `Marks::new(trim, bleed, &MarkOptions)` lays
   out crop marks, bleed marks (when the bleed passes the trim), a registration target on each
@@ -23,7 +27,9 @@ Prepress for the Craft apps: separations, ink limits and the ink manager.
   them) and where a page-information line fits. `Marks::draw` paints them with craft-pdf's
   writer: lines in the registration color, so they print on every plate, and the bars in
   DeviceCMYK. It tags nothing; in a tagged document, call it inside a page artifact. The text of
-  the information line is the app's.
+  the information line is the app's. `MarkOptions::style` picks the crop marks: one stroke per
+  trim line, or the double corner marks and side centres of Japanese print jobs. The offset goes
+  up to `MAX_OFFSET` (720 pt), the mark length and line width up to `MAX_MARK_SIZE` (144 pt).
 
 - `flatten` (feature `flatten`): the display list a transparency flattener reads and writes:
   fills, text runs, images and transparency groups in page space, with ink colors and overprint
