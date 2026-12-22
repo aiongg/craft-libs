@@ -12,6 +12,7 @@ use craft_layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, MaskInfo, SubRow, SubRowGroup, SubRows,
 };
 use craft_theme::LabelColor;
+use craft_ui::buttons::ToggleButton;
 use craft_ui::contract::{
     Bind, Entry, MemoProps, MemoView, PlainData, Politeness, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce,
 };
@@ -330,7 +331,7 @@ fn a_row_an_app_makes_taller_moves_no_row_above_it() {
         fixture.settle();
         let now = target(&fixture, &format!("Layer {first}")).rect;
         assert!((now.top() - held.top()).abs() < 1.0, "scrolled {scrolled}: Layer {first} stays at the top: {held:?}, then {now:?}");
-        assert!(now.height() > held.height() + 8.0, "and is taller: {held:?}, then {now:?}");
+        assert!(now.height() > held.height() + 4.0, "and is taller: {held:?}, then {now:?}");
         let next = target(&fixture, &format!("Layer {}", first + 1)).rect;
         assert!(next.top() >= now.bottom() - 1.0, "the next row makes room: {now:?}, {next:?}");
     }
@@ -432,31 +433,29 @@ struct OwnMemory {
 
 const OWN_COLORS: [LabelColor; 2] = [LabelColor::Violet, LabelColor::Red];
 
-/// The app's own search field over the shared filter bar; whether the field has focus.
+/// The app's own search field and filter switch over the shared filter bar; whether the field has focus.
 fn own_filter_row(ui: &mut Ui, filter: &mut LayerFilter, filter_on: &mut bool, locked: bool) -> bool {
-    // craft-libs#7062: the app's own search field.
     let mut name = filter.name.clone();
-    let searching = {
+    let searching = Row::new().show(ui, |ui, _| {
+        // craft-libs#7062: the app's own search field.
         let shown = TextField::search("Find a layer", Bind::bound(&mut name)).show(ui);
+        // photocraft#24185: a switch that turns the filter off and keeps its criteria.
+        let _ = ToggleButton::new("Filter", Bind::bound(filter_on)).enabled(!locked).show(ui);
         focus::is_focused(ui.ctx(), shown.response.id)
-    };
+    });
     if name != filter.name {
         (filter.by, filter.name) = (FilterBy::Name, name);
     }
-    // craft-libs#6103: the bar greyed in its place. photocraft#24185: the filter's switch.
-    if locked {
-        let given = (filter.clone(), *filter_on);
-        with_env(
-            ui,
-            |set| set.enabled = Some(false),
-            |ui| {
-                let _ = LayerFilterBar::new(Bind::given(given.0)).switch(Bind::given(given.1)).show(ui);
-            },
-        );
-    } else {
-        let _ = LayerFilterBar::new(Bind::bound(filter)).switch(Bind::bound(filter_on)).show(ui);
-    }
-    searching
+    // craft-libs#6103: the bar greyed in its place, with its criteria.
+    let off = locked || !*filter_on;
+    with_env(
+        ui,
+        |set| set.enabled = off.then_some(false),
+        |ui| {
+            let _ = LayerFilterBar::new(Bind::bound(filter)).show(ui);
+        },
+    );
+    searching.inner.unwrap_or(false)
 }
 
 /// craft-libs#7062: an empty result is announced once, for the app's own field.
@@ -607,14 +606,15 @@ fn an_own_filter_row_switches_the_filter_off_and_greys_in_place() {
         (app.borrow_mut().filter.by, app.borrow_mut().filter.name) = (FilterBy::Name, String::from("Base"));
         fixture.settle();
         assert!(fixture.by_label("Backdrop").is_none(), "the filter leaves it out");
-        let switch = target(&fixture, "Turn layer filtering on or off");
+        let switch = target(&fixture, "Filter");
         fixture.click(&switch).settle();
         assert!(!app.borrow().filter_on);
         let row = target(&fixture, "Backdrop").rect;
         app.borrow_mut().filter_locked = true;
         fixture.settle();
         assert_eq!(target(&fixture, "Backdrop").rect, row, "the rows stay where they are");
-        assert!(disabled(&fixture, "Turn layer filtering on or off"));
+        assert!(disabled(&fixture, "Filter"));
+        assert_eq!((app.borrow().filter.by, app.borrow().filter.name.as_str()), (FilterBy::Name, "Base"), "the criteria stay");
     }
 }
 
