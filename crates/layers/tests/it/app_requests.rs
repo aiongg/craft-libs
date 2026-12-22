@@ -14,7 +14,7 @@ use craft_layers::ui::tree::{
 use craft_theme::LabelColor;
 use craft_ui::buttons::ToggleButton;
 use craft_ui::contract::{
-    Bind, Entry, MemoProps, MemoView, PlainData, Politeness, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce,
+    Bind, Entry, MemoProps, MemoView, PlainData, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce,
 };
 use craft_ui::display::Text;
 use craft_ui::layout_components::{Row, Stack};
@@ -149,6 +149,21 @@ fn filled(fixture: &mut Fixture, color: Color32) -> Vec<Rect> {
     fixture.frame_shapes().iter().filter_map(|shape| if let Shape::Rect(r) = shape { (r.fill == color).then_some(r.rect) } else { None }).collect()
 }
 
+/// What the text starting with `text` is painted with in the next frame: its colours and opacity.
+fn ink(fixture: &mut Fixture, text: &str) -> (Option<Color32>, Color32, Option<Color32>, f32) {
+    fn find(shape: &Shape, text: &str) -> Option<(Option<Color32>, Color32, Option<Color32>, f32)> {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+            Shape::Text(run) if run.galley.text().starts_with(text) => {
+                let section = run.galley.job.sections.first().map(|section| section.format.color);
+                Some((run.override_text_color, run.fallback_color, section, run.opacity_factor))
+            }
+            _ => None,
+        }
+    }
+    fixture.frame_shapes().iter().find_map(|shape| find(shape, text)).unwrap_or_else(|| panic!("no text {text:?}"))
+}
+
 // --- The header, from single controls -------------------------------------------------------------------------------
 
 /// craft-libs#8722: Fill off by itself. craft-libs#4980: the locks off, with their values shown. craft-libs#8728: the
@@ -164,6 +179,7 @@ fn own_header(ui: &mut Ui, properties: Option<&LayerProperties>, modes: &[Entry<
 
 #[trial]
 fn an_app_header_turns_off_fill_or_the_locks_alone() {
+    let mut captions = Vec::new();
     for (fill, locks) in [(true, true), (false, true), (true, false)] {
         let doc = Doc::sample();
         let mut fixture = Fixture::new(move |ui| {
@@ -175,7 +191,10 @@ fn an_app_header_turns_off_fill_or_the_locks_alone() {
         assert_eq!(disabled(&fixture, "Lock all"), !locks);
         assert!(!disabled(&fixture, "Opacity") && !disabled(&fixture, "Blend Mode"));
         assert!(fixture.texts().iter().any(|run| run.text.starts_with("65")), "Fill keeps its value");
+        captions.push(ink(&mut fixture, "Lock"));
     }
+    assert_eq!(captions[0], captions[1], "the Lock caption keeps its ink while only Fill is off");
+    assert_ne!(captions[0], captions[2], "and greys with its buttons");
 }
 
 // --- The default row, changed ----------------------------------------------------------------------------------------
@@ -613,7 +632,7 @@ fn an_own_filter_row_switches_the_filter_off_and_greys_in_place() {
         app.borrow_mut().filter_locked = true;
         fixture.settle();
         assert_eq!(target(&fixture, "Backdrop").rect, row, "the rows stay where they are");
-        assert!(disabled(&fixture, "Filter"));
+        assert!(disabled(&fixture, "Filter") && disabled(&fixture, "Name filter type"), "the shared bar greys too");
         assert_eq!((app.borrow().filter.by, app.borrow().filter.name.as_str()), (FilterBy::Name, "Base"), "the criteria stay");
     }
 }
