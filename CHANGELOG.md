@@ -9,6 +9,22 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - `encode_g3` encodes rows of 1-bit samples as one-dimensional CCITT Group 3 for `CCITTFaxDecode` with `/K 0` and
   `/Columns`, the other parameters at their defaults. `craft_pdf::filters` re-exports it beside `encode_g4`.
 
+### craft-ui-contract: a refused drop on a zone target says why
+
+- `drag::zone_target` passes `DropTarget::refusal` of its target on, so the source of the drag reads the reason as
+  `DragEnd::refused`, as it does for a component's own target. The reason used to be lost.
+
+### craft-font-catalog: a link put in a confined folder after the scan gives no font from outside it
+
+- A font file found in a folder set with `Catalog::set_confined_dirs` is checked again once it is open, by the scan and
+  by `load`, `load_within`, `load_single`, `load_family` and `face_data`. A file or folder that was replaced by a link
+  after the scan listed it used to give the font the link led to, from any folder the app can read. Loads now give an
+  error, or the bytes read from inside the folder while a caller still holds them, and the scan leaves the file out.
+- `FaceInfo::open_file` opens a face's file through the same check, without waiting on a named pipe. An app that reads
+  font files itself calls it in place of opening `FaceInfo::path`.
+- A confined folder is the one its path leads to when `set_confined_dirs` is called. Replacing the folder by a link
+  later no longer takes the link's target in; call `set_confined_dirs` again for a folder that moved.
+
 ### craft-ui-panels: a dialog that gains a footer button keeps every button inside it
 
 - `FooterBar::show_footer_leading` places its dialog buttons by the width they need in the current pass. A dialog with
@@ -69,6 +85,18 @@ All crates share the workspace version. See [the versioning policy](docs/version
   each other and not with the paper, so a Screen or Difference object over bare paper keeps its color; Difference and
   Exclusion act as Normal on spot inks; and an ink that an overprinting paint leaves alone keeps its amount over
   partly transparent art. The default, `Blending::OnPaper`, is the output of before.
+
+### craft-automation: the agent link reads and writes its files off the UI thread
+
+- `AgentLink::sync` no longer reads or writes the token and connection files on the calling thread. A slow settings
+  folder used to stop the window for as long as each start, stop and check of the connection file took. The work runs
+  in order on one thread. The link asks the root window for a frame when a result changes something, and that frame's
+  sync returns `LinkUpdate::requests` or shows the problem. A stop still frees the port before `sync` returns.
+- Dropping the link finishes the file work that waits, so the connection file is gone when the app has closed. It waits
+  5 seconds at most for a folder that doesn't answer.
+- `AgentLinkStatus::starting` is new, and the Agents page shows that the connection is starting (`agents.starting`).
+  A status line that changes while the page is open is announced to screen readers.
+- `AgentLink::jobs` takes the app's `Jobs`. An app test that reads the link right after one `sync` passes `InlineJobs`.
 
 ### craft-ui-contract: measuring keeps the focus of an app's own widget
 
