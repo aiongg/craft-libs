@@ -575,6 +575,10 @@ pub(crate) fn derive(input: TokenStream) -> syn::Result<TokenStream> {
                 ::core::option::Option::None => self,
             }
         }
+
+        fn takes_change(change: &dyn ::core::any::Any) -> bool {
+            change.is::<<Self as #k::contract::Changeable>::Change>()
+        }
     };
     let registration = if options.unregistered {
         let declared = &options.declared;

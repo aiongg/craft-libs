@@ -248,13 +248,13 @@ impl Component for StyleRow<'_> {
         let name = cx.layout(&TextRun::new(self.line.label.as_str())).size().x + 2.0 * style.pad;
         let action = match &self.line.action {
             Action::None => 0.0,
-            Action::Install(_) => cx.child("action", &mut self.install_button(), Proposal::Ideal).x,
-            Action::Remove(_) => cx.child("action", &mut self.remove_button(), Proposal::Ideal).x,
-            Action::Running(fraction) => cx.child("action", &mut self.progress(*fraction), Proposal::Ideal).x,
+            Action::Install(_) => cx.child("action", self.install_button(), Proposal::Ideal).x,
+            Action::Remove(_) => cx.child("action", self.remove_button(), Proposal::Ideal).x,
+            Action::Running(fraction) => cx.child("action", self.progress(*fraction), Proposal::Ideal).x,
         };
         self.action.set(action);
         let room = cx.room.unwrap_or(name + action);
-        let sample = cx.child("sample", &mut self.sample_leaf(), Proposal::Width(room));
+        let sample = cx.child("sample", self.sample_leaf(), Proposal::Width(room));
         Vec2::new(room, style.height + sample.y)
     }
 

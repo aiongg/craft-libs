@@ -144,6 +144,10 @@ impl<C: Component> Erased for Typed<'_, '_, C> {
         self.comp.get_ref().common(Internal::new())
     }
 
+    fn note_measured(&mut self, env: &Env) {
+        crate::contract::note_measured(self.comp.get(), env);
+    }
+
     fn take_common(&mut self) -> Common {
         let common = std::mem::take(self.comp.get().common_mut(Internal::new()));
         // The sizing and the fill weight stay with the component: the layout hooks after step 1 read them

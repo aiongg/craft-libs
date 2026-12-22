@@ -246,7 +246,7 @@ impl PaintUi<'_> {
         let id = self.id.with(key);
         self.note_shown(rect);
         let env = Env::of(self.ui);
-        let mut child = child;
+        let mut child = super::changed(child, &env);
         let under = label::leaf_under(&env, &side, &child, (self.enabled, self.size));
         let beside = side.layout == label::FieldLayout::Beside;
         // A label joins the group's column only where the column, the gap and the child's least fit `rect`; in a

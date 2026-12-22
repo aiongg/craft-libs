@@ -22,7 +22,8 @@ pub trait Hosted<H: Component> {
 
 /// A hosted leaf and what takes its output; a hidden one keeps its slot's room and shows nothing.
 pub struct Hosting<C, F> {
-    component: C,
+    /// `Some` until it is shown.
+    component: Option<C>,
     output: F,
     shown: bool,
 }
@@ -30,7 +31,7 @@ pub struct Hosting<C, F> {
 impl<C: Show, F: FnOnce(C::Output)> Hosting<C, F> {
     /// `component`, whose output goes to `output` in the pass it is shown.
     pub fn new(component: C, output: F) -> Self {
-        Hosting { component, output, shown: true }
+        Hosting { component: Some(component), output, shown: true }
     }
 
     /// Keeps the slot as wide as the component measures and shows nothing in it.
@@ -44,7 +45,8 @@ impl<C: Show, F: FnOnce(C::Output)> Hosting<C, F> {
 /// A hosted container with its body and what takes its output; the container form of [`Hosting`]. A hidden one keeps
 /// its slot's room and shows nothing.
 pub struct HostingBody<C, B, F> {
-    container: C,
+    /// `Some` until it is shown.
+    container: Option<C>,
     body: B,
     output: F,
     shown: bool,
@@ -58,7 +60,7 @@ where
 {
     /// `container` with `body`, whose output goes to `output` in the pass it is shown.
     pub fn new(container: C, body: B, output: F) -> Self {
-        HostingBody { container, body, output, shown: true }
+        HostingBody { container: Some(container), body, output, shown: true }
     }
 
     /// Keeps the slot as large as the container measures and shows nothing in it.
@@ -80,8 +82,8 @@ where
     }
 
     fn show(self: Box<Self>, ui: &mut PaintUi<'_>, key: HostedKey, rect: Rect) {
-        if self.shown {
-            (self.output)(ui.container(key, rect, self.container, self.body));
+        if let Some(container) = self.container.filter(|_| self.shown) {
+            (self.output)(ui.container(key, rect, container, self.body));
         }
     }
 
@@ -96,8 +98,8 @@ impl<H: Component, C: Show, F: FnOnce(C::Output)> Hosted<H> for Hosting<C, F> {
     }
 
     fn show(self: Box<Self>, ui: &mut PaintUi<'_>, key: HostedKey, rect: Rect) {
-        if self.shown {
-            (self.output)(ui.child(key, rect, self.component));
+        if let Some(component) = self.component.filter(|_| self.shown) {
+            (self.output)(ui.child(key, rect, component));
         }
     }
 

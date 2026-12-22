@@ -280,7 +280,7 @@ impl HeaderColumns {
             .enumerate()
             .map(|(at, patch)| {
                 let sample = digits_as(patch.source, digit);
-                patch_face(&words, layout, &sample, true).id_salt(("header.patch", at)).measure_in(ui, Proposal::Ideal).x
+                patch_face(&words, layout, &sample, true).id_salt(("header.patch", at)).with_changes(ui).measure_in(ui, Proposal::Ideal).x
             })
             .fold(switch, f32::max);
         // The lettered Mute and Solo faces, as wide as their letter with the button's sides; under the video look
@@ -290,7 +290,9 @@ impl HeaderColumns {
             SwitchFaces::Letters if !video => [SwitchMeaning::Mute, SwitchMeaning::Solo]
                 .into_iter()
                 .enumerate()
-                .map(|(at, meaning)| letter_face(&words, meaning, false).id_salt(("header.letter", at)).measure_in(ui, Proposal::Ideal).x)
+                .map(|(at, meaning)| {
+                    letter_face(&words, meaning, false).id_salt(("header.letter", at)).with_changes(ui).measure_in(ui, Proposal::Ideal).x
+                })
                 .fold(switch, f32::max),
             _ => switch,
         };
@@ -301,7 +303,7 @@ impl HeaderColumns {
                 .enumerate()
                 .map(|(at, track)| {
                     let sample = digits_as(track.name, digit);
-                    label_tile(&sample, words.target.clone(), false).id_salt(("header.target", at)).measure_in(ui, Proposal::Ideal).x
+                    label_tile(&sample, words.target.clone(), false).id_salt(("header.target", at)).with_changes(ui).measure_in(ui, Proposal::Ideal).x
                 })
                 .fold(switch, f32::max)
         } else {
@@ -346,7 +348,12 @@ impl HeaderColumns {
                 .filter_map(|(at, track)| {
                     let detail = track.detail?;
                     let under = header.line();
-                    let text = Text::new(detail.to_owned()).role(DETAIL_ROLE).id_salt(("header.detail", at)).measure_in(ui, Proposal::Ideal).x;
+                    let text = Text::new(detail.to_owned())
+                        .role(DETAIL_ROLE)
+                        .id_salt(("header.detail", at))
+                        .with_changes(ui)
+                        .measure_in(ui, Proposal::Ideal)
+                        .x;
                     Some(text + 2.0 * pad - under)
                 })
                 .fold(0.0, f32::max),
@@ -354,7 +361,12 @@ impl HeaderColumns {
                 .iter()
                 .enumerate()
                 .map(|(at, track)| {
-                    let text = Text::new(track.name.to_owned()).role(NAME_ROLE).id_salt(("header.name", at)).measure_in(ui, Proposal::Ideal).x;
+                    let text = Text::new(track.name.to_owned())
+                        .role(NAME_ROLE)
+                        .id_salt(("header.name", at))
+                        .with_changes(ui)
+                        .measure_in(ui, Proposal::Ideal)
+                        .x;
                     text + 2.0 * name_inset(pad, track)
                 })
                 .fold(0.0, f32::max),
@@ -518,7 +530,16 @@ fn label_tile(name: &str, spoken: Label, on: bool) -> ToggleButton<'static> {
 /// The digit whose patch face is widest under `layout`: the one a measured name's digits stand in as.
 fn widest_digit(ui: &Ui, words: &TimelineWords, layout: HeaderLayout) -> char {
     ('0'..='9')
-        .map(|digit| (digit, patch_face(words, layout, &digit.to_string(), false).id_salt(("header.digit", digit)).measure_in(ui, Proposal::Ideal).x))
+        .map(|digit| {
+            (
+                digit,
+                patch_face(words, layout, &digit.to_string(), false)
+                    .id_salt(("header.digit", digit))
+                    .with_changes(ui)
+                    .measure_in(ui, Proposal::Ideal)
+                    .x,
+            )
+        })
         .fold(('0', f32::NEG_INFINITY), |widest, at| if at.1 > widest.1 { at } else { widest })
         .0
 }

@@ -357,12 +357,11 @@ impl FamilyCard {
         let end: Vec<(End, Vec2)> = self
             .ends()
             .into_iter()
-            .map(|end| (end, with_end!(self, words, end, |child| cx.child(("end", end as u8), &mut { child }, Proposal::Ideal))))
+            .map(|end| (end, with_end!(self, words, end, |child| cx.child(("end", end as u8), child, Proposal::Ideal))))
             .collect();
         let header = end.iter().map(|(_, size)| size.y).fold(name.y.max(style.line), f32::max);
         let inner = (width - 2.0 * style.pad).max(0.0);
-        let mut sample = self.sample(&words);
-        let sample = cx.child("sample", &mut sample, Proposal::Width(inner));
+        let sample = cx.child("sample", self.sample(&words), Proposal::Width(inner));
         Plan { name, end, header, sample }
     }
 }

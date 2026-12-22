@@ -104,12 +104,12 @@ impl CompareCaption {
 
     /// The strip's height: its tallest part.
     pub(super) fn height(&self, ui: &Ui) -> f32 {
-        let mut height = self.label_text().measure_in(ui, Proposal::Ideal).y;
-        if let Some(mut stars) = self.stars() {
-            height = height.max(stars.measure_in(ui, Proposal::Ideal).y);
+        let mut height = self.label_text().with_changes(ui).measure_in(ui, Proposal::Ideal).y;
+        if let Some(stars) = self.stars() {
+            height = height.max(stars.with_changes(ui).measure_in(ui, Proposal::Ideal).y);
         }
-        for mut mark in self.marks() {
-            height = height.max(mark.measure_in(ui, Proposal::Ideal).y);
+        for mark in self.marks() {
+            height = height.max(mark.with_changes(ui).measure_in(ui, Proposal::Ideal).y);
         }
         height
     }
@@ -118,13 +118,13 @@ impl CompareCaption {
     /// the room they leave after the label.
     pub(super) fn strip(&self, ui: &mut Ui, rect: Rect) {
         let gap = Env::of(ui).tokens.space.gap.row;
-        let mut used = self.label_text().measure_in(ui, Proposal::Ideal).x;
+        let mut used = self.label_text().with_changes(ui).measure_in(ui, Proposal::Ideal).x;
         // The stars, then each mark, while the next one fits.
         let mut widths = Vec::new();
-        if let Some(mut stars) = self.stars() {
-            widths.push(stars.measure_in(ui, Proposal::Ideal).x);
+        if let Some(stars) = self.stars() {
+            widths.push(stars.with_changes(ui).measure_in(ui, Proposal::Ideal).x);
         }
-        widths.extend(self.marks().into_iter().map(|mut mark| mark.measure_in(ui, Proposal::Ideal).x));
+        widths.extend(self.marks().into_iter().map(|mark| mark.with_changes(ui).measure_in(ui, Proposal::Ideal).x));
         let shown = widths.iter().take_while(|width| {
             let fits = used + gap + **width <= rect.width();
             if fits {
@@ -133,7 +133,7 @@ impl CompareCaption {
             fits
         });
         let shown = shown.count();
-        let name_fits = used + gap + self.name_text().measure_in(ui, Proposal::Ideal).x <= rect.width();
+        let name_fits = used + gap + self.name_text().with_changes(ui).measure_in(ui, Proposal::Ideal).x <= rect.width();
         let shown_stars = usize::from(self.stars().is_some()).min(shown);
         let shown_marks = shown - shown_stars;
         let env = Env::of(ui);

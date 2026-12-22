@@ -36,6 +36,7 @@ use std::sync::Arc;
 pub(crate) type Held = Arc<dyn std::any::Any + Send + Sync>;
 
 mod app_values;
+pub(crate) mod changes;
 mod host_words;
 mod overrides;
 mod root;
@@ -1285,8 +1286,17 @@ impl Env {
     pub(crate) fn install_for(ui: &Ui, env: Env) -> Installed {
         let viewport = pass::current_viewport(ui.ctx());
         let node = stack::node_id(ui);
-        let previous = PerViewport::<ViewportEnvs>::with(ui.ctx(), viewport, |envs| envs.entries.insert(node, env));
+        let previous = PerViewport::<ViewportEnvs>::with(ui.ctx(), viewport, |envs| {
+            envs.changing |= env.has_changes;
+            envs.entries.insert(node, env)
+        });
         Installed { viewport, node, previous }
+    }
+
+    /// Whether a scope of the running viewport has changed components (`Overrides::change`): until one has, no
+    /// component's changes are looked up.
+    pub(crate) fn changing(ctx: &Context) -> bool {
+        PerViewport::<ViewportEnvs>::with(ctx, pass::current_viewport(ctx), |envs| envs.changing)
     }
 
     /// Runs `body` in `ui` with `env` installed for it, and puts back what the install replaced, also when `body`
@@ -1321,7 +1331,10 @@ impl Env {
 
     /// Records `env` as the root env of `viewport`, which `Env::of` falls back to for a `Ui` with no entry above it.
     pub(crate) fn set_root(ctx: &Context, viewport: ViewportId, env: Env) {
-        PerViewport::<ViewportEnvs>::with(ctx, viewport, |envs| envs.root = Some(env));
+        PerViewport::<ViewportEnvs>::with(ctx, viewport, |envs| {
+            envs.changing |= env.has_changes;
+            envs.root = Some(env);
+        });
     }
 }
 
@@ -1343,6 +1356,8 @@ pub fn env_walks() -> u64 {
 pub(crate) struct ViewportEnvs {
     entries: FastMap<Id, Env>,
     root: Option<Env>,
+    /// A scope of the viewport has changed components (`Overrides::change`).
+    changing: bool,
 }
 
 /// What `install_for` replaced.

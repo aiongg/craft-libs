@@ -852,7 +852,7 @@ impl<'a, K: Clone + Eq + Hash + Send + Sync + std::fmt::Debug + 'static> TabStri
         let mut width = strip_lead(self.kind, self.width, &env.tokens);
         let (mut count, mut sum, mut widest) = (0usize, 0.0_f32, 0.0_f32);
         for tab in tabs {
-            let each = Collection::dress(self, tab, &RowState::default()).measure_in(ui, craft_behavior::Proposal::Ideal).x;
+            let each = Collection::dress(self, tab, &RowState::default()).with_changes(ui).measure_in(ui, craft_behavior::Proposal::Ideal).x;
             sum += each;
             widest = widest.max(each);
             count += 1;

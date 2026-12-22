@@ -1224,9 +1224,10 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
                 {
                     let mut room = Rect::from_x_y_ranges(ui.available_rect_before_wrap().x_range(), first_row.top()..=first_row.top() + line);
                     // The count keeps its full localized width while the two labels may elide.
-                    let count_width = heading_count().map_or(0.0, |mut count| gap + count.measure_in(ui, Proposal::Ideal).x);
+                    let count_width = heading_count().map_or(0.0, |count| gap + count.with_changes(ui).measure_in(ui, Proposal::Ideal).x);
                     let heading_width = |proposal| {
-                        heading_labels(panel).into_iter().flatten().map(|mut text| text.measure_in(ui, proposal).x + gap).sum::<f32>() - gap
+                        heading_labels(panel).into_iter().flatten().map(|text| text.with_changes(ui).measure_in(ui, proposal).x + gap).sum::<f32>()
+                            - gap
                             + count_width
                     };
                     title_below = room.width() <= 0.0 || room.width() < heading_width(Proposal::Min);

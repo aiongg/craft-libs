@@ -272,7 +272,7 @@ fn decide_step(ui: &mut Ui, env: &Env, input: &LabelIn<'_>) -> Decided {
         return Decided { placed, leaf: None, facts };
     }
     let slot = reset_slot(env, input.side, reset.is_some());
-    let mut leaf = LabelLeaf::new(input.side.kind.shown(input.text).clone(), slot);
+    let mut leaf = crate::contract::changed(LabelLeaf::new(input.side.kind.shown(input.text).clone(), slot), env);
     leaf.scrub = input.enabled && (input.side.scrub || scope::last_scrub(&ctx, input.scope));
     leaf.resettable = reset.is_some();
     leaf.differs = reset.as_ref().is_some_and(|fact| fact.differs);
@@ -437,7 +437,7 @@ fn flow_leaf_row<C: Show>(
     child: C,
     (trailing, in_cell): (Option<Trailing<'_>>, bool),
 ) -> C::Output {
-    let mut child = child;
+    let mut child = crate::contract::changed(child, &env);
     let under = leaf_under(&env, &side, &child, under);
     let ideal = crate::contract::run::measure_under(&mut child, &*ui, Some(id), craft_behavior::Proposal::Ideal, Some(&under));
     if !in_cell {
@@ -552,7 +552,8 @@ fn wrap_before(ui: &mut Ui, env: &Env, (label, side): (&Label, &SideLabel), cont
     let text = if side.shows_no_leaf(false) {
         0.0
     } else {
-        LabelLeaf::new(side.kind.shown(label).clone(), 0.0).measure_in(ui, craft_behavior::Proposal::Ideal).x + label_gap(env)
+        let mut leaf = crate::contract::changed(LabelLeaf::new(side.kind.shown(label).clone(), 0.0), env);
+        leaf.measure_in(ui, craft_behavior::Proposal::Ideal).x + label_gap(env)
     };
     if control + text > rest.width() {
         // The row's cursor may reach down without end (a room unbounded below), and `end_row` starts the next line

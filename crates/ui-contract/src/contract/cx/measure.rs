@@ -1,6 +1,6 @@
 //! `MeasureCx`: step 5's read view of a component.
 
-use crate::contract::{Component, Resolved, Show, ValueOf};
+use crate::contract::{Component, Measured, Resolved, Show, ValueOf};
 use crate::primitives::{LeastLayout, TextEnv, TextLayout, TextRun};
 use crate::runtime::commands::{self, CommandRef, ResolvedCommand};
 use crate::runtime::env::{EnvView, Label};
@@ -200,39 +200,48 @@ impl<C: Component> MeasureCx<'_, C> {
         text.layout(self.ui.ctx(), self.tokens, craft_i18n::Direction::Ltr)
     }
 
-    /// Measures a child under the composite's resolved `enabled` and `size`, as `PaintUi::child` will show it.
-    pub fn child<D: Show>(&self, key: impl Hash + Debug, child: &mut D, proposal: Proposal) -> Vec2 {
+    /// Measures a child under the composite's resolved `enabled` and `size`, as `PaintUi::child` will show it: one
+    /// built for the call by value, one the composite keeps to show as the `&mut` of its slot ([`Measured`]).
+    pub fn child<D: Show, How>(&self, key: impl Hash + Debug, child: impl Measured<D, How>, proposal: Proposal) -> Vec2 {
         let id = self.id.with(key);
-        crate::contract::measure_under(child, self.ui, Some(id), proposal, Some(&self.under()))
+        child.measured(self.scope, |child| crate::contract::measure_under(child, self.ui, Some(id), proposal, Some(&self.under())))
     }
 
-    /// [`child`](Self::child) for a child built for this call: it is measured with the changes the app makes to it
-    /// (`Change`), as `PaintUi::child` shows it.
-    pub fn built_child<D: Show>(&self, key: impl Hash + Debug, child: D, proposal: Proposal) -> Vec2 {
-        self.child(key, &mut crate::contract::changed(child, self.scope), proposal)
+    /// `child` with the changes the app makes to it (`Change`), for a child the composite keeps: it is then measured
+    /// as `&mut` and shown.
+    pub fn with_changes<D: Component>(&self, child: D) -> D {
+        crate::contract::changed(child, self.scope)
     }
 
     /// Measures a container child with its body under `key`, through the measure memo, as a leaf child is measured.
-    pub fn container<D: crate::contract::ShowContainer, R>(
+    pub fn container<D: crate::contract::ShowContainer, How, R>(
         &self,
         key: impl Hash + Debug,
-        container: &mut D,
+        container: impl Measured<D, How>,
         body: &mut dyn FnMut(&mut Ui, &mut crate::contract::BodyCx<'_>) -> R,
         proposal: Proposal,
     ) -> Vec2 {
         // The id and env are the ones `PaintUi::container` shows the container under, so the measure memo keys the
         // measurement where the shown run reads it.
         let id = self.id.with(key);
-        crate::contract::run::measure_container(container, self.ui, proposal, body, Some(id), Some(&self.under()))
+        container.measured(self.scope, |container| {
+            crate::contract::run::measure_container(container, self.ui, proposal, body, Some(id), Some(&self.under()))
+        })
     }
 
     /// Measures a child as `PaintUi::labelled` will show it with `side`: under the inside label `side` gives it
     /// (`FieldLayout::Inside`), and otherwise as `child` does. The label's own room is the composite's to add.
-    pub fn labelled<D: Show>(&self, key: impl Hash + Debug, side: &crate::contract::SideLabel, child: &mut D, proposal: Proposal) -> Vec2 {
+    pub fn labelled<D: Show, How>(
+        &self,
+        key: impl Hash + Debug,
+        side: &crate::contract::SideLabel,
+        child: impl Measured<D, How>,
+        proposal: Proposal,
+    ) -> Vec2 {
         let id = self.id.with(key);
         let mut under = self.under();
         under.inside = crate::contract::label::inside(self.env, side, under.enabled);
-        crate::contract::measure_under(child, self.ui, Some(id), proposal, Some(&under))
+        child.measured(self.scope, |child| crate::contract::measure_under(child, self.ui, Some(id), proposal, Some(&under)))
     }
 
     /// The width the label `label` with `side` takes beside a child that `PaintUi::labelled_in_column` shows (`lead`

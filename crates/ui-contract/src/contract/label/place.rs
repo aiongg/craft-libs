@@ -402,7 +402,7 @@ pub(crate) fn control_after(ui: &mut Ui, env: &Env, input: &LabelIn<'_>) -> Plac
     }
     let reset = scope::last_reset(&ctx, input.scope);
     let slot = reset_slot(env, input.side, reset.is_some());
-    let mut leaf = LabelLeaf::new(input.side.kind.shown(input.text).clone(), slot);
+    let mut leaf = crate::contract::changed(LabelLeaf::new(input.side.kind.shown(input.text).clone(), slot), env);
     leaf.resettable = reset.is_some();
     leaf.after = input.side.layout == FieldLayout::After;
     leaf.trailing = input.trailing;

@@ -11,8 +11,12 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// Runs `body` with the item facts of the item at `at` of a set installed and the id that position gives the item, so
-/// measuring and showing an item see one id and one environment.
-fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body: impl FnOnce(&mut Ui, egui::Id) -> R) -> R {
+/// measuring and showing an item see one id and one environment, which `body` gets.
+fn with_item_facts<R>(
+    ui: &mut Ui,
+    at: crate::runtime::access::SetPosition,
+    body: impl FnOnce(&mut Ui, egui::Id, &crate::runtime::env::Env) -> R,
+) -> R {
     use crate::runtime::env::{Env, ItemFacts};
     // The id comes from the position so two items of one set never share one, and an item keeps its id while its
     // position holds.
@@ -30,18 +34,25 @@ fn with_item_facts<R>(ui: &mut Ui, at: crate::runtime::access::SetPosition, body
         menu_open: false,
         view: egui::Rect::EVERYTHING,
     };
-    let installed = Env::install_for(ui, Env::of(ui).derive_local(|scoped| scoped.item_facts = Some(Arc::new(facts))));
-    let shown = body(ui, id);
+    let env = Env::of(ui).derive_local(|scoped| scoped.item_facts = Some(Arc::new(facts)));
+    let installed = Env::install_for(ui, env.clone());
+    let shown = body(ui, id, &env);
     Env::restore(ui.ctx(), installed);
     shown
 }
 
-/// Measures `item` as the item at `at` of a set, under the id and the item facts [`show_item`] shows it with.
-pub fn measure_item<C>(ui: &mut Ui, item: &mut C, at: crate::runtime::access::SetPosition, proposal: craft_behavior::Proposal) -> Vec2
+/// Measures `item` as the item at `at` of a set, under the id and the item facts [`show_item`] shows it with: one built
+/// for the call by value, one its owner shows later as `&mut` ([`Measured`](super::Measured)).
+pub fn measure_item<C, How>(
+    ui: &mut Ui,
+    item: impl super::Measured<C, How>,
+    at: crate::runtime::access::SetPosition,
+    proposal: craft_behavior::Proposal,
+) -> Vec2
 where
     C: super::Component + super::Props + super::Show,
 {
-    with_item_facts(ui, at, |ui, id| super::run::measure_under(item, ui, Some(id), proposal, None))
+    with_item_facts(ui, at, |ui, id, env| item.measured(env, |item| super::run::measure_under(item, ui, Some(id), proposal, None)))
 }
 
 /// Shows `item` in `rect` as the item at `at` of a set, with the item facts a collection installs.
@@ -49,7 +60,7 @@ pub fn show_item<C>(ui: &mut Ui, rect: Rect, item: C, at: crate::runtime::access
 where
     C: super::Component + super::Props + super::Show,
 {
-    with_item_facts(ui, at, |ui, id| super::Props::id(item, id).show_at(ui, rect))
+    with_item_facts(ui, at, |ui, id, _| super::Props::id(item, id).show_at(ui, rect))
 }
 
 /// Shows `item` in the flow of `ui` as the item at `at` of a set, taking the room the flow gives it.
@@ -57,7 +68,7 @@ pub fn show_item_in_flow<C>(ui: &mut Ui, item: C, at: crate::runtime::access::Se
 where
     C: super::Component + super::Props + super::Show,
 {
-    with_item_facts(ui, at, |ui, id| super::Props::id(item, id).show(ui))
+    with_item_facts(ui, at, |ui, id, _| super::Props::id(item, id).show(ui))
 }
 
 mod drag;
@@ -431,8 +442,9 @@ impl crate::style::StyleCx<'_> {
     /// The size `face` has, measured from the `Ui` the collection hook fills this context from, so a collection's
     /// `item_layout` measures a button's label and icon in the pass it lays out in. Zero in a context no collection
     /// filled, which has nothing to measure in.
-    pub fn face<S: crate::contract::Show>(&self, mut face: S) -> egui::Vec2 {
+    pub fn face<S: crate::contract::Show>(&self, face: S) -> egui::Vec2 {
         let Some(ui) = self.measuring else { return egui::Vec2::ZERO };
+        let mut face = crate::contract::Props::with_changes(face, ui);
         crate::contract::measure_under(&mut face, ui, None, craft_behavior::Proposal::Ideal, None)
     }
 }
