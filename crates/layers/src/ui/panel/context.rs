@@ -1,33 +1,14 @@
-//! What the panel's parts share in one pass: the tree, the settings, the thumbnails and the words.
+//! What the host hands `LayersPanel` for its rows, with the types erased: its trailing component, its change of a row and
+//! its drop payload.
 
 use craft_ui::contract::{DropAt, DropKind, DropPlace, Show};
-use craft_ui::list::{LabelLeast, List, ListRow, ListWords};
-use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
-use egui::Id;
+use craft_ui::list::{LabelLeast, List, ListRow};
 
-use craft_theme::LabelColor;
-
+use super::TrailingFit;
 use super::events::LayerPosition;
-use super::{EyeAlt, LayerRowLook, LayersPanelWords, RenameOn, TrailingFit};
-use crate::ui::options::LayersOptions;
-use crate::ui::thumbs::LayerThumb;
-use crate::ui::tree::{LayerInfo, LayerRowKey, LayerSelection, LayerTree};
+use crate::ui::tree::{LayerInfo, LayerRowKey};
 use std::cell::RefCell;
 use std::marker::PhantomData;
-
-/// The thumbnail cache and the app's source of the rows' pictures.
-pub(super) struct ThumbHost<'a, Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> {
-    pub(super) thumbnails: &'a Thumbnails<LayerThumb<Id>>,
-    pub(super) source: &'a dyn ThumbSource<LayerThumb<Id>>,
-}
-
-impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Clone for ThumbHost<'_, Id> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Id: Clone + Eq + std::hash::Hash + Send + Sync + 'static> Copy for ThumbHost<'_, Id> {}
 
 /// The host's component at the trailing end of each layer row and sub-row (`LayersPanel::trailing`), with its output
 /// handed back.
@@ -61,6 +42,41 @@ impl<Id: Clone + 'static, C: Show, B: Fn(&LayerRowKey<Id>, &LayerInfo) -> Option
     }
 }
 
+/// The row a [`LayersPanel::row`](super::LayersPanel::row) closure gets to change.
+///
+/// `'r` is the row's lifetime and `'a` the panel's: what the app lends the panel (`'a`) may go into the row.
+#[non_exhaustive]
+pub struct LayerRowAt<'k, 'r, 'a, Id> {
+    /// The row: a layer's, or a sub-row of it.
+    pub key: &'k LayerRowKey<Id>,
+    /// What the layer's row shows, as the tree gave it; for a sub-row its layer's.
+    pub info: &'k LayerInfo,
+    /// Makes `'a: 'r` part of the type, so a closure may put `'a` data into an `'r` row.
+    lends: PhantomData<&'r &'a ()>,
+}
+
+/// The app's change of the default row (`LayersPanel::row`), with its type erased. A trait of our own keeps the panel
+/// covariant in its lifetime, which a boxed `Fn` naming that lifetime would not.
+pub(super) trait RowChange<Id> {
+    /// `row`, the default row of `key` whose layer shows `info`, as the app wants it.
+    fn change<'r>(&'r self, key: &LayerRowKey<Id>, info: &LayerInfo, row: ListRow<'r>) -> ListRow<'r>;
+}
+
+/// A [`RowChange`] of the app's closure.
+pub(super) struct RowHook<'a, F> {
+    pub(super) change: F,
+    pub(super) lends: PhantomData<&'a ()>,
+}
+
+impl<'a, Id, F> RowChange<Id> for RowHook<'a, F>
+where
+    F: for<'k, 'r> Fn(LayerRowAt<'k, 'r, 'a, Id>, ListRow<'r>) -> ListRow<'r> + 'a,
+{
+    fn change<'r>(&'r self, key: &LayerRowKey<Id>, info: &LayerInfo, row: ListRow<'r>) -> ListRow<'r> {
+        (self.change)(LayerRowAt { key, info, lends: PhantomData }, row)
+    }
+}
+
 /// Where a drop at a row or gap lands among the layers, when it lands on a place the host may take.
 pub(super) type HostPlace<'l, Id> = dyn Fn(&DropAt<LayerRowKey<Id>>) -> Option<(Id, LayerPosition)> + 'l;
 
@@ -88,47 +104,4 @@ impl<Id, P: Send + Sync + 'static, A: Fn(&P, &Id, LayerPosition) -> bool> HostDr
             move |payload: &P, at: &DropAt<LayerRowKey<Id>>| place(at).is_some_and(|(target, position)| (self.accepts)(payload, &target, position));
         list.takes_drop(DropKind::new(DropPlace::Between, accepting)).takes_drop(DropKind::new(DropPlace::Onto, accepting))
     }
-}
-
-/// The pass's shared state, lent to the row mapping, the drag rules, the footer and the menus.
-pub(super) struct PanelContext<'a, T: LayerTree> {
-    /// The rows' list, which drags name.
-    pub(super) list: Id,
-    /// The hash of the document the panel shows, which the drags it starts carry.
-    pub(super) document: Option<u64>,
-    pub(super) tree: &'a T,
-    pub(super) selection: LayerSelection<T::Id>,
-    pub(super) options: &'a LayersOptions,
-    pub(super) thumbs: Option<ThumbHost<'a, T::Id>>,
-    pub(super) words: &'a LayersPanelWords,
-    pub(super) list_words: &'a ListWords,
-    pub(super) lock_column: bool,
-    /// The app's key that flips the selected layers' eyes.
-    pub(super) visibility_key: Option<craft_keymap::Chord>,
-    /// The host's component at the trailing end of each row.
-    pub(super) trailing: Option<&'a (dyn TrailingCell<T::Id> + 'a)>,
-    /// Whether the host's component drops before the name gets narrower than its least width.
-    pub(super) trailing_fit: TrailingFit,
-    /// Rows of layers with effects show the `fx` badge and the effects disclosure.
-    pub(super) effects_parts: bool,
-    /// What Alt and Alt+Shift on an eye do.
-    pub(super) eye_alt: EyeAlt,
-    /// Where a double click renames a row.
-    pub(super) rename_on: RenameOn,
-    /// The label colours the eye's menu and the row menu's Label Color submenu offer after "None".
-    pub(super) label_colors: &'a [LabelColor],
-    /// The modifiers held this pass: the thumbnails' load cursor follows them.
-    pub(super) held: craft_keymap::Mods,
-    /// How the rows are drawn.
-    pub(super) look: LayerRowLook,
-    /// The host's tint of the hovered and highlighted row; `None` keeps the theme's hover fill.
-    pub(super) hover_tint: Option<craft_ui::style::DataColor>,
-    /// The host's tint over the selected rows' fill; `None` keeps the theme's selection fill.
-    pub(super) selected_tint: Option<craft_ui::style::DataColor>,
-    /// Delete and Backspace in the rows are reported.
-    pub(super) deletable: bool,
-    /// The rows take keyboard focus from a pointer press.
-    pub(super) focus_rows_on_press: bool,
-    /// The host's payload type the rows take from outside.
-    pub(super) drops: Option<&'a (dyn HostDrops<T::Id> + 'a)>,
 }

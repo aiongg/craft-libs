@@ -657,6 +657,8 @@ pub struct ListRow<'a> {
     /// The first thumbnail's painter that also takes the row's icon ink ([`thumb_inked`](Self::thumb_inked)).
     pub(super) first_inked: Option<InkedThumbPaint<'a>>,
     pub(super) extras: Vec<Thumb<'a>>,
+    /// What paints over the thumbnails' pictures (`thumb_over`), in the order added.
+    pub(super) thumb_overs: Vec<(ThumbTarget, ThumbPaint<'a>)>,
     /// The thumbnails the row's editing is aimed at: one target, or several together (`[ThumbTarget; N]`), framed
     /// whether or not the row is selected, as `thumb_target_look` says.
     #[prop(into, name = "thumb_target")]
@@ -850,6 +852,7 @@ impl<'a> ListRow<'a> {
             first: None,
             first_inked: None,
             extras: Vec::new(),
+            thumb_overs: Vec::new(),
             targets: ThumbTargets::default(),
             thumb_outlines: Vec::new(),
             thumb_names: Vec::new(),
@@ -1154,6 +1157,28 @@ impl<'a> ListRow<'a> {
         if let Some(thumb) = self.extras.last_mut() {
             thumb.link = Some((linked, name.into()));
         }
+        self
+    }
+
+    /// Leaves out the link glyph before the thumbnail `target`, with its slot and its click: a caller that gets a row
+    /// built elsewhere takes off a [`thumb_link`](Self::thumb_link) it has no use for. Does nothing for the first
+    /// thumbnail, which has none, and for a thumbnail the row does not have.
+    #[must_use]
+    pub fn without_thumb_link(mut self, target: ThumbTarget) -> Self {
+        if let ThumbTarget::Extra(at) = target
+            && let Some(thumb) = self.extras.get_mut(at)
+        {
+            thumb.link = None;
+        }
+        self
+    }
+
+    /// Paints `paint` over the picture of the thumbnail `target`, in the same rect and under its frame: a mark or a
+    /// badge on a row whose pictures are painted elsewhere. Several paint in the order added. The thumbnail keeps its
+    /// size, name, clicks and drag. Does nothing for a thumbnail the row does not have, and in a row that shows none.
+    #[must_use]
+    pub fn thumb_over(mut self, target: ThumbTarget, paint: impl FnOnce(&ContentPainterCx, Rect) + 'a) -> Self {
+        self.thumb_overs.push((target, Box::new(paint)));
         self
     }
 

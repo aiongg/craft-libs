@@ -8,6 +8,7 @@ use craft_behavior::{EditEvent, SelectionChange};
 use craft_keymap::Mods;
 use craft_theme::LabelColor;
 use craft_ui::contract::{DropPayload, OpenChange};
+use craft_ui::list::TrailingPart;
 
 use super::footer::{LayersFooterAction, LayersFooterButton};
 use crate::ui::filter::LayerFilter;
@@ -160,6 +161,20 @@ pub enum LayersEvent<K> {
         /// The host's command.
         command: String,
     },
+    /// A click on a trailing part the app added to a row itself ([`LayersPanel::row`](super::LayersPanel::row)), under
+    /// a number from [`FIRST_APP_PART`](crate::ui::experimental::FIRST_APP_PART) up. Experimental: it may change in any
+    /// release.
+    #[non_exhaustive]
+    RowPart {
+        /// The row.
+        row: LayerRowKey<K>,
+        /// The part, as the app added it.
+        part: TrailingPart,
+        /// The modifiers held.
+        mods: Mods,
+        /// The press count: 2 for the second click of a double click.
+        clicks: u32,
+    },
     /// A claimed press on a cell of the eye or lock column ([`LayersPanel::row_look`](super::LayersPanel::row_look)),
     /// with no `Toggle`: the app applies its own rule on the modifiers (Cmd on an eye is Outline, Cmd+Alt Outline
     /// Others, Alt on a lock Lock Others).
@@ -242,6 +257,11 @@ impl<K> LayersEvent<K> {
     /// A host payload released `position` of the layer `target`; `copy` when the operation is Copy.
     pub fn host_drop(payload: DropPayload, target: K, position: LayerPosition, copy: bool) -> Self {
         Self::HostDrop { payload, target, position, copy }
+    }
+
+    /// A click on the app's own trailing part `part` of `row`.
+    pub fn row_part(row: LayerRowKey<K>, part: TrailingPart, mods: Mods, clicks: u32) -> Self {
+        Self::RowPart { row, part, mods, clicks }
     }
 
     /// A claimed press on `column` of `row`, with the modifiers held.

@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use super::super::context::PanelContext;
+use super::super::Groups;
 use super::super::events::LayerColumn;
+use super::super::parts::{LayerListMemory, LayerParts};
 use super::super::row::{EYE, LOCK};
-use super::super::{EyeAlt, Groups, LayerRowLook, Session};
 use crate::ui::filter::LayerFilter;
 use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, SubRowGroup, sub_row_of};
 
@@ -26,8 +26,8 @@ pub(in crate::ui::panel) struct DisplayRow<Id> {
     /// For a sub-row, the indent steps of its eye: one past its layer's for the header, two for an item, as Photoshop
     /// nests them under the layer's thumbnail; one for an item of a group with no header.
     sub_steps: Option<usize>,
-    pub(super) has_children: bool,
-    pub(super) open: bool,
+    pub(in crate::ui::panel) has_children: bool,
+    pub(in crate::ui::panel) open: bool,
 }
 
 /// What the display order derives from: the tree's tracked source, its [order revision](LayerTree::order_revision),
@@ -85,15 +85,41 @@ impl<Id: Clone + Eq + Hash> RowsModel<Id> {
     }
 }
 
-/// The rows of the tree as the list shows them: layers, and under each layer the rows of its open sub-row groups.
-pub(in crate::ui::panel) struct LayerRows<'t, T: LayerTree> {
+/// The rows of a [`LayerTree`] as the list shows them: the layers a filter lists, and under each layer the rows of its open
+/// sub-row groups. It is what [`LayerParts::list`](crate::ui::experimental::LayerParts::list) shows.
+///
+/// The order is kept across passes: it is walked again only when the tree's tracked revision (or the
+/// [`order_revision`](LayerTree::order_revision) the app gives) or the filter changed.
+///
+/// Experimental: it may change in any release.
+pub struct LayerRows<'t, T: LayerTree> {
     tree: &'t T,
     model: Arc<RowsModel<T::Id>>,
 }
 
 impl<'t, T: LayerTree> LayerRows<'t, T> {
-    /// The rows for `filter` and `opened`, derived by the body `cx` from the tracked `tree`.
-    pub(in crate::ui::panel) fn new(cx: &BodyCx<'_>, tree: &'t Tracked<T>, filter: &LayerFilter, opened: &[T::Id]) -> Self {
+    /// The rows of the tracked `tree` that `filter` lists, derived by the body `cx`.
+    pub fn new(cx: &BodyCx<'_>, tree: &'t Tracked<T>, filter: &LayerFilter) -> Self {
+        Self::with_opened(cx, tree, filter, &[])
+    }
+
+    /// Whether the filter left a layer out.
+    pub fn filtered(&self) -> bool {
+        self.model.filtered
+    }
+
+    /// Whether the filter left out every layer: the tree has layers and no row shows.
+    pub fn no_matches(&self) -> bool {
+        self.model.filtered && self.model.rows.is_empty()
+    }
+
+    /// The keys of the rows in display order.
+    pub fn keys(&self) -> &[LayerRowKey<T::Id>] {
+        &self.model.keys
+    }
+
+    /// [`new`](Self::new) with the groups in `opened` shown open besides the tree's own.
+    pub(in crate::ui::panel) fn with_opened(cx: &BodyCx<'_>, tree: &'t Tracked<T>, filter: &LayerFilter, opened: &[T::Id]) -> Self {
         let order = tree.order_revision();
         let tracked = (order.is_none() || filter.active()).then(|| tree.revision());
         let key = RowsKey { source: tree.source(), order, tree: tracked, filter, opened };
@@ -107,17 +133,9 @@ impl<'t, T: LayerTree> LayerRows<'t, T> {
         &self.model.rows
     }
 
-    pub(in crate::ui::panel) fn filtered(&self) -> bool {
-        self.model.filtered
-    }
-
     /// Whether the rows' depths no longer tell which layer holds each ([`RowsModel`]).
     pub(in crate::ui::panel) fn flattened(&self) -> bool {
         self.model.flattened
-    }
-
-    pub(in crate::ui::panel) fn keys(&self) -> &[LayerRowKey<T::Id>] {
-        &self.model.keys
     }
 }
 
@@ -153,9 +171,9 @@ impl<T: LayerTree> DisplayOrder<LayerRowKey<T::Id>> for LayerRows<'_, T> {
         self.model.rows[at].open
     }
 
-    /// Effects and Smart Filter rows are parts of the layer above them, not layers in it.
+    /// Effects and Smart Filter rows and the app's own are parts of the layer above them, not layers in it.
     fn is_part(&self, at: usize) -> bool {
-        matches!(self.model.rows[at].key, LayerRowKey::Effects(..) | LayerRowKey::Filters(..))
+        matches!(self.model.rows[at].key, LayerRowKey::Effects(..) | LayerRowKey::Filters(..) | LayerRowKey::App(..))
     }
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
@@ -276,11 +294,12 @@ fn push_level<T: LayerTree>(walk: &mut Walk<'_, T>, children: Vec<T::Id>, level:
     }
 }
 
-/// The open groups of `id`'s sub-rows, Smart Filters, effects, then the mask's effects: a group's header one indent
+/// The open groups of `id`'s sub-rows, Smart Filters, effects, the mask's effects, then the app's own: a group's header one indent
 /// step past its layer's eye and its items one further, or its items at the header's step when it has no header.
 fn push_sub_rows<T: LayerTree>(tree: &T, id: &T::Id, level: Level, steps: usize, out: &mut Vec<DisplayRow<T::Id>>) {
     let row = |key, at: usize| DisplayRow { sub_steps: Some(steps + at), ..leaf(key, level) };
-    for group in [SubRowGroup::SmartFilters, SubRowGroup::Effects, SubRowGroup::MaskEffects] {
+    let own = [SubRowGroup::SmartFilters, SubRowGroup::Effects, SubRowGroup::MaskEffects];
+    for group in own.into_iter().chain(tree.app_groups(id).into_iter().map(SubRowGroup::App)) {
         if !tree.sub_rows_open(id, group) {
             continue;
         }
@@ -334,7 +353,7 @@ pub(in crate::ui::panel) fn reveal_plan<T: LayerTree>(tree: &T, named: Option<(T
 /// The tree's selection as the list holds it: the selected layers and the sub-row selected on its own, that row or
 /// else the active layer as the lead, and the anchor the last pick left while the selection is still what that pick
 /// produced.
-pub(super) fn list_selection<T: LayerTree>(cx: &PanelContext<'_, T>, session: &Session<T::Id>) -> Selection<LayerRowKey<T::Id>> {
+pub(in crate::ui::panel) fn list_selection<T: LayerTree>(cx: &LayerParts<'_, T>, session: &LayerListMemory<T::Id>) -> Selection<LayerRowKey<T::Id>> {
     let mut items: Vec<LayerRowKey<T::Id>> = cx.selection.layers.iter().cloned().map(LayerRowKey::Layer).collect();
     items.extend(cx.selection.sub_row.clone());
     let lead = cx.selection.sub_row.clone().or_else(|| cx.selection.active.clone().map(LayerRowKey::Layer));
@@ -370,22 +389,28 @@ pub(in crate::ui::panel) struct ToggleSweeps {
     lock: SweepApply,
 }
 
+/// The modifiers whose presses on a cell of the eye or lock column are the app's, by column.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::ui::panel) struct Claims {
+    eye: Vec<Mods>,
+    lock: Vec<Mods>,
+}
+
+impl Claims {
+    /// Adds `mods` to the claims of `column`.
+    pub(in crate::ui::panel) fn add(&mut self, column: LayerColumn, mods: Mods) {
+        if column == LayerColumn::Visibility { self.eye.push(mods) } else { self.lock.push(mods) }
+    }
+}
+
 impl ToggleSweeps {
-    /// The readers for `look` and `eye_alt`. The eye shows only the pressed layer on Alt; the lock column ignores Alt.
-    /// Under `ColorBar` the eye claims Cmd and Cmd+Alt and the lock claims Alt, for the host's Outline, Outline Others
-    /// and Lock Others. With [`EyeAlt::Host`] the eye claims Alt and Alt+Shift as well, for the host's own rule.
-    pub(in crate::ui::panel) fn for_look(look: LayerRowLook, eye_alt: EyeAlt) -> Self {
-        let mut sweeps = match look {
-            LayerRowLook::EyeLabel => ToggleSweeps { eye: SweepApply::show_only(), lock: SweepApply::new() },
-            LayerRowLook::ColorBar => ToggleSweeps {
-                eye: SweepApply::show_only().claims(Mods::CMD).claims(Mods { cmd: true, alt: true, ..Mods::NONE }),
-                lock: SweepApply::new().claims(Mods::ALT),
-            },
-        };
-        if eye_alt == EyeAlt::Host {
-            sweeps.eye = sweeps.eye.claims(Mods::ALT).claims(Mods { alt: true, shift: true, ..Mods::NONE });
+    /// The readers with `claims`. The eye shows only the pressed layer on Alt, unless Alt is claimed; the lock column
+    /// ignores Alt.
+    pub(in crate::ui::panel) fn claiming(claims: &Claims) -> Self {
+        ToggleSweeps {
+            eye: claims.eye.iter().fold(SweepApply::show_only(), |sweep, &mods| sweep.claims(mods)),
+            lock: claims.lock.iter().fold(SweepApply::new(), |sweep, &mods| sweep.claims(mods)),
         }
-        sweeps
     }
 
     /// The sweep reader of `column`.

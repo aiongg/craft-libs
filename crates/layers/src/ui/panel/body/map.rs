@@ -8,13 +8,12 @@ use craft_ui::runtime::env::Label;
 use egui::{Rect, Ui};
 use std::sync::Arc;
 
-use super::super::Session;
-use super::super::context::PanelContext;
 use super::super::drag::{LayersDrag, drop_event, host_drop_place, part_drop_event, reorderable};
 use super::super::events::{ActivateOn, LayerColumn, LayerSelect, LayerToggle, LayersEvent, MenuTarget};
 use super::super::menu::{MenuAt, OpenMenu, shared_label};
+use super::super::parts::{LayerListMemory, LayerParts};
 use super::super::row::{EYE, FX_BADGE, FX_PART, LOCK_PART, NAME, OPTIONS_PART, REMOVE_PART};
-use super::rows::{ToggleSweeps, thumb_click_replaces_select, thumb_part};
+use super::rows::{LayerRows, ToggleSweeps, thumb_click_replaces_select, thumb_part};
 use crate::ui::sweep::{SweepOut, sweep_events};
 use crate::ui::tree::{LayerPart, LayerRowKey, LayerTree, SubRowGroup, sub_row_of};
 
@@ -22,20 +21,17 @@ use crate::ui::tree::{LayerPart, LayerRowKey, LayerTree, SubRowGroup, sub_row_of
 /// thumbnail's rect in the rows' layer space.
 type ThumbHit<K> = (LayerRowKey<K>, ThumbTarget, Mods, u32, Rect);
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn map_events<T: LayerTree>(
-    cx: &PanelContext<'_, T>,
-    order: &[LayerRowKey<T::Id>],
-    parent_of: &dyn Fn(&T::Id) -> Option<T::Id>,
-    relaxed: bool,
-    filtered: bool,
-    lock_name: &Label,
-    session: &mut Session<T::Id>,
+pub(in crate::ui::panel) fn map_events<T: LayerTree>(
+    cx: &LayerParts<'_, T>,
+    rows: &LayerRows<'_, T>,
+    session: &mut LayerListMemory<T::Id>,
     list: Vec<CollectionEvent<LayerRowKey<T::Id>, RowEvent>>,
     primary_click: bool,
     events: &mut Vec<LayersEvent<T::Id>>,
 ) {
     let tree = cx.tree;
+    let (order, relaxed, filtered) = (rows.keys(), rows.flattened(), rows.filtered());
+    let parent_of = |id: &T::Id| tree.parent(id);
     let clicks: Vec<ThumbHit<T::Id>> = list
         .iter()
         .filter_map(|event| match event {
@@ -144,18 +140,18 @@ pub(super) fn map_events<T: LayerTree>(
             CollectionEvent::EmptyContextMenu { at, .. } => {
                 session.menu = Some(OpenMenu::Row { target: MenuTarget::new(None), at: MenuAt::Point(at) });
             }
-            CollectionEvent::Reorder(edit) => events.extend(drop_event(edit, order, parent_of, &reorderable(tree), relaxed)),
+            CollectionEvent::Reorder(edit) => events.extend(drop_event(edit, order, &parent_of, &reorderable(tree), relaxed)),
             CollectionEvent::Dropped { at, op, payload, .. } => match payload.get::<LayersDrag<T::Id>>() {
                 Some(drag) => events.extend(part_drop_event(cx.list, drag, &at, op, Arc::from(cx.words.list.as_str()))),
                 // Only the host's payload type is taken besides the panel's own drag.
                 None => {
-                    if let Some((target, position)) = host_drop_place(order, parent_of, filtered, &at) {
+                    if let Some((target, position)) = host_drop_place(order, &parent_of, filtered, &at) {
                         events.push(LayersEvent::host_drop(payload, target, position, op == DropOperation::Copy));
                     }
                 }
             },
             CollectionEvent::Delete(keys) => events.push(LayersEvent::Delete(keys)),
-            CollectionEvent::Toggle(edit) => toggle_events(edit, session.sweeps_for(cx.look, cx.eye_alt), &mut toggle_label, events),
+            CollectionEvent::Toggle(edit) => toggle_events(edit, session.sweeps_for(&cx.claims), &mut toggle_label, events),
             CollectionEvent::Rename(EditEvent::Commit { after, .. } | EditEvent::Set { after, .. }) => {
                 let current = match &after.key {
                     LayerRowKey::Layer(id) => Some(tree.info(id).name),
@@ -176,7 +172,7 @@ pub(super) fn map_events<T: LayerTree>(
                 }
             }
             CollectionEvent::Item(row, RowEvent::Trailing { part, mods, clicks, source, .. }) => {
-                events.extend(trailing_event(tree, lock_name, row, part, mods, clicks, source));
+                events.extend(trailing_event(tree, &cx.words.unlock_layer, row, part, mods, clicks, source));
             }
             _ => {}
         }
@@ -213,7 +209,9 @@ fn trailing_event<T: LayerTree>(
         }
         // A sub-row's remove part deletes that row, whether or not Delete is on for the rows.
         part if part == craft_ui::list::TrailingPart::new(REMOVE_PART) => Some(LayersEvent::Delete(vec![row])),
-        _ => None,
+        // The other clicks on the panel's own parts, and on the row's menu button, report nothing.
+        part if part == TrailingPart::MENU || [OPTIONS_PART, FX_BADGE].map(TrailingPart::new).contains(&part) => None,
+        part => Some(LayersEvent::row_part(row, part, mods, clicks)),
     }
 }
 
@@ -221,7 +219,7 @@ fn trailing_event<T: LayerTree>(
 /// already took, and `activated` the rows the list activated.
 fn thumb_clicks<T: LayerTree>(
     tree: &T,
-    session: &mut Session<T::Id>,
+    session: &mut LayerListMemory<T::Id>,
     clicks: &[ThumbHit<T::Id>],
     used: &[bool],
     activated: &[LayerRowKey<T::Id>],

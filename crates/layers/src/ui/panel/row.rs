@@ -20,18 +20,18 @@ use egui::emath::GuiRounding as _;
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
 
 use super::body::thumb_click_replaces_select;
-use super::context::{PanelContext, ThumbHost};
 use super::drag::LayersDrag;
+use super::parts::{LayerParts, ThumbHost};
 use super::{LayerRowLook, LayersPanelWords};
 use crate::ui::thumbs::{LayerThumb, ThumbContents};
 use crate::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerRowKey, LayerTree, LayerView, MaskInfo, SubRowGroup, ThumbBadge, sub_row_of};
 
 /// The eye column.
-pub(super) const EYE: ColumnKey = ColumnKey::new("eye");
+pub const EYE: ColumnKey = ColumnKey::new("eye");
 /// The lock column.
-pub(super) const LOCK: ColumnKey = ColumnKey::new("lock");
+pub const LOCK: ColumnKey = ColumnKey::new("lock");
 /// The column that holds the thumbnails, the name and the indicators: the rest of the row after the toggle columns.
-pub(super) const NAME: ColumnKey = ColumnKey::new("name");
+pub const NAME: ColumnKey = ColumnKey::new("name");
 
 /// The trailing lock indicator.
 pub(super) const LOCK_PART: u16 = 0;
@@ -105,13 +105,15 @@ pub(super) fn named(pattern: &Label, row: &str) -> Label {
     Label::from(craft_i18n::fmt(pattern.as_str(), &[("row", row)]))
 }
 
-pub(super) fn build_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, key: &LayerRowKey<T::Id>) -> ListRow<'r> {
+/// The row of `key`, with what its layer shows; `None` for a key that is no row of the tree.
+pub(super) fn build_row<'r, T: LayerTree>(cx: &'r LayerParts<'_, T>, key: &LayerRowKey<T::Id>) -> (ListRow<'r>, Option<LayerInfo>) {
     match key {
         LayerRowKey::Layer(id) => layer_row(cx, id),
         LayerRowKey::Effects(id, index) => sub_row(cx, id, SubRowGroup::Effects, *index),
         LayerRowKey::Filters(id, index) => sub_row(cx, id, SubRowGroup::SmartFilters, *index),
         LayerRowKey::MaskEffects(id, index) => sub_row(cx, id, SubRowGroup::MaskEffects, *index),
-        LayerRowKey::Mask(id, _) => ListRow::new(cx.tree.info(id).name).layer(true),
+        LayerRowKey::App(id, group, index) => sub_row(cx, id, SubRowGroup::App(*group), *index),
+        LayerRowKey::Mask(id, _) => (ListRow::new(cx.tree.info(id).name).layer(true), None),
     }
 }
 
@@ -199,6 +201,8 @@ fn sub_row_description(words: &LayersPanelWords, group: SubRowGroup, layer_name:
         SubRowGroup::SmartFilters => &words.smart_filter_of,
         // A mask's effect is an effect of the layer it masks.
         SubRowGroup::MaskEffects => &words.effect_of,
+        // What the app's own rows are is the app's to say (`ListRow::description`); the panel names their layer.
+        SubRowGroup::App(_) => return layer_name.to_owned(),
     };
     craft_i18n::fmt(pattern.as_str(), &[("layer", layer_name)])
 }
@@ -392,8 +396,8 @@ fn paint_mask_marks(painter: &ContentPainterCx<'_>, rect: Rect, mask: &MaskInfo,
 /// `row` with the layer's eye cell, its icon by the layer's view and filled with its label colour unless the row shows
 /// a colour bar (`bar`) and in the warning tone while the layer is soloed, then its lock cell when the panel shows the
 /// lock column.
-fn with_toggles<'r, T: LayerTree>(cx: &PanelContext<'_, T>, info: &LayerInfo, row: ListRow<'r>, bar: bool) -> ListRow<'r> {
-    let words = cx.words;
+fn with_toggles<'r, T: LayerTree>(cx: &LayerParts<'_, T>, info: &LayerInfo, row: ListRow<'r>, bar: bool) -> ListRow<'r> {
+    let words: &LayersPanelWords = &cx.words;
     let on = match info.view {
         LayerView::Preview => "eye",
         LayerView::Outline => "eye_outline",
@@ -492,9 +496,9 @@ fn with_marks<'r>(mut row: ListRow<'r>, info: &LayerInfo, hovered: bool, bar: bo
     row
 }
 
-fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListRow<'r> {
+fn layer_row<'r, T: LayerTree>(cx: &'r LayerParts<'_, T>, id: &T::Id) -> (ListRow<'r>, Option<LayerInfo>) {
     let info = cx.tree.info(id);
-    let words = cx.words;
+    let words: &LayersPanelWords = &cx.words;
     let size = cx.options.thumbnail_size;
     let contents = cx.options.thumbnail_contents;
     let active = cx.selection.active.as_ref() == Some(id);
@@ -656,17 +660,14 @@ fn layer_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id) -> ListR
         row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
     }
     let description = row_description(words, &info, active.then_some(cx.selection.target));
-    if let Some(cell) = cx.trailing {
-        row = cell.add(row, &LayerRowKey::Layer(id.clone()), &info, cx.trailing_fit);
-    }
-    row.description(description)
+    (row.description(description), Some(info))
 }
 
-fn sub_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id, group: SubRowGroup, index: Option<usize>) -> ListRow<'r> {
+fn sub_row<'r, T: LayerTree>(cx: &'r LayerParts<'_, T>, id: &T::Id, group: SubRowGroup, index: Option<usize>) -> (ListRow<'r>, Option<LayerInfo>) {
     let key = LayerRowKey::of_sub_row(id.clone(), group, index);
     // A header-less group has no header row; the display order lists none, so a stale key builds an empty row.
-    let Some(sub) = sub_row_of(cx.tree, &key) else { return ListRow::new("").layer(true) };
-    let words = cx.words;
+    let Some(sub) = sub_row_of(cx.tree, &key) else { return (ListRow::new("").layer(true), None) };
+    let words: &LayersPanelWords = &cx.words;
     let info = cx.tree.info(id);
     let mut row = ListRow::new(sub.label.clone()).layer(true).description(sub_row_description(words, group, &info.name));
     if !sub.on {
@@ -708,8 +709,5 @@ fn sub_row<'r, T: LayerTree>(cx: &'r PanelContext<'r, T>, id: &T::Id, group: Sub
         let face = TrailingFace::Icon(IconSpec::svg(IconId::new("close")));
         row = row.trailing_part(TrailingPart::new(REMOVE_PART), face, named(&words.remove_row, &sub.label));
     }
-    if let Some(cell) = cx.trailing {
-        row = cell.add(row, &key, &info, cx.trailing_fit);
-    }
-    row
+    (row, Some(info))
 }

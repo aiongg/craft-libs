@@ -191,10 +191,16 @@ impl ListRow<'_> {
             }
             None => self.first.take(),
         };
+        let mut overs = std::mem::take(&mut self.thumb_overs);
         let mut paints = first.into_iter().map(Some).chain(self.extras.iter_mut().map(|extra| extra.paint.take()));
         for (at, thumb) in rects.iter().enumerate() {
             if let Some(Some(paint)) = paints.next() {
                 let _ = ui.child(("thumb", at), thumb.shrink(frame), RowThumb::new(paint));
+            }
+            let here;
+            (here, overs) = overs.into_iter().partition::<Vec<_>, _>(|(target, _)| *target == target_at(at));
+            for (nth, (_, paint)) in here.into_iter().enumerate() {
+                let _ = ui.child(("thumb-over", at, nth), thumb.shrink(frame), RowThumb::new(paint));
             }
             // The frame is the slot's square edge, and the picture fills the slot inside it.
             if at > 0 || first_framed.get() {

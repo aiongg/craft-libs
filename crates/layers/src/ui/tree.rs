@@ -93,6 +93,15 @@ pub trait LayerTree: PlainData {
     /// The sub-rows of `group` of a layer (effects, Smart Filters, mask effects); `None` when it has none of that group.
     fn sub_rows(&self, id: &Self::Id, group: SubRowGroup) -> Option<SubRows>;
 
+    /// The numbers of the app's own sub-row groups of a layer, listed after the panel's in this order. The panel asks
+    /// [`sub_rows_open`](Self::sub_rows_open) and [`sub_rows`](Self::sub_rows) about each as [`SubRowGroup::App`]. The
+    /// default is none. The answer is part of the display order, so a change of it changes
+    /// [`order_revision`](Self::order_revision). Experimental: it may change in any release.
+    fn app_groups(&self, id: &Self::Id) -> Vec<u16> {
+        let _ = id;
+        Vec::new()
+    }
+
     /// The active layer's properties for the blend, opacity, lock and fill rows; `None` with no
     /// active layer (the rows grey out at Normal, 100 % and unlocked).
     fn properties(&self) -> Option<LayerProperties>;
@@ -624,6 +633,9 @@ pub enum LayerRowKey<Id> {
     Mask(Id, LayerPart),
     /// A row of the mask-effects group of a layer: `None` is the header row, `Some(i)` the `i`-th item.
     MaskEffects(Id, Option<usize>),
+    /// A row of the app's own group ([`SubRowGroup::App`], with its number): `None` is the header row, `Some(i)` the
+    /// `i`-th item. Experimental: it may change in any release.
+    App(Id, u16, Option<usize>),
 }
 
 impl<Id> LayerRowKey<Id> {
@@ -634,7 +646,8 @@ impl<Id> LayerRowKey<Id> {
             | LayerRowKey::Effects(id, _)
             | LayerRowKey::Filters(id, _)
             | LayerRowKey::Mask(id, _)
-            | LayerRowKey::MaskEffects(id, _) => id,
+            | LayerRowKey::MaskEffects(id, _)
+            | LayerRowKey::App(id, ..) => id,
         }
     }
 
@@ -649,6 +662,7 @@ impl<Id> LayerRowKey<Id> {
             LayerRowKey::Effects(_, index) => Some((SubRowGroup::Effects, *index)),
             LayerRowKey::Filters(_, index) => Some((SubRowGroup::SmartFilters, *index)),
             LayerRowKey::MaskEffects(_, index) => Some((SubRowGroup::MaskEffects, *index)),
+            LayerRowKey::App(_, group, index) => Some((SubRowGroup::App(*group), *index)),
             LayerRowKey::Layer(_) | LayerRowKey::Mask(..) => None,
         }
     }
@@ -659,6 +673,7 @@ impl<Id> LayerRowKey<Id> {
             SubRowGroup::Effects => LayerRowKey::Effects(layer, index),
             SubRowGroup::SmartFilters => LayerRowKey::Filters(layer, index),
             SubRowGroup::MaskEffects => LayerRowKey::MaskEffects(layer, index),
+            SubRowGroup::App(group) => LayerRowKey::App(layer, group, index),
         }
     }
 }
@@ -684,6 +699,9 @@ pub enum SubRowGroup {
     SmartFilters,
     /// The mask's effects, listed after `Effects`.
     MaskEffects,
+    /// A group of the app's own, by a number the app picks ([`LayerTree::app_groups`]). Experimental: it may change in
+    /// any release.
+    App(u16),
 }
 
 /// The sub-rows of one group of a layer: a header row (or none), then the items, top first.

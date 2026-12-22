@@ -4,14 +4,15 @@
 //! the order they happened; the app applies them with its own commands and undo (owner
 //! question 1). It holds no document and no selection of its own.
 
-mod body;
-mod context;
+pub(super) mod body;
+pub(super) mod context;
 mod drag;
 mod events;
 mod filter_rule;
 mod footer;
 mod menu;
-mod row;
+pub(super) mod parts;
+pub(super) mod row;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
 
@@ -34,17 +35,19 @@ use craft_ui::contract::{
     Bind, CommandSet as _, Commands as _, Entry, MemoProps, MemoView, NoValue, Outbox, Outcome, Show, ShowContainer as _, Tracked,
 };
 use craft_ui::layout_components::Stack;
-use craft_ui::list::ListWords;
+use craft_ui::list::ListRow;
 use craft_ui::menu::MenuRow;
 use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 use craft_ui::runtime::env::{Env, Label, with_env};
 use craft_ui::runtime::memory::Remember as _;
 use egui::{Rect, Response, Ui};
 
-use body::{LayerRows, ToggleSweeps, commit_typed_rename, reveal_plan, show_body, start_rename};
-use context::{HostCell, HostDrop, HostDrops, PanelContext, ThumbHost, TrailingCell};
+use body::{BodyOptions, LayerRows, commit_typed_rename, reveal_plan, show_body, start_rename};
+use context::{HostCell, HostDrop, HostDrops, LayerRowAt, RowChange, RowHook, TrailingCell};
+use craft_keymap::Mods;
 use footer::{FooterProps, show_footer};
-use menu::{OpenMenu, RowMenu, show_row_menus};
+use menu::{RowMenu, show_row_menus};
+use parts::{LayerListMemory, LayerParts, ThumbHost};
 use std::marker::PhantomData;
 
 use super::filter::{FilterBy, LayerFilter, LayerFilterBar, LayerFilterWords};
@@ -130,47 +133,17 @@ craft_ui::words! {
 /// What the panel keeps between passes, in its root slot.
 #[derive(Clone)]
 pub(super) struct Session<Id> {
-    /// The selection anchor the list left, with the layers of the pick that left it.
-    anchor: Option<LayerRowKey<Id>>,
-    produced: Vec<Id>,
-    /// The menu the last context request chose.
-    menu: Option<OpenMenu<Id>>,
-    /// The eye or lock sweep in progress, with the look and the eye's Alt rule its claims were made for.
-    sweeps: Option<((LayerRowLook, EyeAlt), ToggleSweeps)>,
+    /// What the rows keep.
+    list: LayerListMemory<Id>,
     /// The filter the panel keeps when the app gives none.
     filter: LayerFilter,
     /// Whether the previous rows pass had no matches, even while its search was unfocused.
     no_matches: bool,
-    /// The layer of each row shown, at its visible rect, in the last pass of the panel's own mask thumbnail drag.
-    mask_rows: Vec<(Id, egui::Rect)>,
-    /// Whether the pointer was in the window in the previous pass of that drag.
-    mask_pointer_in: bool,
 }
 
 impl<Id> Default for Session<Id> {
     fn default() -> Self {
-        Session {
-            anchor: None,
-            produced: Vec::new(),
-            menu: None,
-            sweeps: None,
-            filter: LayerFilter::default(),
-            no_matches: false,
-            mask_rows: Vec::new(),
-            mask_pointer_in: false,
-        }
-    }
-}
-
-impl<Id> Session<Id> {
-    /// The sweep readers for `look` and `eye_alt`. Their claims are added when the readers are made, so an app that
-    /// changes either option starts new ones.
-    fn sweeps_for(&mut self, look: LayerRowLook, eye_alt: EyeAlt) -> &mut ToggleSweeps {
-        let options = (look, eye_alt);
-        if self.sweeps.as_ref().is_some_and(|(held, _)| *held != options) {
-            self.sweeps = None;
-        }
-        &mut self.sweeps.get_or_insert_with(|| (options, ToggleSweeps::for_look(look, eye_alt))).1
+        Session { list: LayerListMemory::default(), filter: LayerFilter::default(), no_matches: false }
     }
 }
 
@@ -282,6 +255,7 @@ pub struct LayersPanel<'a, T: LayerTree> {
     row_menu: Option<Box<RowMenu<'a, T::Id>>>,
     trailing: Option<Box<dyn TrailingCell<T::Id> + 'a>>,
     trailing_fit: TrailingFit,
+    row: Option<Box<dyn RowChange<T::Id> + 'a>>,
     effects_parts: bool,
     eye_alt: EyeAlt,
     rename_on: RenameOn,
@@ -384,6 +358,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             row_menu: None,
             trailing: None,
             trailing_fit: TrailingFit::default(),
+            row: None,
             effects_parts: true,
             eye_alt: EyeAlt::default(),
             rename_on: RenameOn::default(),
@@ -629,6 +604,22 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         self
     }
 
+    /// Changes the default row of each layer and sub-row: `change` gets where the row is and the row as the panel built
+    /// it, and gives back the row to show, that one with parts added or changed. It runs after every other option, for
+    /// each row in view in every pass the panel runs, so it asks the app for nothing slow. What it reads from the app
+    /// counts as read by the panel. A trailing part it adds takes a number from
+    /// [`FIRST_APP_PART`](crate::ui::experimental::FIRST_APP_PART) up, and a click on it is a [`LayersEvent::RowPart`].
+    ///
+    /// Experimental: it may change in any release.
+    ///
+    /// ```ignore
+    /// LayersPanel::new(&tree).row(|layer, row| if layer.info.linked { row.detail("Linked") } else { row })
+    /// ```
+    pub fn row(mut self, change: impl for<'k, 'r> Fn(LayerRowAt<'k, 'r, 'a, T::Id>, ListRow<'r>) -> ListRow<'r> + 'a) -> Self {
+        self.row = Some(Box::new(RowHook { change, lends: PhantomData }));
+        self
+    }
+
     /// Reveals `layer` this pass: its row, or with [`Groups::Keep`] the row of its outermost closed group, scrolls
     /// into view when it is not wholly in view; with [`Groups::Open`] its closed groups open ([`LayersEvent::Open`]).
     /// The app calls it in the pass its active layer changes, with the layer and its own rule for the groups.
@@ -686,6 +677,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             row_menu,
             trailing,
             trailing_fit,
+            row,
             effects_parts,
             eye_alt,
             rename_on,
@@ -703,45 +695,44 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             focus_rows_on_press,
         } = self;
         let tree: &T = tracked;
-        let env = Env::of(ui);
-        let words = env.words::<LayersPanelWords>();
-        let list_words = env.words::<ListWords>();
         let fallback = LayersSettings::default();
         let settings = settings.unwrap_or(&fallback);
-        let list = match document {
-            Some(document) => ui.scope_id().with(("layers-rows", document)),
-            None => ui.scope_id().with("layers-rows"),
-        };
-        let cx = PanelContext {
-            list,
-            document,
-            tree,
-            selection: tree.selection(),
-            options: &settings.options,
-            thumbs: thumbnails,
-            words: &words,
-            list_words: &list_words,
-            lock_column,
-            visibility_key,
-            trailing: trailing.as_deref(),
-            trailing_fit,
-            effects_parts,
-            eye_alt,
-            rename_on,
-            label_colors: label_colors.unwrap_or(&LabelColor::ALL),
-            held: craft_ui::runtime::pointer::mods(ui.ctx()),
-            look,
-            hover_tint,
-            selected_tint,
+        let mut parts = LayerParts::new(ui, tracked).options(&settings.options).of_document(document).lock_column(lock_column);
+        parts.thumbs = thumbnails;
+        parts.effects_parts = effects_parts;
+        parts.look = look;
+        if let Some(key) = visibility_key {
+            parts = parts.visibility_key(key);
+        }
+        // Under `ColorBar` the eye claims Cmd and Cmd+Alt and the lock Alt, for the host's Outline, Outline Others and
+        // Lock Others. With `EyeAlt::Host` the eye claims Alt and Alt+Shift as well, for the host's own rule.
+        if look == LayerRowLook::ColorBar {
+            parts = parts
+                .claims(LayerColumn::Visibility, Mods::CMD)
+                .claims(LayerColumn::Visibility, Mods { cmd: true, alt: true, ..Mods::NONE })
+                .claims(LayerColumn::Lock, Mods::ALT);
+        }
+        if eye_alt == EyeAlt::Host {
+            parts = parts.claims(LayerColumn::Visibility, Mods::ALT).claims(LayerColumn::Visibility, Mods { alt: true, shift: true, ..Mods::NONE });
+        }
+        let cx = parts;
+        let list = cx.list;
+        let label_colors = label_colors.unwrap_or(&LabelColor::ALL);
+        let body_options = BodyOptions {
             deletable,
             focus_rows_on_press,
+            rename_on,
+            hover_tint,
+            selected_tint,
             drops: drops.as_deref(),
+            trailing: trailing.as_deref(),
+            trailing_fit,
+            row: row.as_deref(),
         };
         let events = RefCell::new(Vec::new());
         let current = RefCell::new(LayerFilter::default());
         let filter_focused = Cell::new(!filter_bar && external_filter_search_focused);
         let filter_switched = Cell::new(None);
-        let unlock_label = words.unlock_layer.clone();
 
         let mut stack = Stack::new().fill().command_scope(LayersPanelKeys::SCOPE).header(|ui, stack| {
             let held = |filter: &mut Option<Bind<'_, LayerFilter>>, stack: &mut craft_ui::contract::BodyCx<'_>| match filter.as_mut() {
@@ -867,7 +858,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         let mut shown = stack.show(ui, |ui, stack| {
             let filter = current.borrow().clone();
             let plan = reveal_plan(tree, reveal.clone());
-            let rows = LayerRows::new(stack, tracked, &filter, &plan.opened());
+            let rows = LayerRows::with_opened(stack, tracked, &filter, &plan.opened());
             let session = stack.memory::<Session<T::Id>>();
             if commit_rename {
                 commit_typed_rename::<T::Id>(ui, list);
@@ -875,9 +866,9 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             if let Some(row) = rename.as_ref() {
                 start_rename(ui, list, row);
             }
-            let body =
-                show_body(ui, &cx, &rows, session, &plan, no_matches_message.as_ref().map(|message| (message, filter_focused.get())), &unlock_label);
-            let menus = show_row_menus(ui, &cx, &body.response, row_menu.as_deref(), session);
+            let message = no_matches_message.as_ref().map(|message| (message, filter_focused.get()));
+            let body = show_body(ui, &cx, &body_options, &rows, session, &plan, message);
+            let menus = show_row_menus(ui, &cx, label_colors, &body.response, row_menu.as_deref(), &mut session.list);
             let focused = body.response.has_focus();
             let mut reported = body.events;
             reported.extend(menus.events);

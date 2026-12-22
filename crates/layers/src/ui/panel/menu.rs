@@ -15,10 +15,9 @@ use egui::{Pos2, Rect, Response, Ui, Vec2};
 use std::sync::Arc;
 
 use super::LayersPanelWords;
-use super::Session;
-use super::context::PanelContext;
 use super::drag::stacking_event;
 use super::events::{LayerColumn, LayerToggle, LayersEvent, MenuTarget};
+use super::parts::{LayerListMemory, LayerParts};
 use super::row::has_effects_disclosure;
 use crate::ui::options::LayersSettings;
 use crate::ui::thumbs::ThumbContents;
@@ -271,7 +270,8 @@ fn label_rows<T: LayerTree>(tree: &T, target: &MenuTarget<T::Id>, selected: &[T:
     Some(if target.on_selection { selected.to_vec() } else { vec![layer.clone()] })
 }
 
-/// Shows the menu the last context request or empty-slot click chose, hanging from `opener` (the list). A right-click
+/// Shows the menu the last context request or empty-slot click chose, hanging from `opener` (the list) and offering
+/// `label_colors` after "None". A right-click
 /// on a row opens it at the pointer; a click on the empty mask slot hangs it under the slot, as a thumbnail's menu
 /// hangs. A layer row's menu ends with the Label Color submenu where the tree asks for it, under the tree's title for
 /// it ([`LayerTree::label_color_menu_title`]).
@@ -281,12 +281,13 @@ fn label_rows<T: LayerTree>(tree: &T, target: &MenuTarget<T::Id>, selected: &[T:
 /// menu of the row asked for before, whose items would act on that row's layers (photocraft#23501).
 pub(super) fn show_row_menus<T: LayerTree>(
     ui: &mut Ui,
-    cx: &PanelContext<'_, T>,
+    cx: &LayerParts<'_, T>,
+    label_colors: &[LabelColor],
     opener: &Response,
     row_menu: Option<&RowMenu<'_, T::Id>>,
-    session: &mut Session<T::Id>,
+    session: &mut LayerListMemory<T::Id>,
 ) -> RowMenus<T::Id> {
-    let (out, closed) = show_open_menu(ui, cx, opener, row_menu, session);
+    let (out, closed) = show_open_menu(ui, cx, label_colors, opener, row_menu, session);
     if closed {
         session.menu = None;
     }
@@ -296,12 +297,13 @@ pub(super) fn show_row_menus<T: LayerTree>(
 /// Shows the menu of `session`'s target, with whether it closed this pass.
 fn show_open_menu<T: LayerTree>(
     ui: &mut Ui,
-    cx: &PanelContext<'_, T>,
+    cx: &LayerParts<'_, T>,
+    label_colors: &[LabelColor],
     opener: &Response,
     row_menu: Option<&RowMenu<'_, T::Id>>,
-    session: &Session<T::Id>,
+    session: &LayerListMemory<T::Id>,
 ) -> (RowMenus<T::Id>, bool) {
-    let words = cx.words;
+    let words: &LayersPanelWords = &cx.words;
     let mut out = RowMenus { events: Vec::new(), anchor: None };
     let closed = match session.menu.clone() {
         Some(OpenMenu::Row { target, at }) => {
@@ -315,7 +317,7 @@ fn show_open_menu<T: LayerTree>(
                 let mut color = None;
                 if colored.is_some() {
                     let _ = Menu::submenu_row(ui, color_title.clone(), |ui, _| {
-                        if let Some(picked) = color_rows(ui, words, cx.list_words, cx.label_colors, current) {
+                        if let Some(picked) = color_rows(ui, words, &cx.list_words, label_colors, current) {
                             color = Some(picked);
                         }
                     });
@@ -353,7 +355,7 @@ fn show_open_menu<T: LayerTree>(
         Some(OpenMenu::Eye { layer, rows, current }) => {
             let visible = cx.tree.info(&layer).visible;
             let shown = Menu::context(words.label_color_menu.clone(), opener)
-                .show(ui, |ui, _| eye_rows(ui, words, cx.list_words, cx.label_colors, visible, current));
+                .show(ui, |ui, _| eye_rows(ui, words, &cx.list_words, label_colors, visible, current));
             let closed = shown.output.closed.is_some();
             out.events = match shown.inner.flatten() {
                 Some(EyePick::Visibility) => {

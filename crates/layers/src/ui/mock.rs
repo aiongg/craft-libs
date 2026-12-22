@@ -500,6 +500,7 @@ impl LayerTree for FakeLayers {
             SubRowGroup::Effects => layer.effects.clone(),
             SubRowGroup::SmartFilters => layer.smart_filters.clone(),
             SubRowGroup::MaskEffects => layer.mask_effects.clone(),
+            SubRowGroup::App(_) => None,
         }
     }
 

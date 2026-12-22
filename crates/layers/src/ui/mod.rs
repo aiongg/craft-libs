@@ -8,11 +8,13 @@
 //! - `filter`: `LayerFilter` and the filter bar.
 //! - `options`: `LayersSettings`, `LayersOptions` and the Layers Panel Options dialog.
 //! - `thumbs`: `LayerThumb`, the thumbnail key of a row.
+//! - `experimental`: the pieces of the panel an app puts together itself; they may change in any release.
 //! - `sweep`: the toggle sweep helper the Layers and Layer Comps panels share.
 //! - `mock`: `FakeLayers`, a `LayerTree` for stories and tests (with the `screen-testing` feature).
 
 pub mod blend_pair;
 pub mod comps;
+pub mod experimental;
 pub mod filter;
 #[cfg(feature = "screen-testing")]
 pub mod mock;
