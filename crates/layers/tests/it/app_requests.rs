@@ -12,13 +12,14 @@ use craft_layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, MaskInfo, SubRow, SubRowGroup, SubRows,
 };
 use craft_theme::LabelColor;
-use craft_ui::contract::{Bind, Entry, PlainData, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce};
+use craft_ui::contract::{Bind, Entry, PlainData, Politeness, Show as _, ShowCollection as _, ShowContainer as _, Tracked, announce};
 use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::{ListRow, ThumbSize, ThumbTarget};
+use craft_ui::list::ThumbSize;
 use craft_ui::menu::{Menu, MenuItem};
-use craft_ui::primitives::ContentPainterCx;
+use craft_ui::primitives::{ContentPainterCx, IconSpec};
 use craft_ui::runtime::env::with_env;
 use craft_ui::runtime::focus::{self, FocusTarget};
+use craft_ui::runtime::memory::Remember as _;
 use craft_ui::testing::{Fixture, Target, pointer, trial};
 use craft_ui::text::TextField;
 use egui::{Color32, Key, Modifiers, Rect, Shape, Ui, Vec2};
@@ -191,7 +192,7 @@ fn show_video_badges(ui: &mut Ui, doc: &Tracked<Doc>, settings: &LayersSettings,
             }
             let picture = if layer.info.kind == LayerKind::Frame { LayerPart::FrameContent } else { LayerPart::Pixels };
             match layer.info.thumb(picture) {
-                _ if glyph => row.icon(IconId::new("video")),
+                _ if glyph => row.icon(IconSpec::svg(IconId::new("video"))),
                 Some(at) => row.thumb_over(at, paint_film_strip),
                 None => row,
             }
@@ -359,6 +360,8 @@ struct App {
     /// The filter bar takes no edits, as during a crop.
     filter_locked: bool,
     events: Vec<LayersEvent<u32>>,
+    /// The label colours picked in the app's own menu.
+    colored: Vec<(u32, LabelColor)>,
 }
 
 /// What the panel's rows keep between passes.
@@ -372,7 +375,7 @@ const OWN_COLORS: [LabelColor; 2] = [LabelColor::Violet, LabelColor::Red];
 
 /// The app's Layers panel, put together from public pieces.
 fn own_panel(ui: &mut Ui, app: &mut App) {
-    let App { doc, filter, filter_on, filter_locked, events } = app;
+    let App { doc, filter, filter_on, filter_locked, events, colored } = app;
     let doc: &Tracked<Doc> = doc;
 
     // craft-libs#7062: the app's own search field.
@@ -401,6 +404,7 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
     let edits = Row::new().show(ui, |ui, _| LayerControl::opacity(properties.as_ref()).show(ui).events);
     events.extend(edits.inner.unwrap_or_default().into_iter().map(LayersEvent::Properties));
 
+    let mut recolored = None;
     let listed = if *filter_on { filter.clone() } else { LayerFilter::default() };
     let body = Stack::new().fill().show(ui, |ui, stack| {
         let rows = LayerRows::new(stack, doc, &listed);
@@ -437,7 +441,7 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
                 let _ = Menu::submenu_row(ui, "Colour of the stripe", |ui, _| {
                     for color in OWN_COLORS {
                         if MenuItem::new(format!("{color:?}")).check(info.label == Some(color)).show(ui).ran {
-                            picked = Some(LayersEvent::LabelColor { rows: vec![id], color: Some(color) });
+                            recolored = Some((id, color));
                         }
                     }
                 });
@@ -448,10 +452,18 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
         events
     });
     events.extend(body.inner.unwrap_or_default());
+    colored.extend(recolored);
 }
 
 fn own() -> (Fixture, Shared<App>) {
-    let app = App { doc: Tracked::new(Doc::sample()), filter: LayerFilter::default(), filter_on: true, filter_locked: false, events: Vec::new() };
+    let app = App {
+        doc: Tracked::new(Doc::sample()),
+        filter: LayerFilter::default(),
+        filter_on: true,
+        filter_locked: false,
+        events: Vec::new(),
+        colored: Vec::new(),
+    };
     let app = Rc::new(RefCell::new(app));
     let held = Rc::clone(&app);
     let mut fixture = Fixture::new(move |ui| own_panel(ui, &mut held.borrow_mut()));
