@@ -432,11 +432,8 @@ struct OwnMemory {
 
 const OWN_COLORS: [LabelColor; 2] = [LabelColor::Violet, LabelColor::Red];
 
-/// The app's Layers panel, put together from public pieces.
-fn own_panel(ui: &mut Ui, app: &mut App) {
-    let App { doc, filter, filter_on, filter_locked, events, colored } = app;
-    let doc: &Tracked<Doc> = doc;
-
+/// The app's own search field over the shared filter bar; whether the field has focus.
+fn own_filter_row(ui: &mut Ui, filter: &mut LayerFilter, filter_on: &mut bool, locked: bool) -> bool {
     // craft-libs#7062: the app's own search field.
     let mut name = filter.name.clone();
     let searching = {
@@ -447,7 +444,7 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
         (filter.by, filter.name) = (FilterBy::Name, name);
     }
     // craft-libs#6103: the bar greyed in its place. photocraft#24185: the filter's switch.
-    if *filter_locked {
+    if locked {
         let given = (filter.clone(), *filter_on);
         with_env(
             ui,
@@ -459,6 +456,40 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
     } else {
         let _ = LayerFilterBar::new(Bind::bound(filter)).switch(Bind::bound(filter_on)).show(ui);
     }
+    searching
+}
+
+/// craft-libs#7062: an empty result is announced once, for the app's own field.
+fn announce_empty(ui: &Ui, was_empty: &mut bool, empty: bool, searching: bool) {
+    if empty && !*was_empty && searching {
+        announce(ui.ctx(), NO_MATCHES, Politeness::Polite);
+    }
+    *was_empty = empty;
+}
+
+/// The same requests with less of the panel the app's: a header of its own over the ready-made panel, whose own filter
+/// bar and blend rows are off.
+fn panel_under_own_header(ui: &mut Ui, app: &mut App) {
+    let App { doc, filter, filter_on, filter_locked, events, .. } = app;
+    let doc: &Tracked<Doc> = doc;
+    let searching = own_filter_row(ui, filter, filter_on, *filter_locked);
+    let edits = own_header(ui, doc.properties().as_ref(), &doc.blend_modes(false, "normal"), false, true);
+    events.extend(edits.into_iter().map(LayersEvent::Properties));
+    let listed = if *filter_on { filter.clone() } else { LayerFilter::default() };
+    let body = Stack::new().fill().show(ui, |ui, stack| {
+        let empty = LayerRows::new(stack, doc, &listed).no_matches();
+        announce_empty(ui, &mut stack.memory::<OwnMemory>().empty, empty, searching);
+        LayersPanel::new(doc).filter_bar(false).blend_rows(false).filter(Bind::given(listed.clone())).show(ui).events
+    });
+    events.extend(body.inner.unwrap_or_default());
+}
+
+/// The app's Layers panel, put together from public pieces.
+fn own_panel(ui: &mut Ui, app: &mut App) {
+    let App { doc, filter, filter_on, filter_locked, events, colored } = app;
+    let doc: &Tracked<Doc> = doc;
+
+    let searching = own_filter_row(ui, filter, filter_on, *filter_locked);
     let properties = doc.properties();
     let edits = Row::new().show(ui, |ui, _| LayerControl::opacity(properties.as_ref()).show(ui).events);
     events.extend(edits.inner.unwrap_or_default().into_iter().map(LayersEvent::Properties));
@@ -480,12 +511,7 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
         let out = parts.finish(ui, &rows, &mut memory.rows, &selection, shown);
         let mut events = out.events;
 
-        // craft-libs#7062: an empty result is announced once, for the app's own field.
-        let empty = rows.no_matches();
-        if empty && !memory.empty && searching {
-            announce(ui.ctx(), NO_MATCHES, Politeness::Polite);
-        }
-        memory.empty = empty;
+        announce_empty(ui, &mut memory.empty, rows.no_matches(), searching);
 
         // craft-libs#5370: Hide or Show in the eye's menu. craft-libs#7965: the app's own colours, in its order.
         if let Some(request) = request {
@@ -515,6 +541,10 @@ fn own_panel(ui: &mut Ui, app: &mut App) {
 }
 
 fn own() -> (Fixture, Shared<App>) {
+    showing(own_panel)
+}
+
+fn showing(show: fn(&mut Ui, &mut App)) -> (Fixture, Shared<App>) {
     let app = App {
         doc: Tracked::new(Doc::sample()),
         filter: LayerFilter::default(),
@@ -528,7 +558,7 @@ fn own() -> (Fixture, Shared<App>) {
     let mut fixture = Fixture::new(move |ui| {
         let app = &mut *held.borrow_mut();
         let seen = app.events.len();
-        own_panel(ui, app);
+        show(ui, app);
         for event in &app.events[seen..] {
             let LayersEvent::Select(select) = event else { continue };
             let mut layers = app.doc.selection.layers.clone();
@@ -552,36 +582,40 @@ fn take(app: &Shared<App>) -> Vec<LayersEvent<u32>> {
 }
 
 #[trial]
-fn an_own_panel_announces_an_empty_search_once() {
-    let (mut fixture, _app) = own();
-    let search = target(&fixture, "Find a layer");
-    fixture.click(&search);
-    let said = |fixture: &Fixture| craft_ui::runtime::frame::take_output(fixture.ctx()).announcements;
-    let _ = said(&fixture);
-    fixture.frame(vec![egui::Event::Text(String::from("zz"))]);
-    let mut heard = said(&fixture);
-    for _ in 0..3 {
-        fixture.frame(Vec::new());
-        heard.extend(said(&fixture));
+fn an_own_search_field_announces_an_empty_result_once() {
+    for show in [own_panel, panel_under_own_header] {
+        let (mut fixture, _app) = showing(show);
+        let search = target(&fixture, "Find a layer");
+        fixture.click(&search);
+        let said = |fixture: &Fixture| craft_ui::runtime::frame::take_output(fixture.ctx()).announcements;
+        let _ = said(&fixture);
+        fixture.frame(vec![egui::Event::Text(String::from("zz"))]);
+        let mut heard = said(&fixture);
+        for _ in 0..3 {
+            fixture.frame(Vec::new());
+            heard.extend(said(&fixture));
+        }
+        assert_eq!(heard, [NO_MATCHES]);
+        assert!(fixture.by_label("Base").is_none());
     }
-    assert_eq!(heard, [NO_MATCHES]);
-    assert!(fixture.by_label("Base").is_none());
 }
 
 #[trial]
-fn an_own_panel_switches_its_filter_off_and_greys_its_bar_in_place() {
-    let (mut fixture, app) = own();
-    (app.borrow_mut().filter.by, app.borrow_mut().filter.name) = (FilterBy::Name, String::from("Base"));
-    fixture.settle();
-    assert!(fixture.by_label("Backdrop").is_none(), "the filter leaves it out");
-    let switch = target(&fixture, "Turn layer filtering on or off");
-    fixture.click(&switch).settle();
-    assert!(!app.borrow().filter_on);
-    let row = target(&fixture, "Backdrop").rect;
-    app.borrow_mut().filter_locked = true;
-    fixture.settle();
-    assert_eq!(target(&fixture, "Backdrop").rect, row, "the rows stay where they are");
-    assert!(disabled(&fixture, "Turn layer filtering on or off"));
+fn an_own_filter_row_switches_the_filter_off_and_greys_in_place() {
+    for show in [own_panel, panel_under_own_header] {
+        let (mut fixture, app) = showing(show);
+        (app.borrow_mut().filter.by, app.borrow_mut().filter.name) = (FilterBy::Name, String::from("Base"));
+        fixture.settle();
+        assert!(fixture.by_label("Backdrop").is_none(), "the filter leaves it out");
+        let switch = target(&fixture, "Turn layer filtering on or off");
+        fixture.click(&switch).settle();
+        assert!(!app.borrow().filter_on);
+        let row = target(&fixture, "Backdrop").rect;
+        app.borrow_mut().filter_locked = true;
+        fixture.settle();
+        assert_eq!(target(&fixture, "Backdrop").rect, row, "the rows stay where they are");
+        assert!(disabled(&fixture, "Turn layer filtering on or off"));
+    }
 }
 
 #[trial]

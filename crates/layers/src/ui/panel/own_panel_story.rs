@@ -8,6 +8,7 @@ use craft_ui::contract::{Bind, Gap, Props as _, Show as _, ShowCollection as _, 
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::{TrailingFace, TrailingPart};
 use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::memory::Remember as _;
 use craft_ui::sections::{FooterAction, FooterBar};
 use craft_ui::testing::{Drive, StoryData, StoryOutput, story};
 use egui::Ui;
