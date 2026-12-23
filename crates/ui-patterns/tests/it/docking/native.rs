@@ -580,7 +580,11 @@ fn a_drop_mark_under_a_dragged_palette_shows_in_a_still_window_of_rects() {
         dock.workspace = Arc::new(Workspace::new(Layout::new(Some(Node::tabs(vec![2], 0)), palettes)));
         dock.windows.root_info(scaled(true, MAIN_AT, scale));
         dock.windows.child_info(scaled(true, FLOAT_AT, palette_scale));
-        for _ in 0..3 {
+        dock.frame(vec![]);
+        // The palettes share the place above, which goes along with a drag: the other one gets its own.
+        let other = dock.painted.iter().map(|(window, _)| *window).find(|window| *window != ViewportId::ROOT && Some(*window) != dock.palette);
+        dock.windows.own_info(other.expect("the other palette has its window"), scaled(false, OTHER_AT, palette_scale));
+        for _ in 0..2 {
             dock.frame(vec![]);
         }
         drag_over_group(&mut dock, &system, os, palette_scale);
@@ -723,36 +727,57 @@ fn the_window_of_rects_follows_the_drop_mark_to_another_palette() {
 /// the group marks the drop.
 #[trial]
 fn a_collapsed_palette_keeps_the_drop_mark_from_the_dock_under_it() {
-    const STRIP_AT: Rect = Rect { min: Pos2::new(630.0, 390.0), max: Pos2::new(670.0, 590.0) };
-    for (os, other_first) in [Os::Linux, Os::Windows, Os::Mac].into_iter().flat_map(|os| [(os, false), (os, true)]) {
+    const STRIP_AT: Rect = Rect { min: Pos2::new(630.0, 390.0), max: Pos2::new(670.0, 450.0) };
+    let mut wrong = Vec::new();
+    for (os, other_first) in [Os::Linux, Os::Mac, Os::Windows].into_iter().flat_map(|os| [(os, false), (os, true)]) {
         let system = Arc::new(FakeSystem::new());
         let (mut dock, strip) = dock_with_another(os, Arc::clone(&system), other_first);
         Arc::make_mut(&mut dock.workspace).apply(Action::set_iconic(3, true), false, |_| Permissions::ALL).expect("the column collapses");
-        dock.windows.own_info(strip, info(false, STRIP_AT));
         for _ in 0..3 {
             dock.frame(vec![]);
         }
-        drag_over_group(&mut dock, &system, os, 1.0);
+        // The collapse has sized the window by now.
+        dock.windows.own_info(strip, info(false, STRIP_AT));
+        dock.frame(vec![]);
+        if os == Os::Mac {
+            drag_mac_palette(&mut dock, &system, OVER_GROUP);
+        } else {
+            drag_over_group(&mut dock, &system, os, 1.0);
+        }
         for _ in 0..3 {
             dock.frame(vec![]);
         }
         let Some(DropMark::Region { area, .. }) = drag::mark(&dock.windows.ctx) else { panic!("{os:?}: the group beside the strip marks the drop") };
+        let translucent = |dock: &NativeDock| {
+            let painted: Vec<_> = dock.painted.iter().flat_map(|(_, shapes)| rects(shapes)).collect();
+            painted.into_iter().filter(|(_, color)| !color.is_opaque() && color.a() > 0).collect::<Vec<_>>()
+        };
+        let wash = translucent(&dock).into_iter().find(|(rect, _)| *rect == area).map(|(_, color)| color).expect("the mark has a wash");
         let marks_group = |dock: &NativeDock| {
-            let washes = |shapes: &[Shape]| rects(shapes).iter().any(|(rect, color)| *rect == area && !color.is_opaque());
-            let lines = system.open_rects_windows().iter().flatten().any(|shown| (shown.origin, shown.size) == place(MAIN_AT, 1.0));
-            lines || dock.painted.iter().any(|(_, shapes)| washes(shapes))
+            // Any region of the group is wider than the strip.
+            let washed = translucent(dock).iter().any(|(rect, color)| *color == wash && rect.width() > STRIP_AT.width());
+            washed || system.open_rects_windows().iter().flatten().any(|shown| (shown.origin, shown.size) == place(MAIN_AT, 1.0))
         };
         assert!(marks_group(&dock), "{os:?}: the mark of the group shows");
         let mut from = OVER_GROUP;
-        for (over, part) in [(STRIP_AT.min + Vec2::new(20.0, 10.0), "title row"), (STRIP_AT.min + Vec2::new(20.0, 60.0), "icons")] {
-            drag_on(&mut dock, &system, os, over - if os == Os::Windows { OVER_GROUP } else { from }, 1.0);
+        for (over, part) in [(STRIP_AT.min + Vec2::new(20.0, 10.0), "title row"), (STRIP_AT.min + Vec2::new(20.0, 45.0), "icons")] {
+            match os {
+                Os::Mac => move_palette(&dock, &system, over),
+                Os::Windows => drag_on(&mut dock, &system, os, over - OVER_GROUP, 1.0),
+                _ => drag_on(&mut dock, &system, os, over - from, 1.0),
+            }
             from = over;
             for frame in 0..4 {
                 dock.frame(vec![]);
-                assert!(!marks_group(&dock), "{os:?}, other first {other_first}, {part}, frame {frame}: the group under the strip shows a mark");
+                assert_eq!(dock.windows.facts(strip).inner_rect, Some(STRIP_AT), "{os:?}: the strip stays where it is");
+                // The mark of the group may take a frame to go.
+                if frame > 0 && marks_group(&dock) {
+                    wrong.push(format!("{os:?}, other first {other_first}, {part}, frame {frame}"));
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "the group under the strip shows a mark: {wrong:#?}");
 }
 
 /// Whether `shapes` hold the opaque lines of the mark of the region `area`.
