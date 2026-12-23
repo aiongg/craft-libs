@@ -182,6 +182,19 @@ fn a_stacking_key_beside_a_delivered_drop_keeps_its_own_modifiers() {
     assert_eq!((moved[0].layers.as_slice(), moved[0].target, moved[0].position), (&[b][..], one, LayerPosition::Into));
 }
 
+/// With the lock column on, the row has no second lock at its end.
+#[trial]
+fn the_lock_column_replaces_the_lock_at_the_rows_end() {
+    for column in [true, false] {
+        let mut tree = FakeLayers::default();
+        let mut info = LayerInfo::new("Plate", LayerKind::Layer);
+        info.locks.all = true;
+        tree.add(None, info, false);
+        let (fixture, _) = rig(tree, move |panel| panel.lock_column(column));
+        assert_eq!(fixture.by_label("Unlock Plate").is_some(), !column);
+    }
+}
+
 /// Cmd/Ctrl+A with the rows focused selects every shown layer where the panel takes the key, and is left to the app's
 /// Select All where it doesn't.
 #[trial]

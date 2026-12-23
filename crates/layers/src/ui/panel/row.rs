@@ -628,7 +628,10 @@ fn layer_row<'r, T: LayerTree>(cx: &'r LayerParts<'_, T>, id: &T::Id) -> (ListRo
 
     // The first trailing item is the outermost: the lock closes the row, the effects disclosure sits inside it, and the
     // blend label is the first to drop out when the panel is narrow.
-    row = lock_indicator(row, words, &info);
+    // The lock column shows the lock already.
+    if !cx.lock_column {
+        row = lock_indicator(row, words, &info);
+    }
     if has_effects_disclosure(&info, cx.effects_parts) {
         let open = cx.tree.sub_rows_open(id, SubRowGroup::Effects);
         let pattern = if open { &words.collapse_effects } else { &words.expand_effects };
