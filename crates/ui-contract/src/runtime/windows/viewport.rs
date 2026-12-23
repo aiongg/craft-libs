@@ -407,12 +407,11 @@ fn palette_on_top(ctx: &Context, viewport: ViewportId) -> bool {
         })
 }
 
-/// Whether a window of the app stands over `viewport`'s at `spot`, so the desktop shows that window there and not
-/// `viewport`'s. A window at the top level ([`at_top_level`]: a palette of the active app, say) stands over one that is not
-/// at that level. On Windows a window also stands over its OS owners ([`os_owners`]), which is how a palette stays above the
-/// main window there: its level is an ordinary one. Other windows have no order the app knows, so neither covers the other.
-/// The window holds the spot anywhere on it, title bar and frame included. The spot and the windows are compared in the
-/// space the windows share, since each reports its place at its own monitor's scale.
+/// Whether a window of the app stands over `viewport`'s at `spot`: a window at the top level ([`at_top_level`]: a
+/// palette of the active app, say) holds it and `viewport`'s is not at that level, so the desktop shows that window
+/// there and not `viewport`'s. Two windows at the top level have no order the app knows, so neither covers the other. The
+/// window holds the spot anywhere on it, title bar and frame included. The spot and the windows are compared in the space
+/// the windows share, since each reports its place at its own monitor's scale.
 ///
 /// A window opened from another (a popup or menu), `moved`, the window a drag moves, which the drop looks through, and a
 /// window that takes no pointer on the desktop ([`takes_desktop_pointer`]) are not counted. A window that shows a layer
@@ -420,7 +419,9 @@ fn palette_on_top(ctx: &Context, viewport: ViewportId) -> bool {
 /// there. The window of a popup or such a layer that closed stays listed until the next frame: until then the popup's
 /// counts like any other, and the layer's still shows `viewport`'s.
 pub(crate) fn covered_at(ctx: &Context, viewport: ViewportId, spot: Spot, moved: Option<ViewportId>) -> bool {
-    let (topmost, windows) = (at_top_level(ctx, viewport), os_of(ctx) == Os::Windows);
+    if at_top_level(ctx, viewport) {
+        return false;
+    }
     let host = super::WindowHost::of(ctx);
     let Some(place) = host.place_for(viewport, spot) else { return false };
     let reported = viewports::reported(ctx);
@@ -436,7 +437,7 @@ pub(crate) fn covered_at(ctx: &Context, viewport: ViewportId, spot: Spot, moved:
         window != viewport
             && Some(window) != moved
             && takes_desktop_pointer(ctx, window, &listed)
-            && ((!topmost && at_top_level(ctx, window)) || (windows && os_owners(ctx, window).contains(&viewport)))
+            && at_top_level(ctx, window)
             && PerViewport::<Record>::with_existing(ctx, window, |record| record.opener.is_none()).unwrap_or(false)
             && host.holds(window, place, true)
     })
