@@ -4,6 +4,14 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: a right-click opens a component's menu only where the component shows
+
+- `Trigger::Context`, `Trigger::Press` and `Opener::context_release_at` take a right-click on the part of the opener its
+  clip shows, at the position of the release. An area taller than its scroll view no longer opens its menu over the
+  panel below, beside that panel's own menu.
+- A context menu the app opens through its binding hangs at the pointer only over the visible part of its opener, else
+  from the opener.
+
 ### craft-ui-contract, craft-ui-widgets, craft-ui-patterns: a drag sets the check boxes of a group of rows
 
 - In a preferences page, a drag that starts on a check box sets every enabled check box of the same group it passes to
