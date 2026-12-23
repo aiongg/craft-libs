@@ -6,6 +6,7 @@ use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerSelection};
 use craft_ui::contract::{DragScope, Tracked};
+use craft_ui::list::ThumbSize;
 use craft_ui::runtime::access::Role;
 use craft_ui::testing::{Fixture, pointer, trial};
 use egui::{Key, Modifiers, Pos2, Vec2};
@@ -150,6 +151,17 @@ fn a_stacking_key_follows_the_sibling_scope() {
         let layers: Vec<Vec<&str>> = moves(&events).into_iter().map(|mv| mv.layers.into_iter().map(named).collect()).collect();
         assert_eq!(layers, [moved], "{scope:?}");
     }
+}
+
+/// The panel's own thumbnail size wins over the settings: at `None` the rows are as low as without thumbnails.
+#[trial]
+fn the_panels_thumbnail_size_wins_over_the_settings() {
+    let height = |size: Option<ThumbSize>| {
+        let (fixture, _) = rig(groups().0, move |panel| if let Some(size) = size { panel.thumbnail_size(size) } else { panel });
+        fixture.by_label("a").expect("the row has a node").rect.height()
+    };
+    assert!(height(Some(ThumbSize::None)) < height(None));
+    assert!(height(Some(ThumbSize::Large)) > height(None));
 }
 
 /// Alt copies the dragged layers unless the app turned copying off, where such a drop does nothing.

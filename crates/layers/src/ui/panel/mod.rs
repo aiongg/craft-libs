@@ -37,7 +37,7 @@ use craft_ui::contract::{
     Bind, CommandSet as _, Commands as _, DragScope, Entry, MemoProps, MemoView, NoValue, Outbox, Outcome, Show, ShowContainer as _, Tracked,
 };
 use craft_ui::layout_components::Stack;
-use craft_ui::list::ListRow;
+use craft_ui::list::{ListRow, ThumbSize};
 use craft_ui::menu::MenuRow;
 use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
 use craft_ui::runtime::env::{Env, Label, with_env};
@@ -53,7 +53,7 @@ use parts::{LayerListMemory, LayerParts, ThumbHost};
 use std::marker::PhantomData;
 
 use super::filter::{FilterBy, LayerFilter, LayerFilterBar, LayerFilterWords};
-use super::options::LayersSettings;
+use super::options::{LayersOptions, LayersSettings};
 use super::rows::{BlendRows, LayerPropertyEdit};
 use super::thumbs::LayerThumb;
 use super::tree::{LayerInfo, LayerProperties, LayerRowKey, LayerTree};
@@ -241,6 +241,7 @@ pub enum RenameOn {
 pub struct LayersPanel<'a, T: LayerTree> {
     tree: &'a Tracked<T>,
     settings: Option<&'a LayersSettings>,
+    thumbnail_size: Option<ThumbSize>,
     thumbnails: Option<ThumbHost<'a, T::Id>>,
     filter: Option<Bind<'a, LayerFilter>>,
     filter_switch: Option<Bind<'a, bool>>,
@@ -353,6 +354,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         Self {
             tree,
             settings: None,
+            thumbnail_size: None,
             thumbnails: None,
             filter: None,
             filter_switch: None,
@@ -409,6 +411,13 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
     /// [`LayersSettings::default`].
     pub fn settings(mut self, settings: &'a LayersSettings) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    /// The size of the rows' thumbnails whatever the settings say, [`ThumbSize::None`] for rows without them. For an app
+    /// that offers no Panel Options.
+    pub fn thumbnail_size(mut self, size: ThumbSize) -> Self {
+        self.thumbnail_size = Some(size);
         self
     }
 
@@ -713,6 +722,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         let LayersPanel {
             tree: tracked,
             settings,
+            thumbnail_size,
             thumbnails,
             mut filter,
             mut filter_switch,
@@ -757,7 +767,9 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         let tree: &T = tracked;
         let fallback = LayersSettings::default();
         let settings = settings.unwrap_or(&fallback);
-        let mut parts = LayerParts::new(ui, tracked).options(&settings.options).of_document(document).lock_column(lock_column);
+        let sized = thumbnail_size.map(|thumbnail_size| LayersOptions { thumbnail_size, ..settings.options.clone() });
+        let options = sized.as_ref().unwrap_or(&settings.options);
+        let mut parts = LayerParts::new(ui, tracked).options(options).of_document(document).lock_column(lock_column);
         parts.thumbs = thumbnails;
         parts.effects_parts = effects_parts;
         parts.look = look;
