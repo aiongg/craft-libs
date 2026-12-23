@@ -27,10 +27,11 @@ serde_json = { workspace = true }
 # Only Linux and the BSDs probe a Wayland compositor; everywhere else the frame is the OS's.
 # On X11 (XWayland included), over x11rb: `caps_lock` reads the XKB lock state, `system::SystemWindows` the
 # window manager's order of the windows, and a `system::RectsWindow` is cut to its rects and lets the pointer through
-# (`shape`).
+# (`shape`). `raw-window-handle` is the root window's handle from eframe.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 wayland-client = "0.31"
 x11rb = { version = "0.13", default-features = false, features = ["shape", "xkb"] }
+raw-window-handle = "0.6"
 
 # `mac::set_movable` (`NSWindow.movable`), `mac::measure` (button frames, OS version), `system::SystemWindows`
 # (`NSEvent` pointer, buttons and modifiers, `NSScreen` for the primary screen, `CGEventSourceKeyState` for a key,

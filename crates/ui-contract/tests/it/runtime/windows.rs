@@ -7615,6 +7615,8 @@ struct DragOverWindows {
     windows: [ViewportId; 3],
     /// The titles the palettes' builders carry.
     titles: Cell<[&'static str; 2]>,
+    /// Whether the palettes are in the taskbar. The window system gets a new window when that changes.
+    in_taskbar: Cell<bool>,
 }
 
 impl DragOverWindows {
@@ -7631,7 +7633,7 @@ impl DragOverWindows {
         };
         desk.root_info(info(true));
         desk.child_info(info(false));
-        let mut trial = DragOverWindows { system, desk, windows: [ViewportId::ROOT; 3], titles: Cell::new(titles) };
+        let mut trial = DragOverWindows { system, desk, windows: [ViewportId::ROOT; 3], titles: Cell::new(titles), in_taskbar: Cell::new(true) };
         let out = trial.frame(vec![], None);
         trial.windows = [ViewportId::ROOT, builder_titled(&out, titles[0]).0, builder_titled(&out, titles[1]).0];
         trial
@@ -7640,7 +7642,7 @@ impl DragOverWindows {
     fn frame(&self, events: Vec<Event>, drag_from: Option<egui::Id>) -> Out {
         self.desk.frame(events, vec![], |ui| {
             for (key, title) in ["first", "second"].into_iter().zip(self.titles.get()) {
-                let spec = WindowSpec::document().level(WindowLevel::Normal);
+                let spec = WindowSpec::document().level(WindowLevel::Normal).taskbar(self.in_taskbar.get());
                 Palette::new(key, Some(spec)).label(title).show(ui, |ui, _| {
                     ui.allocate_exact_size(Self::PLACE.size(), egui::Sense::hover());
                 });
@@ -7662,37 +7664,56 @@ impl DragOverWindows {
     }
 }
 
-/// On X11 the window manager knows the app's windows by the titles they have now, whether a builder or the app's action gave
-/// them, and winit reports none of them back.
+/// On X11 the palettes are found in the window manager's order by the titles they have now, whether a builder or the app's
+/// action gave them: winit reports none of them back. The main window is found by its id once the host has it, whatever its
+/// title, and one title is then enough for a palette that shares it.
 #[cfg(target_os = "linux")]
 #[trial]
-fn on_x11_a_drag_finds_the_windows_in_the_told_order_by_the_titles_they_have_now() {
+fn on_x11_a_drag_finds_the_windows_in_the_told_order_by_their_titles_and_the_main_one_by_its_id() {
     use craft_window::native::NativeWindow;
     let trial = DragOverWindows::new(Backend::X11, ["Layers", "Swatches"]);
     let [main, layers, swatches] = trial.windows;
     let host = WindowHost::of(&trial.desk.ctx);
     let retitle = |window, title: &str| assert!(host.act(window, WindowAction::SetTitle(title.to_owned())));
-    let told = |order: [&str; 3]| {
-        trial.system.set_window_order(Some(order.iter().filter_map(|title| NativeWindow::on_x11(title)).collect()));
+    let titled = |title: &str| NativeWindow::on_x11(title).expect("a title");
+    let told = |order: [NativeWindow; 3]| {
+        trial.system.set_window_order(Some(order.to_vec()));
         trial.frame(vec![], None);
         trial.frame(vec![], None);
         host.viewports_at(DragOverWindows::PLACE.center())
     };
-    retitle(main, "Poster");
+    let root = NativeWindow::of_x11_id(7).expect("an X11 window");
+    craft_ui::runtime::windows::keep_root_for_order(&trial.desk.ctx, || None);
+    craft_ui::runtime::windows::keep_root_for_order(&trial.desk.ctx, || Some(root.clone()));
     trial.drag();
-    assert_eq!(told(["Swatches", "Poster", "Layers"]), [swatches, main, layers]);
-    assert_eq!(told(["Layers", "Poster", "Swatches"]), [layers, main, swatches]);
+    assert_eq!(told([titled("Swatches"), root.clone(), titled("Layers")]), [swatches, main, layers]);
+    assert_eq!(told([titled("Layers"), root.clone(), titled("Swatches")]), [layers, main, swatches]);
     trial.titles.set(["Layers", "Brushes"]);
-    retitle(main, "Poster (edited)");
     trial.frame(vec![], None);
-    assert_eq!(told(["Brushes", "Poster (edited)", "Layers"]), [swatches, main, layers], "a new builder title, and a new one of the main window");
+    assert_eq!(told([titled("Brushes"), root.clone(), titled("Layers")]), [swatches, main, layers], "a new builder title");
     retitle(layers, "Channels");
-    assert_eq!(told(["Channels", "Poster (edited)", "Brushes"]), [layers, main, swatches], "a palette the app gave a title");
-    // The builder's next title replaces that one, so the app's is sent again.
-    trial.titles.set(["Layers (2)", "Brushes"]);
+    assert_eq!(told([titled("Channels"), root.clone(), titled("Brushes")]), [layers, main, swatches], "a palette the app gave a title");
+    retitle(main, "Brushes");
+    assert_eq!(told([titled("Brushes"), root.clone(), titled("Channels")]), [swatches, main, layers], "the main window has a palette's title");
+}
+
+/// A window has the title of its builder once that title changes or the window system gets a new window for it, so a title
+/// the app gave it before is sent again.
+#[trial]
+fn a_title_the_app_gave_a_window_is_sent_again_after_its_builder_replaced_it() {
+    let trial = DragOverWindows::new(Backend::X11, ["Layers", "Swatches"]);
+    let [_, layers, _] = trial.windows;
+    let sends = || {
+        assert!(WindowHost::of(&trial.desk.ctx).act(layers, WindowAction::SetTitle("Channels".to_owned())));
+        trial.frame(vec![], None).commands.contains(&(layers, ViewportCommand::Title("Channels".to_owned())))
+    };
+    assert_eq!([sends(), sends()], [true, false], "once");
+    trial.titles.set(["Layers (2)", "Swatches"]);
     trial.frame(vec![], None);
-    retitle(layers, "Channels");
-    assert!(trial.frame(vec![], None).commands.contains(&(layers, ViewportCommand::Title("Channels".to_owned()))));
+    assert_eq!([sends(), sends()], [true, false], "after a new builder title");
+    trial.in_taskbar.set(false);
+    trial.frame(vec![], None);
+    assert_eq!([sends(), sends()], [true, false], "after a new window");
 }
 
 /// The window system tells its order only while a drag can cross windows, and a Wayland app does not ask: it would connect

@@ -258,14 +258,13 @@ pub(super) fn native_of(ctx: &Context, viewport: ViewportId) -> Option<NativeWin
 }
 
 /// The OS window of `viewport` that the system finds in its window order
-/// ([`WindowSystem::window_order`](craft_window::system::WindowSystem::window_order)). On macOS and X11 it
-/// is found by the title it has now, which an app may change after the window opened, the root's too. AppKit reports that of
-/// every window; on X11 it is the one last given to the window. Call it on Linux only where the app's windows are X11
-/// windows.
+/// ([`WindowSystem::window_order`](craft_window::system::WindowSystem::window_order)). On X11 the
+/// root is found by its id ([`keep_root_for_order`]). The others there, and every window on macOS, are found by the title they
+/// have now, which an app may change after the window opened. AppKit reports it; on X11 it is the one last given to the
+/// window. Call it on Linux only where the app's windows are X11 windows.
 pub(super) fn native_in_order(ctx: &Context, viewport: ViewportId) -> Option<NativeWindow> {
-    #[cfg(feature = "testing")]
-    if let Some(stand_in) = PerViewport::<Record>::with(ctx, viewport, |record| record.stand_in.clone()) {
-        return Some(stand_in);
+    if let Some(given) = PerViewport::<Record>::with(ctx, viewport, |record| record.in_order.clone()) {
+        return Some(given);
     }
     match os_of(ctx) {
         Os::Mac => NativeWindow::titled(&viewports::title(ctx, viewport)?, None),
@@ -314,6 +313,16 @@ pub fn route_root(ctx: &Context, handle: impl FnOnce() -> Option<NativeWindow>) 
     if matches!(shared(ctx, |shared| shared.root_frame.clone()), Some(Frame::Integrated(_))) {
         route_hit_test(ctx, ViewportId::ROOT);
         keep_borderless(ctx, ViewportId::ROOT);
+    }
+}
+
+/// Keeps the root's X11 window for the window order alone ([`native_in_order`]). `handle` finds it from eframe's window
+/// handle and runs until it is known.
+#[doc(hidden)]
+pub fn keep_root_for_order(ctx: &Context, handle: impl FnOnce() -> Option<NativeWindow>) {
+    if PerViewport::<Record>::with(ctx, ViewportId::ROOT, |record| record.in_order.is_none()) {
+        let root = handle();
+        PerViewport::<Record>::with(ctx, ViewportId::ROOT, |record| record.in_order = root);
     }
 }
 

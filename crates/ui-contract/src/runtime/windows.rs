@@ -57,6 +57,8 @@ pub(crate) use lift::{
     shows_mark, shows_mark_of,
 };
 pub(crate) use mark_window::takes_lines;
+#[doc(hidden)]
+pub use native::keep_root_for_order;
 #[cfg(windows)]
 #[doc(hidden)]
 pub use native::route_root;
@@ -312,9 +314,9 @@ pub(crate) struct Record {
     passes_pointer: bool,
     #[cfg(feature = "testing")]
     first_route_while_hidden: Option<bool>,
-    /// The OS window a test gives the window ([`set_native`]).
-    #[cfg(feature = "testing")]
-    stand_in: Option<NativeWindow>,
+    /// The OS window the system finds in its window order for this one, where the host was given it: the root's on X11
+    /// ([`keep_root_for_order`]), and what a test gives. It serves for nothing else, unlike `native`.
+    in_order: Option<NativeWindow>,
     /// The root frame in which the dialog started waiting for the palettes to lower.
     awaits_palettes_since: Option<u64>,
     /// The last OS move or resize the window was handed.
@@ -456,7 +458,7 @@ pub(crate) fn take_sent(ctx: &Context) -> Vec<(ViewportId, WindowAction)> {
 /// Gives `viewport`'s window an OS window for the window order, or none.
 #[cfg(feature = "testing")]
 pub(crate) fn set_native(ctx: &Context, viewport: ViewportId, native: Option<NativeWindow>) {
-    PerViewport::<Record>::with(ctx, viewport, |record| record.stand_in = native);
+    PerViewport::<Record>::with(ctx, viewport, |record| record.in_order = native);
 }
 
 /// Whether the first hit-test routing attempt preceded the viewport's first reveal.

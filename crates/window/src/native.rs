@@ -159,7 +159,17 @@ pub struct NativeWindow {
     #[cfg(windows)]
     hwnd: crate::win32::Hwnd,
     #[cfg(not(windows))]
-    title: String,
+    known: Known,
+}
+
+/// What tells a window apart from the app's others.
+#[cfg(not(windows))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Known {
+    Title(String),
+    /// The id of an X11 window.
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    Id(u32),
 }
 
 impl NativeWindow {
@@ -180,21 +190,41 @@ impl NativeWindow {
         #[cfg(not(windows))]
         {
             let _ = client_origin;
-            cfg!(all(feature = "appkit", target_os = "macos")).then(|| NativeWindow { title: title.to_owned() })
+            cfg!(all(feature = "appkit", target_os = "macos")).then(|| NativeWindow::by_title(title.to_owned()))
         }
+    }
+
+    #[cfg(not(windows))]
+    fn by_title(title: String) -> Self {
+        NativeWindow { known: Known::Title(title) }
     }
 
     /// This process's window titled `title` on the X server, by which
     /// [`WindowSystem::window_order`](crate::system::WindowSystem::window_order) places it. It serves for nothing else: what
-    /// is set on it has no effect. `None` for an empty title, and where craft-window does not support X11.
+    /// is set on it has no effect. `None` for an empty title, and where craft-window does not support X11. A window whose id
+    /// is known is better found by that ([`of_x11_id`](Self::of_x11_id)).
     pub fn on_x11(title: &str) -> Option<Self> {
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
         {
-            (!title.is_empty()).then(|| NativeWindow { title: title.to_owned() })
+            (!title.is_empty()).then(|| NativeWindow::by_title(title.to_owned()))
         }
         #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
         {
             let _ = title;
+            None
+        }
+    }
+
+    /// The window with the id `window` on the X server, for the same use as one of [`on_x11`](Self::on_x11). No other
+    /// window's title can be confused with it. `None` where craft-window does not support X11.
+    pub fn of_x11_id(window: u32) -> Option<Self> {
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+        {
+            Some(NativeWindow { known: Known::Id(window) })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+        {
+            let _ = window;
             None
         }
     }
@@ -209,7 +239,7 @@ impl NativeWindow {
         }
         #[cfg(not(windows))]
         {
-            NativeWindow { title: format!("stand-in {number}") }
+            NativeWindow::by_title(format!("stand-in {number}"))
         }
     }
 
@@ -226,22 +256,34 @@ impl NativeWindow {
         // eframe runs the app on the main thread; anywhere else AppKit is out of reach.
         let mtm = objc2::MainThreadMarker::new()?;
         let ordered = objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows();
-        Some(ordered.iter().map(|window| NativeWindow { title: window.title().to_string() }).collect())
+        Some(ordered.iter().map(|window| NativeWindow::by_title(window.title().to_string())).collect())
     }
 
-    /// The app's windows on the X server from front to back, by their titles; `None` where the window manager tells no order.
+    /// The app's windows on the X server from front to back, those of `windows` known by their id by that and the others by
+    /// their titles; `None` where the window manager tells no order.
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
-    pub(crate) fn managed_front_to_back() -> Option<Vec<NativeWindow>> {
-        Some(crate::x11::titles_front_to_back()?.into_iter().map(|title| NativeWindow { title }).collect())
+    pub(crate) fn managed_front_to_back(windows: &[NativeWindow]) -> Option<Vec<NativeWindow>> {
+        let known = |(id, title): (u32, Option<String>)| {
+            let by_id = NativeWindow { known: Known::Id(id) };
+            if windows.contains(&by_id) { Some(by_id) } else { title.map(NativeWindow::by_title) }
+        };
+        Some(crate::x11::listed_front_to_back()?.into_iter().filter_map(known).collect())
     }
 
-    /// The window `handle` names (the root window's handle from eframe's `Frame`). `None` for a handle of another
-    /// platform.
-    #[cfg(windows)]
+    /// The window `handle` names (the root window's handle from eframe's `Frame`): on Windows a Win32 window, elsewhere an
+    /// X11 window, as [`of_x11_id`](Self::of_x11_id) gives it. `None` for any other handle, such as a Wayland one.
+    #[cfg(any(windows, target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
     pub fn of_handle(handle: &impl raw_window_handle::HasWindowHandle) -> Option<Self> {
-        let raw = handle.window_handle().ok()?.as_raw();
-        let raw_window_handle::RawWindowHandle::Win32(win32) = raw else { return None };
-        Some(NativeWindow { hwnd: crate::win32::Hwnd::new(win32.hwnd.get()) })
+        use raw_window_handle::RawWindowHandle;
+        match handle.window_handle().ok()?.as_raw() {
+            #[cfg(windows)]
+            RawWindowHandle::Win32(win32) => Some(NativeWindow { hwnd: crate::win32::Hwnd::new(win32.hwnd.get()) }),
+            #[cfg(not(windows))]
+            RawWindowHandle::Xlib(xlib) => Self::of_x11_id(u32::try_from(xlib.window).ok()?),
+            #[cfg(not(windows))]
+            RawWindowHandle::Xcb(xcb) => Self::of_x11_id(xcb.window.get()),
+            _ => None,
+        }
     }
 
     /// The Win32 `HWND` value of the window, which a driver dialog takes as its owner; `None` on other platforms.
@@ -266,7 +308,11 @@ impl NativeWindow {
         }
         #[cfg(not(windows))]
         {
-            crate::mac::set_opacity(&self.title, opacity)
+            match &self.known {
+                Known::Title(title) => crate::mac::set_opacity(title, opacity),
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+                Known::Id(_) => false,
+            }
         }
     }
 

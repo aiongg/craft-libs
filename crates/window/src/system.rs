@@ -129,13 +129,14 @@ pub trait WindowSystem: Send + Sync {
 
     /// The order the desktop shows `windows` in: their places in `windows`, that of the window in front first. A window the
     /// platform cannot place is left out, so the result may hold fewer than were given, or none. `None` where the
-    /// platform tells no order (Wayland, the web, and X11 without a window manager that lists its windows). Read while a
-    /// drag can cross from one window of the app to another.
+    /// platform tells no order (Wayland, the web, and X11 without a running window manager that lists its windows and says so in
+    /// `_NET_SUPPORTED`). Read while a drag can cross from one window of the app to another.
     ///
     /// Windows places every window that is still open. On macOS and X11 (XWayland included) the app's windows are told apart
-    /// by their titles alone, so a window whose title another shown or given window has too is left out. So is a window
-    /// that AppKit does not show, or that the X11 window manager does not list. Ask on X11 only for an app whose windows are
-    /// X11 windows ([`NativeWindow::on_x11`]): the first call connects to the X server.
+    /// by their titles, so a window whose title another shown or given window has too is left out. On X11 this does not
+    /// hold for a window given by its id ([`NativeWindow::of_x11_id`]), nor does its title count for the others. A window
+    /// that AppKit does not show, or that the X11 window manager does not list, is left out too. Ask on X11 only for an app
+    /// whose windows are X11 windows: the first call connects to the X server.
     fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
         let _ = windows;
         None
@@ -327,7 +328,7 @@ impl WindowSystem for SystemWindows {
     }
 
     /// Windows walks its Z order from the top; AppKit's `NSApplication.orderedWindows` is read on the main thread; on X11 it
-    /// is the window manager's `_NET_CLIENT_LIST_STACKING`.
+    /// is the running window manager's `_NET_CLIENT_LIST_STACKING`.
     fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
         #[cfg(all(feature = "appkit", target_os = "macos"))]
         {
@@ -339,7 +340,7 @@ impl WindowSystem for SystemWindows {
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
         {
-            Some(front_to_back(&NativeWindow::managed_front_to_back()?, windows))
+            Some(front_to_back(&NativeWindow::managed_front_to_back(windows)?, windows))
         }
         #[cfg(not(any(
             all(feature = "appkit", target_os = "macos"),
@@ -933,9 +934,9 @@ impl FakeSystem {
         self.with(|state| state.active = active);
     }
 
-    /// Sets the order the test system tells of the app's windows ([`NativeWindow::stand_in`], or
-    /// [`NativeWindow::on_x11`] for one the app finds by its title), the one in front first; `None` where the platform does
-    /// not tell. It leaves out the windows missing here.
+    /// Sets the order the test system tells of the app's windows ([`NativeWindow::stand_in`], or for X11
+    /// [`NativeWindow::on_x11`] and [`NativeWindow::of_x11_id`]), the one in front first; `None` where the platform does not
+    /// tell. It leaves out the windows missing here.
     pub fn set_window_order(&self, order: Option<Vec<NativeWindow>>) {
         self.with(|state| state.order = order);
     }

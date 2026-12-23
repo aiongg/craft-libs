@@ -7,7 +7,6 @@ use super::SuiteFollow;
 use super::embed::{self, CloseDecision};
 use crate::runtime::InstallSpec;
 use crate::runtime::frame::{FrameInput, FrameOutput, request_repaint_after};
-use crate::runtime::windows::{WindowAction, WindowHost};
 use craft_behavior::placement::Defaults;
 use craft_host::target::{Backend, ShellInfo};
 use craft_platform::diagnostics::RuntimeDiagnostics;
@@ -470,10 +469,6 @@ fn create<A: ShellApp + 'static>(
         // The suite's interface face; an app that installs its own fonts in `make` replaces it.
         let fonts = crate::fonts::UiFonts::new(&crate::fonts::I18nScripts);
         embed::install(&cc.egui_ctx, install, &fonts).map_err(|error| format!("the runtime could not be installed: {error}"))?;
-        if !spec.windowless_root {
-            // The title the window opened with, which on X11 only the window host can tell.
-            WindowHost::of(&cc.egui_ctx).act(egui::ViewportId::ROOT, WindowAction::SetTitle(spec.title));
-        }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = requests.ctx.set(cc.egui_ctx.clone());
         Ok(Box::new(Driver {

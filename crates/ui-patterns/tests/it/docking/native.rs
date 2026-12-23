@@ -944,7 +944,6 @@ fn of_two_overlapping_palettes_the_one_the_system_has_in_front_takes_the_drop() 
     let told = Overlap { told: Some(&[1, 4, 3, 0]), ..Overlap::X11 };
     let cases = [
         (Overlap { os: Os::Mac, then: Then::Away, ..told }, 4),
-        (told, 4),
         (Overlap { os: Os::Windows, ..told }, 4),
         (Overlap { os: Os::Windows, told: Some(&[1, 4, 0]), ..told }, 3),
     ];

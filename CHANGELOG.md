@@ -21,12 +21,13 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Where floating panels overlap, the one the desktop shows in front alone gets the drag, shows the mark and takes the drop.
   `craft_window::system::WindowSystem::window_order` tells the order of the app's windows on Windows, macOS and X11
   (XWayland included), and is read only during a drag. An implementation of the trait that wraps `SystemWindows` passes the
-  call on; one that leaves it out tells no order. Without one, as under an X11 window manager that does not list its windows
-  (`_NET_CLIENT_LIST_STACKING`), the panel in front is the one that last opened, was pressed, got the focus, was raised, was
-  shown again or took its level back.
-- On X11 the windows are found in that order by their titles (`NativeWindow::on_x11`), so two with one title keep the place
-  the app knows. A main window is found by the title it got from `app::run`, `AppShell::window_title` or
-  `WindowAction::SetTitle`, not by one the app sends through egui itself.
+  call on; one that leaves it out tells no order. Without one, as on X11 without a running window manager that lists its
+  windows (`_NET_CLIENT_LIST_STACKING`) and says so in `_NET_SUPPORTED`, the panel in front is the one that last opened, was
+  pressed, got the focus, was raised, was shown again or took its level back.
+- On X11 the main window is found in that order by its id (`NativeWindow::of_x11_id`), which `embed::before_ui` takes from
+  the handle it is given. The other windows are found by their titles (`NativeWindow::on_x11`), so two of them with one
+  title keep the place the app knows, as does one the app titles through egui itself. `NativeWindow::of_handle` takes X11
+  handles too.
 - `WindowAction::SetTitle` sends a title again after a new title of the window's builder replaced it.
 - `WindowHost::viewport_at` and `viewports_at` list windows in that order, by their level first: a floating panel comes
   before the main window under it, also when the main window has the focus.

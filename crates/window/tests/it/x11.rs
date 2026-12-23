@@ -155,9 +155,10 @@ fn a_rects_window_shows_its_rects_alone_and_lets_the_pointer_through() {
     desktop.shows("another window", &first(true));
 }
 
-/// The order is the one the window manager lists, from the front, of this process's windows that have a title of their own.
-/// What else it lists is left out, a window that is gone since included, and that one spoils nothing for a `RectsWindow` on
-/// the same connection. Without a list no order is told.
+/// The order is the one the window manager lists, from the front: of this process's windows with a title of their own, and of
+/// one given by its id whatever its title. What else it lists is left out, a window that is gone since included, and that
+/// one spoils nothing for a `RectsWindow` on the same connection. No order is told unless a window manager runs that says it
+/// keeps the list, also where one that is gone left it behind.
 #[test]
 #[ignore = "opens windows: run it on an X server of its own, as the module says"]
 fn the_window_order_is_the_one_the_window_manager_lists() {
@@ -165,36 +166,56 @@ fn the_window_order_is_the_one_the_window_manager_lists() {
     let (connection, screen) = x11rb::connect(None).expect("an X server");
     let root = connection.setup().roots[screen].root;
     let atom = |name: &str| connection.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom;
-    let [list, pid, name, utf8] = ["_NET_CLIENT_LIST_STACKING", "_NET_WM_PID", "_NET_WM_NAME", "UTF8_STRING"].map(atom);
-    let window = |owner: Option<u32>, title: &str| {
+    let [list, supported, check] = ["_NET_CLIENT_LIST_STACKING", "_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK"].map(atom);
+    let [pid, name, utf8] = ["_NET_WM_PID", "_NET_WM_NAME", "UTF8_STRING"].map(atom);
+    let open = || {
         let window = connection.generate_id().unwrap();
         let look = CreateWindowAux::new();
         connection.create_window(0, window, root, 0, 0, 9, 9, 0, WindowClass::INPUT_OUTPUT, 0, &look).unwrap().check().unwrap();
+        window
+    };
+    let set = |window: Window, property: u32, kind: AtomEnum, values: &[u32]| {
+        connection.change_property32(PropMode::REPLACE, window, property, kind, values).unwrap().check().unwrap();
+    };
+    let window = |owner: Option<u32>, title: &str| {
+        let window = open();
         if let Some(owner) = owner {
-            connection.change_property32(PropMode::REPLACE, window, pid, AtomEnum::CARDINAL, &[owner]).unwrap().check().unwrap();
+            set(window, pid, AtomEnum::CARDINAL, &[owner]);
         }
         connection.change_property8(PropMode::REPLACE, window, name, utf8, title.as_bytes()).unwrap().check().unwrap();
         window
     };
+    let close = |window: Window| connection.destroy_window(window).unwrap().check().unwrap();
     let own = Some(std::process::id());
     let [main, layers, twin, other_twin] = ["Poster", "Ebenen – 圖層", "Swatches", "Swatches"].map(|title| window(own, title));
     let (foreign, unowned, unlisted) = (window(Some(1), "Poster"), window(None, "Ebenen – 圖層"), window(own, "Unlisted"));
     let old = window(own, "");
     connection.change_property8(PropMode::REPLACE, old, AtomEnum::WM_NAME, AtomEnum::STRING, b"Brushes").unwrap().check().unwrap();
     let gone = window(own, "Gone");
-    connection.destroy_window(gone).unwrap().check().unwrap();
+    close(gone);
 
     let titles = ["Gone", "Unlisted", "Swatches", "Brushes", "Ebenen – 圖層", "Poster"];
-    let order = || {
-        let windows = titles.map(|title| NativeWindow::on_x11(title).expect("a title"));
-        SystemWindows.window_order(&windows).map(|order| order.into_iter().map(|at| titles[at]).collect::<Vec<_>>())
+    let order_with = |ids: &[Window]| {
+        let titled = titles.iter().map(|title| NativeWindow::on_x11(title).expect("a title"));
+        let windows: Vec<_> = titled.chain(ids.iter().map(|id| NativeWindow::of_x11_id(*id).expect("an id"))).collect();
+        let named = |at: usize| titles.get(at).copied().unwrap_or("by id");
+        SystemWindows.window_order(&windows).map(|order| order.into_iter().map(named).collect::<Vec<_>>())
     };
-    let lists = |windows: &[Window]| connection.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, windows).unwrap().check().unwrap();
+    let order = || order_with(&[]);
+    let lists = |windows: &[Window]| set(root, list, AtomEnum::WINDOW, windows);
     assert_eq!(order(), None, "no window manager lists the windows");
     let mut rects = SystemWindows.open_rects().expect("the server gives the window");
 
+    let manager = open();
+    for window in [root, manager] {
+        set(window, check, AtomEnum::WINDOW, &[manager]);
+    }
+    set(root, supported, AtomEnum::ATOM, &[name, list]);
+    assert_eq!(order(), None, "it has not listed them yet");
     lists(&[main, foreign, twin, gone, layers, unowned, old, other_twin]);
     assert_eq!(order().as_deref(), Some(["Brushes", "Ebenen – 圖層", "Poster"].as_slice()));
+    assert_eq!(order_with(&[twin]).as_deref(), Some(["Swatches", "Brushes", "Ebenen – 圖層", "by id", "Poster"].as_slice()), "one twin by its id");
+    assert_eq!(order_with(&[unowned, gone]).as_deref(), Some(["Brushes", "by id", "Ebenen – 圖層", "by id", "Poster"].as_slice()), "no title needed");
     lists(&[old, layers, foreign, gone, main, unowned, twin]);
     assert_eq!(
         order().as_deref(),
@@ -203,12 +224,28 @@ fn the_window_order_is_the_one_the_window_manager_lists() {
     );
     lists(&[gone, foreign]);
     assert_eq!(order().as_deref(), Some([].as_slice()), "none of this process");
+
+    lists(&[main]);
+    let told = || order().is_some();
+    assert!(told());
+    set(root, supported, AtomEnum::ATOM, &[name]);
+    assert!(!told(), "the window manager does not say it keeps the list");
+    set(root, supported, AtomEnum::ATOM, &[name, list]);
+    set(manager, check, AtomEnum::WINDOW, &[main]);
+    assert!(!told(), "the window of the check is another one's by now");
+    set(manager, check, AtomEnum::WINDOW, &[manager]);
+    assert!(told());
+    close(manager);
+    assert!(!told(), "the window manager is gone and its list is left");
     assert!(rects.show([0, 0], [9, 9], &[]) && rects.hide(), "a window that is gone is no error of the rects");
 
     drop(rects);
-    connection.delete_property(root, list).unwrap().check().unwrap();
-    assert_eq!(order(), None, "the window manager is gone");
+    connection.delete_property(root, check).unwrap().check().unwrap();
+    assert!(!told(), "no window manager to check");
+    for property in [list, supported] {
+        connection.delete_property(root, property).unwrap().check().unwrap();
+    }
     for window in [main, layers, twin, other_twin, foreign, unowned, unlisted, old] {
-        connection.destroy_window(window).unwrap().check().unwrap();
+        close(window);
     }
 }
