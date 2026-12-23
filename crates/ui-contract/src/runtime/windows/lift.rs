@@ -6,7 +6,7 @@
 //! The mark of a drop target is lifted too while a drag moves another window over it ([`lift_drop_mark`]).
 
 use super::host::desktop_scale_of;
-use super::native::{WindowAction, act};
+use super::native::{WindowAction, act, restack};
 use super::shell::{SeeThrough, base_shell, os_of, see_through};
 use super::viewport::{ViewportOpen, show_viewport, stands_above_layers, take_close_request, yield_to_inline_popup};
 use super::{FOCUS_HANDOFF_WAIT, Record, WindowHost, WindowLevel, WindowSpec, app_away, is_document, mark_window, opens_over, shared, stacking};
@@ -619,7 +619,7 @@ fn open_lift(ctx: &Context, lift: &LiftWindow, mut body: impl FnMut(&mut egui::U
         }
     })?;
     if covered && !PerViewport::<Record>::with(ctx, window, |record| record.lowered) {
-        viewports::restack(ctx, window);
+        restack(ctx, window);
         PerViewport::<Record>::with(ctx, window, |record| record.in_front_since = Some(frame));
     }
     let owner_focused = lift.owner_facts.focus_reported;

@@ -23,7 +23,7 @@ use craft_ui::runtime::InstallSpec;
 use craft_ui::runtime::env::{Direction, RootEnv, Scale, with_env};
 use craft_ui::runtime::focus::FocusPolicy;
 use craft_ui::runtime::overlay::CloseReason;
-use craft_ui::runtime::windows::{WindowAction, WindowHost, WindowLevel, WindowSpec};
+use craft_ui::runtime::windows::{WindowAction, WindowHost, WindowLevel, WindowSpec, os_of};
 use craft_ui::style::StyleCx;
 use craft_ui::testing::input::key_press;
 use craft_ui::testing::pointer::{moved, part_rect_of_node, press, release, trackpad, wheel};
@@ -1129,6 +1129,11 @@ fn focus(on: bool) -> ViewportInfo {
 /// The shell of a native Linux window on `backend`, on whatever platform the trials run.
 fn linux_on(backend: Backend) -> ShellInfo {
     ShellInfo::default().os(Os::Linux).backend(backend).caps(Caps::native(Os::Linux))
+}
+
+fn on_mac() -> Windows {
+    let shell = ShellInfo::default().os(Os::Mac).runtime(Runtime::Native).caps(Caps::native(Os::Mac));
+    Windows::with(InstallSpec::new(shell, Arc::new(FakeSystem::new())))
 }
 
 fn on_x11() -> Windows {
@@ -3005,11 +3010,18 @@ fn an_owned_tool_palette_stays_maximized_when_its_document_changes_taskbar_entry
 
 /// A palette stands as an ordinary window while an app-modal layer in the main window blocks it, so the modal is never
 /// behind a palette: the frame after the modal opens builds the palette's window at the ordinary level, a later frame
-/// raises the main window above it once, by its level (egui ignores `Focus` for a window that has focus), and the
-/// palette stands above the app's windows again once the modal closes.
+/// raises the main window above it once, without the focus (egui ignores `Focus` for a window that has focus), and the
+/// palette stands above the app's windows again once the modal closes. The raise goes by the window's level, or on macOS,
+/// where a level change moves no window, by AppKit.
 #[trial]
 fn a_palette_stands_behind_the_window_that_holds_a_modal() {
-    let windows = Windows::new();
+    for windows in [on_x11(), on_mac()] {
+        stands_behind_the_window_that_holds_a_modal(&windows);
+    }
+}
+
+fn stands_behind_the_window_that_holds_a_modal(windows: &Windows) {
+    let mac = os_of(&windows.ctx) == Os::Mac;
     windows.root_info(ViewportInfo { focused: Some(true), ..ViewportInfo::default() });
     let frame = |modal: bool| {
         let out = windows.frame(vec![], vec![], |ui| {
@@ -3027,24 +3039,25 @@ fn a_palette_stands_behind_the_window_that_holds_a_modal() {
             .filter(|(id, command)| *id == ViewportId::ROOT && matches!(command, ViewportCommand::WindowLevel(_) | ViewportCommand::Focus))
             .map(|(_, command)| command.clone())
             .collect();
-        (builder_titled(&out, "tool").1.window_level, raise)
+        (builder_titled(&out, "tool").1.window_level, (raise, out.fronted))
     };
+    let none = || (vec![], vec![]);
     let (on_top, normal) = (Some(egui::WindowLevel::AlwaysOnTop), Some(egui::WindowLevel::Normal));
-    assert_eq!(frame(false), (on_top, vec![]), "no modal: the palette stands above the main window");
+    assert_eq!(frame(false), (on_top, none()), "no modal: the palette stands above the main window");
     let frames: Vec<_> = (0..4).map(|_| frame(true)).collect();
     assert_eq!(frames.last().map(|(level, _)| *level), Some(normal), "the modal open: the palette is an ordinary window");
-    let raises: Vec<usize> = frames.iter().enumerate().filter(|(_, (_, raise))| !raise.is_empty()).map(|(at, _)| at).collect();
+    let raises: Vec<usize> = frames.iter().enumerate().filter(|(_, (_, raise))| *raise != none()).map(|(at, _)| at).collect();
     let lowered = frames.iter().position(|(level, _)| *level == normal);
     assert_eq!(raises.len(), 1, "the main window is raised once: {frames:?}");
     assert!(lowered.is_some_and(|lowered| raises[0] > lowered), "the raise follows the frame that lowered the palette: {frames:?}");
     let level = |level| ViewportCommand::WindowLevel(level);
     assert_eq!(
         frames[raises[0]].1,
-        vec![level(egui::WindowLevel::AlwaysOnTop), level(egui::WindowLevel::Normal)],
-        "the raise stands the main window above every window and back, without focus"
+        if mac { (vec![], vec![ViewportId::ROOT]) } else { (vec![level(egui::WindowLevel::AlwaysOnTop), level(egui::WindowLevel::Normal)], vec![]) },
+        "the raise puts the main window in front, or stands it above every window and back, without focus"
     );
     frame(false);
-    assert_eq!(frame(false), (on_top, vec![]), "the modal closed: the palette stands above again");
+    assert_eq!(frame(false), (on_top, none()), "the modal closed: the palette stands above again");
 }
 
 /// A Windows palette hides while its document owner shows an inline app modal, and returns once the modal closes.
@@ -4248,7 +4261,8 @@ fn a_windows_palette_hides_while_the_app_shows_its_own_modal_in_its_owner() {
 /// and Windows left such a dialog hidden behind its opener.
 #[trial]
 fn a_dialog_opened_from_a_dialogs_window_comes_in_front_of_it() {
-    let windows = Windows::new();
+    // By its level: on macOS AppKit puts it in front.
+    let windows = on_x11();
     let place = Some(Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::splat(300.0)));
     windows.child_info(ViewportInfo { focused: Some(true), inner_rect: place, outer_rect: place, ..ViewportInfo::default() });
     let dialog = || ContainerProps::new().mount(Mount::viewport_with(Overlay::modal(), WindowSpec::dialog()));
@@ -4378,7 +4392,12 @@ fn a_palette_stands_behind_a_dialogs_own_window_once_the_app_is_idle() {
 /// the dialog, and every one as the app gets the focus back.
 #[trial]
 fn a_dialogs_own_window_stays_above_palettes_lowered_after_it_opened() {
-    let windows = on_x11();
+    for windows in [on_x11(), on_mac()] {
+        dialog_stays_above_palettes_lowered_after_it_opened(&windows);
+    }
+}
+
+fn dialog_stays_above_palettes_lowered_after_it_opened(windows: &Windows) {
     let frame = |dialog: bool, second: bool| {
         let out = windows.frame(vec![], vec![], |ui| {
             Palette::new("tool", Some(WindowSpec::tool())).show(ui, |_, _| {});
@@ -4391,8 +4410,7 @@ fn a_dialogs_own_window_stays_above_palettes_lowered_after_it_opened() {
             }
         });
         let own = out.builders.iter().find(|(_, builder)| builder.title.as_deref() == Some("dialog")).map(|(id, _)| *id);
-        let raise = (own, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-        out.commands.iter().filter(|(id, command)| (Some(*id), command) == (raise.0, &raise.1)).count()
+        own.map_or(0, |own| out.raises(own))
     };
     let raises = |frames: usize, second: bool| (0..frames).map(|_| frame(true, second)).sum::<usize>();
     windows.child_info(ViewportInfo { focused: Some(false), ..ViewportInfo::default() });
@@ -9511,7 +9529,12 @@ fn a_menu_opened_from_a_menu_stays_above_it_when_the_outer_one_is_lifted_later()
 
 #[trial]
 fn an_open_submenu_is_raised_after_its_menu_is_restacked() {
-    let windows = on_x11();
+    for windows in [on_x11(), on_mac()] {
+        submenu_is_raised_after_its_menu_is_restacked(&windows);
+    }
+}
+
+fn submenu_is_raised_after_its_menu_is_restacked(windows: &Windows) {
     let desktop = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
     windows.root_info(ViewportInfo { focused: Some(true), inner_rect: Some(desktop), ..ViewportInfo::default() });
     let palette = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
@@ -9549,7 +9572,7 @@ fn an_open_submenu_is_raised_after_its_menu_is_restacked() {
     let inner = inner.into_iter().find(|window| *window != outer).expect("the inner menu must be lifted too");
     assert!(windows.in_front(inner, outer), "the submenu is initially above the outer menu");
     let raises: Vec<Out> = (0..7).map(|_| frame(true, true)).collect();
-    let raised = |out: &Out, window| out.commands.contains(&(window, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop)));
+    let raised = |out: &Out, window| out.raises(window) > 0;
     let outer_frame = raises.iter().rposition(|out| raised(out, outer)).expect("the second palette restacks the outer menu");
     assert!(
         raises[outer_frame + 1..].iter().any(|out| raised(out, inner)),
@@ -9675,10 +9698,7 @@ fn a_palette_level_document_window_stays_shown_under_a_modal_or_menu_of_the_root
     assert!(!under_modal.iter().any(hidden), "the document window stays shown under the modal");
     assert_eq!(under_modal.last().and_then(level), Some(egui::WindowLevel::Normal), "under the modal it is an ordinary window");
     assert!(
-        under_modal
-            .iter()
-            .flat_map(|out| &out.commands)
-            .any(|(id, command)| *id == ViewportId::ROOT && matches!(command, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop))),
+        under_modal.iter().any(|out| out.raises(ViewportId::ROOT) > 0),
         "the main window, which holds the dialog, is raised above the document window"
     );
     let after: Vec<Out> = (0..3).map(|_| frame(false, false)).collect();
@@ -9711,12 +9731,7 @@ fn a_document_window_opened_under_a_raised_modal_of_the_root_gets_the_modal_rais
             Modal { common: Common::new(), props }.id_salt("dialog").show(ui, |_, _| {});
         })
     };
-    let raises = |outs: &[Out]| {
-        outs.iter()
-            .flat_map(|out| &out.commands)
-            .filter(|(id, command)| *id == ViewportId::ROOT && matches!(command, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop)))
-            .count()
-    };
+    let raises = |outs: &[Out]| outs.iter().map(|out| out.raises(ViewportId::ROOT)).sum::<usize>();
     let first: Vec<Out> = (0..6).map(|_| frame(false)).collect();
     assert!(raises(&first) > 0, "the main window, which holds the dialog, is raised above the first document window");
     let opened: Vec<Out> = (0..6).map(|_| frame(true)).collect();
@@ -9848,12 +9863,7 @@ fn raise_after_another_palette(extra_pass: bool) -> (usize, usize) {
             }
         })
     };
-    let raises = |out: &Out| {
-        out.commands
-            .iter()
-            .filter(|(id, command)| *id == ViewportId::ROOT && *command == ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop))
-            .count()
-    };
+    let raises = |out: &Out| out.raises(ViewportId::ROOT);
     assert!((0..6).map(|_| raises(&frame(false, false))).sum::<usize>() > 0, "the original palette lowered");
     let scheduling = raises(&frame(true, extra_pass));
     let early = if extra_pass {

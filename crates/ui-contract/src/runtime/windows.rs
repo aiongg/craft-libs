@@ -109,6 +109,9 @@ pub(crate) struct Shared {
     /// The opacity requests since the last [`take_sent`], for trials: the platform applies them out of reach.
     #[cfg(feature = "testing")]
     sent: Vec<(ViewportId, WindowAction)>,
+    /// The windows put in front on macOS since the last [`take_fronted`], for trials: AppKit does it, by no command.
+    #[cfg(feature = "testing")]
+    fronted: Vec<ViewportId>,
     shell: Option<ShellInfo>,
     /// The shell is the machine's own, as the testing fixtures install it, and no trial set an OS on it since.
     #[cfg(feature = "testing")]
@@ -453,6 +456,12 @@ fn shared<R>(ctx: &Context, f: impl FnOnce(&mut Shared) -> R) -> R {
 #[cfg(feature = "testing")]
 pub(crate) fn take_sent(ctx: &Context) -> Vec<(ViewportId, WindowAction)> {
     shared(ctx, |shared| std::mem::take(&mut shared.sent))
+}
+
+/// The windows put in front on macOS since the last call, in order.
+#[cfg(feature = "testing")]
+pub(crate) fn take_fronted(ctx: &Context) -> Vec<ViewportId> {
+    shared(ctx, |shared| std::mem::take(&mut shared.fronted))
 }
 
 /// Gives `viewport`'s window an OS window for the window order, or none.

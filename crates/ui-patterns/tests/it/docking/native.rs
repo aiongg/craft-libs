@@ -336,6 +336,8 @@ struct NativeDock {
     painted: Vec<(ViewportId, Vec<Shape>)>,
     /// The commands every window got in the last frame.
     sent: Vec<(ViewportId, ViewportCommand)>,
+    /// The windows AppKit put in front in the last frame.
+    fronted: Vec<ViewportId>,
     /// Whether Auto-Collapse Iconic Panels is on in the frames of a collapsed palette.
     auto_collapse: bool,
     /// The panel the next frame asks the dock to raise (`DockArea::raise`).
@@ -390,6 +392,7 @@ impl NativeDock {
             lifted: Vec::new(),
             painted: Vec::new(),
             sent: Vec::new(),
+            fronted: Vec::new(),
             auto_collapse: false,
             raise: None,
             cells,
@@ -446,6 +449,7 @@ impl NativeDock {
         self.lifted = out.shapes.iter().filter(|(viewport, _)| is_lifted(&self.windows.ctx, *viewport)).cloned().collect();
         self.painted = out.shapes;
         self.sent = out.commands.clone();
+        self.fronted = out.fronted.clone();
         for (_, builder) in out.builders.into_iter().filter(|(viewport, _)| Some(*viewport) == palette) {
             match self.builder.as_mut() {
                 Some(kept) => {
@@ -1098,6 +1102,7 @@ fn a_drop_mark_under_a_dragged_palette_shows_in_a_still_window_above_it_on_macos
     // Each frame until the mark's window is above the palette: what the target's window painted, whether the mark's
     // window ran, and what the windows were sent.
     let mut frames = Vec::new();
+    let mut fronted = Vec::new();
     let mut mark = Vec::new();
     let mut opened = None;
     for frame in 0..8 {
@@ -1107,6 +1112,7 @@ fn a_drop_mark_under_a_dragged_palette_shows_in_a_still_window_above_it_on_macos
             opened.get_or_insert((frame, *window));
             mark = rects(shapes);
         }
+        fronted.push(dock.fronted.clone());
         frames.push((rects(&dock.root_shapes), !dock.lifted.is_empty(), dock.sent.clone()));
     }
     let (opened, window) = opened.expect("a window above the palette shows the mark");
@@ -1122,10 +1128,10 @@ fn a_drop_mark_under_a_dragged_palette_shows_in_a_still_window_above_it_on_macos
     assert!(!doubled, "the target's window leaves the mark to the window above it");
     // The focus the new window may have taken goes back to the palette, which that brings in front.
     let focused = frames.iter().rposition(|(_, _, sent)| sent.contains(&(palette, ViewportCommand::Focus)));
-    let on_top = ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop);
-    let raised = frames.iter().rposition(|(_, _, sent)| sent.contains(&(window, on_top.clone())));
+    let raised = fronted.iter().rposition(|fronted| fronted.contains(&window));
     assert_eq!(focused, Some(opened), "the palette keeps the focus as the window opens");
     assert!(raised > focused, "the mark's window goes above the palette again: {raised:?} after {focused:?}");
+    assert!(dock.windows.in_front(window, palette), "and stays there");
     let until_raised = &frames[marked..=raised.expect("the window was raised")];
     assert!(until_raised.iter().all(|(root, ..)| own(root)), "the target's window paints the mark until then");
 

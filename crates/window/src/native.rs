@@ -316,6 +316,24 @@ impl NativeWindow {
         }
     }
 
+    /// Puts the window in front of the others at its level, without giving it the focus. Returns whether it did: on macOS,
+    /// for a shown window whose title no other shown one has. Nothing elsewhere, where a window that leaves its level and
+    /// comes back to it is put in front.
+    pub fn order_front(&self) -> bool {
+        #[cfg(windows)]
+        {
+            false
+        }
+        #[cfg(not(windows))]
+        {
+            match &self.known {
+                Known::Title(title) => crate::mac::order_front(title),
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+                Known::Id(_) => false,
+            }
+        }
+    }
+
     /// Keeps an undecorated window (one the app draws the frame of) borderless: on Windows, takes off the caption and
     /// border styles winit gives it when the renderer is unknown or uses OpenGL, where some systems still reserve
     /// them for the window surface so the content draws offset from the pointer. The caption stays only when the app

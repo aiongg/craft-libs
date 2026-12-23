@@ -30,6 +30,12 @@ pub fn applied_actions(ctx: &egui::Context) -> Vec<(egui::ViewportId, crate::run
     crate::runtime::windows::take_sent(ctx)
 }
 
+/// The windows the runtime put in front of the others at their level since the last call, in order, where AppKit does it and
+/// no command of egui's: on macOS.
+pub fn fronted_windows(ctx: &egui::Context) -> Vec<egui::ViewportId> {
+    crate::runtime::windows::take_fronted(ctx)
+}
+
 /// Whether any lifted-layer state belongs to `owner`.
 pub fn has_lift_state(ctx: &egui::Context, owner: egui::ViewportId) -> bool {
     crate::runtime::windows::has_lift_state(ctx, owner)

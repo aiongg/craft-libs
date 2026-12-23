@@ -122,9 +122,14 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
         WindowAction::Raise => {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
             PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
-            viewports::raise_above(ctx, viewport, level);
-            // At the topmost level the two commands change nothing, and the lowest one puts the window at the back of it.
-            if level == egui::WindowLevel::Normal {
+            if os_of(ctx) == Os::Mac {
+                order_front(ctx, viewport);
+            } else {
+                viewports::raise_above(ctx, viewport, level);
+            }
+            // Elsewhere the two commands change nothing at the topmost level, and the lowest one puts the window at the back
+            // of it.
+            if level == egui::WindowLevel::Normal || os_of(ctx) == Os::Mac {
                 stacking::raised(ctx, root::target(ctx, viewport));
             }
         }
@@ -213,6 +218,32 @@ fn standing(ctx: &Context, viewport: ViewportId, level: WindowLevel) -> Standing
     let has_os_owner = PerViewport::<Record>::with(ctx, viewport, |record| record.has_os_owner);
     let app = shared(ctx, |shared| shared.app);
     level.standing(app.modal_lowers(ctx, viewport), app, os_of(ctx), has_os_owner)
+}
+
+/// Puts the window of `viewport`, one that stands above every ordinary window, in front of the others that do, without
+/// giving it the focus.
+pub(super) fn restack(ctx: &Context, viewport: ViewportId) {
+    if os_of(ctx) == Os::Mac {
+        order_front(ctx, viewport);
+    } else {
+        viewports::restack(ctx, viewport);
+    }
+}
+
+/// Puts the window of `viewport` in front of the others at its level on macOS, where a level change moves no window. It acts
+/// at once, before the commands of this frame: a window that one of them gives the focus comes in front of it.
+fn order_front(ctx: &Context, viewport: ViewportId) {
+    if !crate::runtime::measure::effect(ctx, "windows::order_front") {
+        return;
+    }
+    let viewport = root::target(ctx, viewport);
+    #[cfg(feature = "testing")]
+    shared(ctx, |shared| shared.fronted.push(viewport));
+    // A window that opened in this frame is not among those the system has reported.
+    let told = || PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.clone());
+    if let Some(native) = viewports::title(ctx, viewport).or_else(told).and_then(|title| NativeWindow::titled(&title, None)) {
+        native.order_front();
+    }
 }
 
 /// Applies `opacity` to the OS window. A faded window is told again in every pass, because the window system's own

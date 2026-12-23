@@ -5,15 +5,16 @@
 //! (a child as soon as its pass ends, the root after its run), and a change to a texture the store has not allocated
 //! panics, as egui-wgpu's renderer does.
 
-use craft_host::target::ShellInfo;
+use craft_host::target::{Os, ShellInfo};
 use craft_ui::runtime::InstallSpec;
 use craft_ui::runtime::commands::CommandInput;
 use craft_ui::runtime::env::RootEnv;
 use craft_ui::runtime::frame::{FrameInput, WindowInput, input_pending, set_input};
+use craft_ui::runtime::windows::os_of;
 use craft_ui::testing::Frames;
 use craft_ui::testing::access::{AccessTree, tree_of};
 use craft_ui::testing::windows::FakeSystem;
-use craft_ui::testing::windows::{FullOutput, RawInput, is_lifted};
+use craft_ui::testing::windows::{FullOutput, RawInput, fronted_windows, is_lifted};
 use egui::{
     Context, Event, HoveredFile, Modifiers, Pos2, Rect, TextureId, TexturesDelta, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
     ViewportInfo,
@@ -41,7 +42,7 @@ thread_local! {
     /// where its builder puts it and follows its own commands.
     static OWN_INFO: RefCell<Vec<(ViewportId, ViewportInfo)>> = const { RefCell::new(Vec::new()) };
     /// The actual visibility and level of the open windows, with the last step that raised each one.
-    static STACK: RefCell<WindowStack> = const { RefCell::new(WindowStack { step: 0, windows: Vec::new() }) };
+    static STACK: RefCell<WindowStack> = const { RefCell::new(WindowStack { mac: false, step: 0, windows: Vec::new() }) };
     /// The child [`Windows::focus`] focused, whose window alone of the children reports focus; `None` until it is called.
     static FOCUSED: Cell<Option<ViewportId>> = const { Cell::new(None) };
     /// The window system refuses these children and counts each attempt to open them.
@@ -77,6 +78,8 @@ thread_local! {
 
 #[derive(Default)]
 struct WindowStack {
+    /// Whether the desktop is macOS's: a level change moves no window, and one that gets the focus comes in front.
+    mac: bool,
     step: u64,
     windows: Vec<(ViewportId, StackWindow)>,
 }
@@ -85,11 +88,14 @@ struct StackWindow {
     visible: bool,
     level: egui::WindowLevel,
     raised: Option<u64>,
+    /// The last step it was raised in, also while it is hidden or at another level.
+    last_raised: Option<u64>,
 }
 
 impl StackWindow {
     fn record_raise(&mut self, step: u64) {
         self.raised = (self.visible && self.level == egui::WindowLevel::AlwaysOnTop).then_some(step);
+        self.last_raised = self.raised.or(self.last_raised);
     }
 }
 
@@ -169,27 +175,50 @@ fn os_opens(id: ViewportId, builder: &ViewportBuilder) {
     STACK.with(|stack| {
         let mut stack = stack.borrow_mut();
         stack.step += 1;
-        let mut window =
-            StackWindow { visible: builder.visible.unwrap_or(true), level: builder.window_level.unwrap_or(egui::WindowLevel::Normal), raised: None };
+        let mut window = StackWindow {
+            visible: builder.visible.unwrap_or(true),
+            level: builder.window_level.unwrap_or(egui::WindowLevel::Normal),
+            raised: None,
+            last_raised: None,
+        };
         window.record_raise(stack.step);
         stack.windows.push((id, window));
     });
 }
 
-/// A window comes to the front when shown at the topmost level or raised to it while visible. All commands in one
-/// pass's output have the same step because their order between windows is undefined.
+/// A window comes to the front when shown at the topmost level or raised to it while visible; on macOS a raised window
+/// takes the place it had there before. All commands in one pass's output have the same step because their order between
+/// windows is undefined.
 fn os_stacks<'a>(commands: impl IntoIterator<Item = (ViewportId, &'a ViewportCommand)>) {
     STACK.with(|stack| {
-        let WindowStack { step, windows } = &mut *stack.borrow_mut();
+        let WindowStack { mac, step, windows } = &mut *stack.borrow_mut();
         *step += 1;
         for (id, command) in commands {
             let Some((_, window)) = windows.iter_mut().find(|(held, _)| *held == id) else { continue };
             match command {
                 ViewportCommand::Visible(shown) if window.visible != *shown => window.visible = *shown,
-                ViewportCommand::WindowLevel(level) if window.level != *level => window.level = *level,
+                ViewportCommand::WindowLevel(level) if window.level != *level => {
+                    window.level = *level;
+                    window.record_raise(window.last_raised.filter(|_| *mac).unwrap_or(*step));
+                    continue;
+                }
+                ViewportCommand::Focus if *mac => {}
                 _ => continue,
             }
             window.record_raise(*step);
+        }
+    });
+}
+
+/// AppKit puts each of `windows` in front of the others at its level, one after the other.
+fn os_fronts(fronted: &[ViewportId]) {
+    STACK.with(|stack| {
+        let WindowStack { step, windows, .. } = &mut *stack.borrow_mut();
+        for id in fronted {
+            *step += 1;
+            if let Some((_, window)) = windows.iter_mut().find(|(held, _)| held == id) {
+                window.record_raise(*step);
+            }
         }
     });
 }
@@ -450,6 +479,8 @@ pub struct PaintedText {
 pub struct Out {
     /// The window commands of every pass of the frame.
     pub commands: Vec<(ViewportId, ViewportCommand)>,
+    /// The windows AppKit put in front of the others at their level, in order, before the root's commands: on macOS.
+    pub fronted: Vec<ViewportId>,
     /// How each viewport asked to open or change its window.
     pub builders: Vec<(ViewportId, ViewportBuilder)>,
     /// The AccessKit tree each viewport's pass produced, in pass order: the children's first, as they run inside the
@@ -463,6 +494,16 @@ pub struct Out {
     pub cursors: Vec<(ViewportId, egui::CursorIcon)>,
     /// How soon the root window asked for its next pass; `Duration::MAX` when it asked for none.
     pub root_repaint: std::time::Duration,
+}
+
+impl Out {
+    /// How many times `window` was put in front of the others without the focus: by a level it left and came back to, or by
+    /// AppKit on macOS.
+    pub fn raises(&self, window: ViewportId) -> usize {
+        let on_top = ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop);
+        let by_level = self.commands.iter().filter(|(id, command)| *id == window && *command == on_top).count();
+        by_level + self.fronted.iter().filter(|id| **id == window).count()
+    }
 }
 
 /// A context with the runtime installed whose child viewports are OS windows.
@@ -708,6 +749,7 @@ impl Windows {
         }));
         ROOT_INFO.with(|info| *info.borrow_mut() = self.root_info.borrow().clone());
         input.viewports = all_viewports();
+        STACK.with(|stack| stack.borrow_mut().mac = os_of(&self.ctx) == Os::Mac);
         let mut output = self.ctx.run_ui(input, ui);
         CHILD_EVENTS.with(|events| events.borrow_mut().clear());
         // A child the frame no longer shows has closed: like an integration, the kit drops its window, so later inputs
@@ -719,12 +761,15 @@ impl Windows {
         BUILDERS.with(|kept| kept.borrow_mut().retain(|(id, _)| shown(id)));
         STACK.with(|stack| stack.borrow_mut().windows.retain(|(id, _)| shown(id)));
         paint_textures(ViewportId::ROOT, &mut output.textures_delta);
+        let fronted = fronted_windows(&self.ctx);
+        os_fronts(&fronted);
         keep_commands(&output);
         keep_tree(&mut output, ViewportId::ROOT);
         let builders = output.viewport_output.iter().map(|(id, viewport)| (*id, viewport.builder.clone())).collect();
         let root_repaint = output.viewport_output.get(&ViewportId::ROOT).map_or(std::time::Duration::MAX, |viewport| viewport.repaint_delay);
         Out {
             commands: COMMANDS.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
+            fronted,
             builders,
             trees: TREES.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
             shapes: SHAPES.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
