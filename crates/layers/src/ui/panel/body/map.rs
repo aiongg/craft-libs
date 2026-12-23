@@ -164,7 +164,7 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                 let text = after.name.trim();
                 if let Some((current, optional)) = current
                     && (optional || !text.is_empty())
-                    && text != current
+                    && text != current.trim()
                 {
                     events.push(LayersEvent::Rename { row: after.key.clone(), text: text.to_owned() });
                 }
