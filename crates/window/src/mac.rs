@@ -230,9 +230,8 @@ pub fn order_front_without_activating() -> bool {
 
 /// Puts the shown AppKit window titled `title` in front of the others at its level, without making it the key window. A
 /// level change alone moves no window on macOS. A window of an app that is not active stays behind the active app's windows
-/// at its level. Returns
-/// whether one shown window has the title: a hidden one is not shown by this, and of two none is moved. Does nothing off
-/// macOS.
+/// at its level. Returns whether one shown window has the title: a hidden one is not shown by this, and of two none is
+/// moved. Does nothing off macOS.
 pub fn order_front(title: &str) -> bool {
     #[cfg(all(feature = "appkit", target_os = "macos"))]
     {
