@@ -135,6 +135,23 @@ fn a_sibling_drag_leaves_the_other_groups_layers() {
     }
 }
 
+/// A stacking key moves the selection; with `DragScope::Siblings` the selected layers of its row's group, as a drag.
+#[trial]
+fn a_stacking_key_follows_the_sibling_scope() {
+    for (scope, moved) in [(DragScope::Siblings, vec!["b"]), (DragScope::Grabbed, vec!["b", "e"]), (DragScope::Selection, vec!["b", "e"])] {
+        let (mut tree, [_, _, b, _, _, _, e]) = groups();
+        select(&mut tree, &[e, b]);
+        let (mut fixture, events) = rig(tree, move |panel| panel.drag_scope(scope));
+        let at = name(&fixture, "b");
+        fixture.click_at(at).idle(40);
+        events.borrow_mut().clear();
+        fixture.key(Key::CloseBracket, Modifiers::COMMAND).idle(2);
+        let named = |layer: u32| if layer == b { "b" } else { "e" };
+        let layers: Vec<Vec<&str>> = moves(&events).into_iter().map(|mv| mv.layers.into_iter().map(named).collect()).collect();
+        assert_eq!(layers, [moved], "{scope:?}");
+    }
+}
+
 /// Alt copies the dragged layers unless the app turned copying off, where such a drop does nothing.
 #[trial]
 fn alt_copies_only_where_the_app_lets_a_drag_copy() {

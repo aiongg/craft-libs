@@ -591,7 +591,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
     }
 
     /// Which rows a drag carries: the selection, the default, only the grabbed row, or with [`DragScope::Siblings`] the
-    /// selected rows of the grabbed row's group. Stacking keys and Delete act on the selection either way.
+    /// selected rows of the grabbed row's group, which the stacking keys then move too. Delete always acts on the
+    /// selection.
     pub fn drag_scope(mut self, scope: DragScope) -> Self {
         self.drag_scope = scope;
         self

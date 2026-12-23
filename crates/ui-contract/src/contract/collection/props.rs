@@ -26,7 +26,8 @@ pub enum DragSelection {
     SelectUnselected,
 }
 
-/// Which rows a drag carries, without changing Delete or stacking targets.
+/// Which rows a drag carries. Delete acts on the selection whatever the scope, and so do the stacking keys, except with
+/// [`Siblings`](Self::Siblings).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DragScope {
@@ -35,7 +36,8 @@ pub enum DragScope {
     Selection,
     /// Carries only the grabbed row.
     Grabbed,
-    /// Carries the selected rows that share the grabbed row's parent, for a tree whose moves stay within one group.
+    /// Carries the selected rows that share the grabbed row's parent, for a tree whose moves stay within one group. A
+    /// stacking key moves the same rows of its row's group.
     Siblings,
 }
 
