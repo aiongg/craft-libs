@@ -92,6 +92,13 @@ pub trait RectsWindow: Send {
 /// OS services the multi-window driver uses. Every method runs outside every egui lock, and each that reads runs in the
 /// UI's `set_input`.
 pub trait WindowSystem: Send + Sync {
+    /// Brings the app's window titled `title` in front of the others at its level without giving it the keys, where
+    /// the platform needs a call of its own for that ([`NativeWindow::order_front`]); false where it was not done.
+    fn order_front(&self, title: &str) -> bool {
+        let _ = title;
+        false
+    }
+
     /// The system pointer in desktop points, or `None` where the platform does not tell (Wayland, the web).
     fn desktop_pointer(&self) -> Option<[f32; 2]>;
 
@@ -206,6 +213,10 @@ impl WindowSystem for NoWindows {
 pub struct SystemWindows;
 
 impl WindowSystem for SystemWindows {
+    fn order_front(&self, title: &str) -> bool {
+        NativeWindow::titled(title, None).is_some_and(|window| window.order_front())
+    }
+
     /// AppKit measures from the bottom-left of the primary screen (the one with the menu bar, first in
     /// `NSScreen::screens`), y up; winit flips window positions against that screen's height, whichever screen a
     /// window is on, so the pointer is flipped the same way. Windows tells physical pixels, and winit gives a window's
@@ -543,6 +554,10 @@ impl std::fmt::Debug for ListingWindows {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl WindowSystem for ListingWindows {
+    fn order_front(&self, title: &str) -> bool {
+        SystemWindows.order_front(title)
+    }
+
     fn desktop_pointer(&self) -> Option<[f32; 2]> {
         SystemWindows.desktop_pointer()
     }
@@ -832,6 +847,8 @@ struct FakeState {
     /// The windows from front to back; `None` where the platform does not tell.
     order: Option<Vec<NativeWindow>>,
     order_asked: usize,
+    /// The titles of the windows brought in front, one per call.
+    ordered_front: Vec<String>,
     monitors: Vec<Monitor>,
     rects: Arc<Mutex<FakeRectsState>>,
 }
@@ -946,6 +963,11 @@ impl FakeSystem {
         self.with(|state| state.monitors = monitors);
     }
 
+    /// The titles given to [`WindowSystem::order_front`], one per call, the first call first.
+    pub fn ordered_front(&self) -> Vec<String> {
+        self.with(|state| state.ordered_front.clone())
+    }
+
     /// How many times the order of the app's windows was asked for.
     pub fn order_asked(&self) -> usize {
         self.with(|state| state.order_asked)
@@ -976,6 +998,11 @@ impl FakeSystem {
 }
 
 impl WindowSystem for FakeSystem {
+    fn order_front(&self, title: &str) -> bool {
+        self.with(|state| state.ordered_front.push(title.to_owned()));
+        true
+    }
+
     fn desktop_pointer(&self) -> Option<[f32; 2]> {
         self.desktop_pointer_sample().and_then(|sample| sample.points)
     }

@@ -337,6 +337,30 @@ impl NativeWindow {
         }
     }
 
+    /// Brings the window in front of the others at its level without making it the key window; false where the platform
+    /// is not macOS or has no shown window of that title. AppKit does not reorder a window whose level changes and
+    /// changes back, which is how other platforms are told.
+    pub fn order_front(&self) -> bool {
+        #[cfg(all(feature = "appkit", target_os = "macos"))]
+        {
+            let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
+            let Known::Title(title) = &self.known;
+            let mut found = false;
+            // Back to front, so windows that share the title keep their order.
+            for window in objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows().iter().rev() {
+                if window.title().to_string() == *title {
+                    window.orderWindow_relativeTo(objc2_app_kit::NSWindowOrderingMode::Above, 0);
+                    found = true;
+                }
+            }
+            found
+        }
+        #[cfg(not(all(feature = "appkit", target_os = "macos")))]
+        {
+            false
+        }
+    }
+
     /// Makes the window procedure answer the hit test from `hits` until the Windows window closes. Returns true
     /// when hit-test routing is active. An existing app subclass handler keeps its registration, and routing returns false.
     pub fn route_hits(&self, hits: Arc<dyn Hits>) -> bool {

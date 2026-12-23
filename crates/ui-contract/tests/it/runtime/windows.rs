@@ -9511,50 +9511,100 @@ fn a_menu_opened_from_a_menu_stays_above_it_when_the_outer_one_is_lifted_later()
 
 #[trial]
 fn an_open_submenu_is_raised_after_its_menu_is_restacked() {
-    let windows = on_x11();
-    let desktop = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-    windows.root_info(ViewportInfo { focused: Some(true), inner_rect: Some(desktop), ..ViewportInfo::default() });
-    let palette = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
-    let frame = |second, nested| {
-        windows.child_info(ViewportInfo { focused: Some(false), inner_rect: Some(palette), outer_rect: Some(palette), ..ViewportInfo::default() });
-        windows.frame(vec![], vec![], |ui| {
-            Palette::new("tool", Some(WindowSpec::tool())).show(ui, |_, _| {});
-            if second {
-                Palette::new("extra tool", Some(WindowSpec::tool())).show(ui, |_, _| {});
-            }
-            Modal { common: Common::new(), props: menu_layer() }.id_salt("outer").show(ui, |ui, _| {
-                if nested {
-                    let props = ContainerProps::new().mount(Mount::Layer(layer_at_the_menu(Overlay::menu())));
-                    Modal { common: Common::new(), props }.id_salt("inner").show(ui, |_, _| {});
-                }
+    for os in [Os::Linux, Os::Mac] {
+        let system = Arc::new(FakeSystem::new());
+        let shell = if os == Os::Mac { ShellInfo::default().os(os).caps(Caps::native(os)) } else { linux_on(Backend::X11) };
+        let windows = Windows::with(InstallSpec::new(shell, system.clone()));
+        let desktop = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        windows.root_info(ViewportInfo { focused: Some(true), inner_rect: Some(desktop), ..ViewportInfo::default() });
+        let palette = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0));
+        let frame = |second, nested| {
+            windows.child_info(ViewportInfo {
+                focused: Some(false),
+                inner_rect: Some(palette),
+                outer_rect: Some(palette),
+                ..ViewportInfo::default()
             });
-        })
-    };
-    let lifted = |out: &Out| {
-        out.builders
-            .iter()
-            .filter(|(_, builder)| builder.title.as_deref().is_some_and(|title| title.starts_with("layer ")))
-            .map(|(window, _)| *window)
-            .collect::<Vec<_>>()
-    };
-    for _ in 0..5 {
-        frame(false, false);
+            windows.frame(vec![], vec![], |ui| {
+                Palette::new("tool", Some(WindowSpec::tool())).show(ui, |_, _| {});
+                if second {
+                    Palette::new("extra tool", Some(WindowSpec::tool())).show(ui, |_, _| {});
+                }
+                Modal { common: Common::new(), props: menu_layer() }.id_salt("outer").show(ui, |ui, _| {
+                    if nested {
+                        let props = ContainerProps::new().mount(Mount::Layer(layer_at_the_menu(Overlay::menu())));
+                        Modal { common: Common::new(), props }.id_salt("inner").show(ui, |_, _| {});
+                    }
+                });
+            })
+        };
+        let lifted = |out: &Out| {
+            out.builders
+                .iter()
+                .filter(|(_, builder)| builder.title.as_deref().is_some_and(|title| title.starts_with("layer ")))
+                .map(|(window, _)| *window)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..5 {
+            frame(false, false);
+        }
+        let outer = lifted(&frame(false, false));
+        let [outer] = outer[..] else { panic!("only the outer menu must be lifted: {outer:?}") };
+        for _ in 0..5 {
+            frame(false, true);
+        }
+        let inner = lifted(&frame(false, true));
+        let inner = inner.into_iter().find(|window| *window != outer).expect("the inner menu must be lifted too");
+        assert!(windows.in_front(inner, outer), "the submenu is initially above the outer menu");
+        // Each frame's raised windows: by a level command, and on macOS, where that reorders nothing, by the system.
+        let raises: Vec<Vec<ViewportId>> = (0..7)
+            .map(|_| {
+                let before = system.ordered_front().len();
+                let out = frame(true, true);
+                let ordered = system.ordered_front().split_off(before);
+                let titled =
+                    |title: &String| out.builders.iter().find(|(_, builder)| builder.title.as_ref() == Some(title)).map(|(window, _)| *window);
+                let levelled = out.commands.iter().filter(|(_, command)| *command == ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+                let levelled: Vec<ViewportId> = levelled.map(|(window, _)| *window).collect();
+                if os == Os::Mac {
+                    assert!(levelled.is_empty(), "macOS does not reorder on a level change: {levelled:?}");
+                    ordered.iter().filter_map(titled).collect()
+                } else {
+                    levelled
+                }
+            })
+            .collect();
+        let outer_frame = raises.iter().rposition(|raised| raised.contains(&outer)).expect("the second palette restacks the outer menu");
+        assert!(
+            raises[outer_frame + 1..].iter().any(|raised| raised.contains(&inner)),
+            "{os:?}: the submenu is raised in a later frame so native output order cannot leave it below the outer menu"
+        );
     }
-    let outer = lifted(&frame(false, false));
-    let [outer] = outer[..] else { panic!("only the outer menu must be lifted: {outer:?}") };
-    for _ in 0..5 {
-        frame(false, true);
+}
+
+/// macOS reorders nothing on a level change, so a raised window at the Normal level is ordered front by the system,
+/// which gives it no keys, and stays at its level. While the app is away nothing comes in front.
+#[trial]
+fn a_raise_on_macos_orders_the_window_front_without_changing_its_level() {
+    let system = Arc::new(FakeSystem::new());
+    let windows = Windows::with(InstallSpec::new(ShellInfo::default().os(Os::Mac).caps(Caps::native(Os::Mac)), system.clone()));
+    windows.root_info(ViewportInfo { title: Some("main".to_owned()), ..focus(true) });
+    let frame = || windows.frame(vec![], vec![], |_| {});
+    frame();
+    let host = WindowHost::of(&windows.ctx);
+    assert!(host.act(ViewportId::ROOT, WindowAction::Raise));
+    let out = frame();
+    assert_eq!(system.ordered_front(), ["main"]);
+    assert!(!out.commands.contains(&(ViewportId::ROOT, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop))), "{:?}", out.commands);
+
+    system.set_app_active(Some(false));
+    windows.root_info(ViewportInfo { title: Some("main".to_owned()), ..focus(false) });
+    for _ in 0..PAST_THE_WAIT {
+        frame();
     }
-    let inner = lifted(&frame(false, true));
-    let inner = inner.into_iter().find(|window| *window != outer).expect("the inner menu must be lifted too");
-    assert!(windows.in_front(inner, outer), "the submenu is initially above the outer menu");
-    let raises: Vec<Out> = (0..7).map(|_| frame(true, true)).collect();
-    let raised = |out: &Out, window| out.commands.contains(&(window, ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop)));
-    let outer_frame = raises.iter().rposition(|out| raised(out, outer)).expect("the second palette restacks the outer menu");
-    assert!(
-        raises[outer_frame + 1..].iter().any(|out| raised(out, inner)),
-        "the submenu is raised in a later frame so native output order cannot leave it below the outer menu"
-    );
+    assert!(host.act(ViewportId::ROOT, WindowAction::Raise));
+    frame();
+    assert_eq!(system.ordered_front(), ["main"], "another app's windows stay in front");
 }
 
 #[trial]
