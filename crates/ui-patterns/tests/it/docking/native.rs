@@ -566,10 +566,10 @@ fn place(rect: Rect, scale: f32) -> ([i32; 2], [u32; 2]) {
 
 /// On Windows and X11 a window of the window system's, not one of egui's, shows the lines of the mark over the main window,
 /// on its pixels whatever the scale of the palette's display, and as the main window paints them while the app is away and
-/// that window is hidden. The main window paints only the wash under it, and the palette nothing of the mark. The same window stays while the drag goes on: it shows nothing while no target takes
-/// the palette, the app is away or the main window is minimized, and closes with the palette. Another palette beside it
-/// changes nothing. On Windows nothing touches the palette meanwhile: a change of its styles or of the focus ends the move
-/// loop of the system.
+/// that window is hidden. The main window paints only the wash under it, and the palette nothing of the mark. The same window
+/// stays while the drag goes on: it shows nothing while no target takes the palette, the app is away or the main window is
+/// minimized, and closes with the palette. Another palette beside it changes nothing. On Windows nothing touches the palette
+/// meanwhile: a change of its styles or of the focus ends the move loop of the system.
 #[trial]
 fn a_drop_mark_under_a_dragged_palette_shows_in_a_still_window_of_rects() {
     let cases = [(Os::Linux, 1.0, 1.0), (Os::Linux, 1.5, 1.5), (Os::Windows, 1.0, 1.0), (Os::Windows, 1.5, 1.5), (Os::Windows, 1.5, 1.0)];
@@ -681,7 +681,7 @@ fn dock_with_another(os: Os, system: Arc<FakeSystem>, other_first: bool) -> (Nat
     let [first, second] = children[..] else { panic!("the palettes have their windows: {children:?}") };
     let (dragged, other) = if other_first { (second, first) } else { (first, second) };
     dock.palette = Some(dragged);
-    dock.windows.child_info_of(other, info(false, OTHER_AT));
+    dock.windows.own_info(other, info(false, OTHER_AT));
     dock.frame(vec![]);
     (dock, other)
 }
@@ -715,6 +715,43 @@ fn the_window_of_rects_follows_the_drop_mark_to_another_palette() {
         dock.frame(vec![]);
         assert_eq!(system.open_rects_windows(), [None], "{os:?}: a palette that closes takes its mark with it");
         assert_eq!(system.rects_asked(), 1, "{os:?}: the same window");
+    }
+}
+
+/// A palette collapsed to icons lies over the main window's group. While the title row of another palette is dragged over it,
+/// its icons or its title row, no window shows the mark of the group under it, whichever palette's pass runs first. Beside it
+/// the group marks the drop.
+#[trial]
+fn a_collapsed_palette_keeps_the_drop_mark_from_the_dock_under_it() {
+    const STRIP_AT: Rect = Rect { min: Pos2::new(630.0, 390.0), max: Pos2::new(670.0, 590.0) };
+    for (os, other_first) in [Os::Linux, Os::Windows, Os::Mac].into_iter().flat_map(|os| [(os, false), (os, true)]) {
+        let system = Arc::new(FakeSystem::new());
+        let (mut dock, strip) = dock_with_another(os, Arc::clone(&system), other_first);
+        Arc::make_mut(&mut dock.workspace).apply(Action::set_iconic(3, true), false, |_| Permissions::ALL).expect("the column collapses");
+        dock.windows.own_info(strip, info(false, STRIP_AT));
+        for _ in 0..3 {
+            dock.frame(vec![]);
+        }
+        drag_over_group(&mut dock, &system, os, 1.0);
+        for _ in 0..3 {
+            dock.frame(vec![]);
+        }
+        let Some(DropMark::Region { area, .. }) = drag::mark(&dock.windows.ctx) else { panic!("{os:?}: the group beside the strip marks the drop") };
+        let marks_group = |dock: &NativeDock| {
+            let washes = |shapes: &[Shape]| rects(shapes).iter().any(|(rect, color)| *rect == area && !color.is_opaque());
+            let lines = system.open_rects_windows().iter().flatten().any(|shown| (shown.origin, shown.size) == place(MAIN_AT, 1.0));
+            lines || dock.painted.iter().any(|(_, shapes)| washes(shapes))
+        };
+        assert!(marks_group(&dock), "{os:?}: the mark of the group shows");
+        let mut from = OVER_GROUP;
+        for (over, part) in [(STRIP_AT.min + Vec2::new(20.0, 10.0), "title row"), (STRIP_AT.min + Vec2::new(20.0, 60.0), "icons")] {
+            drag_on(&mut dock, &system, os, over - if os == Os::Windows { OVER_GROUP } else { from }, 1.0);
+            from = over;
+            for frame in 0..4 {
+                dock.frame(vec![]);
+                assert!(!marks_group(&dock), "{os:?}, other first {other_first}, {part}, frame {frame}: the group under the strip shows a mark");
+            }
+        }
     }
 }
 

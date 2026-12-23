@@ -20,7 +20,6 @@ All crates share the workspace version. See [the versioning policy](docs/version
   overrides it. `FakeSystem` tells what its windows show, and `NoWindows` opens none.
 - `craft_win32::picture_window` opens the Windows window, and its `testing` feature adds
   `screen_color`, which reads a pixel of the screen.
-- `craft_ui_test_kit::windows::Windows::child_info_of` gives one child window facts of its own.
 
 ### craft-ui-contract: a scrolling body's bars are pressed where they are painted, and its content clears them
 

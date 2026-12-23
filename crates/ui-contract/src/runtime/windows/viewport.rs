@@ -1,6 +1,6 @@
 //! Viewport mounts: opening a mount's OS viewport and its close requests.
 
-use super::host::{monitors, scale_of};
+use super::host::{Spot, monitors, scale_of};
 use super::native::{WindowAction, act, keep_borderless, native_of, route_hit_test};
 use super::placement::{content_room, record_placement, saved_placement};
 use super::shell::{app_id, base_shell, os_of, refresh, shell_of, window_icon, window_info};
@@ -405,6 +405,62 @@ fn palette_on_top(ctx: &Context, viewport: ViewportId) -> bool {
             });
             topmost == Some(true) && !in_family(ctx, window, viewport)
         })
+}
+
+/// Whether a window of the app stands over `viewport`'s at `spot`: a window at the top level ([`at_top_level`]: a
+/// palette of the active app, say) holds it and `viewport`'s is not at that level, so the desktop shows that window
+/// there and not `viewport`'s. Two windows at the top level have no order the app knows, so neither covers the other. The
+/// window holds the spot anywhere on it, title bar and frame included. The spot and the windows are compared in the space
+/// the windows share, since each reports its place at its own monitor's scale.
+///
+/// A window opened from another (a popup or menu), `moved`, the window a drag moves, which the drop looks through, and a
+/// window that takes no pointer on the desktop ([`takes_desktop_pointer`]) are not counted. A window that shows a layer
+/// of `viewport`'s above the palettes and holds the spot and takes the pointer on the desktop shows `viewport`'s window
+/// there. The window of a popup or such a layer that closed stays listed until the next frame: until then the popup's
+/// counts like any other, and the layer's still shows `viewport`'s.
+pub(crate) fn covered_at(ctx: &Context, viewport: ViewportId, spot: Spot, moved: Option<ViewportId>) -> bool {
+    if at_top_level(ctx, viewport) {
+        return false;
+    }
+    let host = super::WindowHost::of(ctx);
+    let Some(place) = host.place_for(viewport, spot) else { return false };
+    let reported = viewports::reported(ctx);
+    let lifted_over = reported.iter().any(|(window, listed)| {
+        takes_desktop_pointer(ctx, *window, listed)
+            && PerViewport::<Record>::with_existing(ctx, *window, |record| record.lifted && record.opener == Some(viewport)).unwrap_or(false)
+            && host.holds(*window, place, false)
+    });
+    if lifted_over {
+        return false;
+    }
+    reported.into_iter().any(|(window, listed)| {
+        window != viewport
+            && Some(window) != moved
+            && takes_desktop_pointer(ctx, window, &listed)
+            && at_top_level(ctx, window)
+            && PerViewport::<Record>::with_existing(ctx, window, |record| record.opener.is_none()).unwrap_or(false)
+            && host.holds(window, place, true)
+    })
+}
+
+/// Whether `window` is shown at the level above every ordinary window, whatever [`WindowLevel`] put it there: the level
+/// it was last built at, or the one last sent to a window the app does not build (the root).
+fn at_top_level(ctx: &Context, window: ViewportId) -> bool {
+    PerViewport::<Record>::with_existing(ctx, window, |record| {
+        !record.is_hidden() && record.stood_at.or(record.told_level) == Some(egui::WindowLevel::AlwaysOnTop)
+    })
+    .unwrap_or(false)
+}
+
+/// Whether `window`, which the root's input lists with the facts `listed`, shows on the desktop and takes the pointer
+/// there: neither that listing nor the window's own pass reports it minimized, the app's state shows it, its first pass
+/// has run and the pointer does not pass through it. A window the app keeps no record of is not counted.
+fn takes_desktop_pointer(ctx: &Context, window: ViewportId, listed: &viewports::Facts) -> bool {
+    !listed.minimized
+        && PerViewport::<Record>::with_existing(ctx, window, |record| {
+            !record.is_hidden() && !record.awaiting_first_paint && !record.passes_pointer && !record.facts.is_some_and(|facts| facts.minimized)
+        })
+        .unwrap_or(false)
 }
 
 /// The level `window` was last built at when it is a shown palette window other than one showing a lifted layer;
