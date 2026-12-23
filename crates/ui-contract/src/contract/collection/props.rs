@@ -35,6 +35,8 @@ pub enum DragScope {
     Selection,
     /// Carries only the grabbed row.
     Grabbed,
+    /// Carries the selected rows that share the grabbed row's parent, for a tree whose moves stay within one group.
+    Siblings,
 }
 
 /// What a collection lets the user select.
@@ -526,7 +528,7 @@ impl CollectionProps {
         self
     }
 
-    /// Chooses whether a drag carries the selection or just the grabbed row.
+    /// Chooses which rows a drag carries: the selection, the grabbed row, or the selected siblings of the grabbed row.
     #[must_use]
     pub const fn drag_scope(mut self, scope: DragScope) -> Self {
         self.drag_scope = scope;

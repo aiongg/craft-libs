@@ -684,7 +684,11 @@ impl<C: Collection> ItemsHooks<'_, '_, C> {
     fn begin_row_drag(&mut self, cx: &mut Cx<'_, C>, props: &CollectionProps, at: usize) -> bool {
         let id = cx.core.id;
         let key = self.source.key(at);
-        let places = if props.drag_scope == DragScope::Grabbed { vec![at] } else { self.acted_on(at) };
+        let places = match props.drag_scope {
+            DragScope::Selection => self.acted_on(at),
+            DragScope::Grabbed => vec![at],
+            DragScope::Siblings => reorder::siblings_among(&Outline::new(&*self.source), at, &self.acted_on(at)),
+        };
         let keys = self.keys_at(&places);
         let count = keys.len() as u64;
         let text = || match props.drag_count {
