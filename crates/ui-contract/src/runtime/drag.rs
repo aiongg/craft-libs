@@ -1628,8 +1628,10 @@ pub(crate) struct Ghost {
 }
 
 /// The running session's ghost data for the running viewport. The mark paints in the window whose target registered
-/// it, and also in the window the session moves, mapped to the same desktop place: that window lies over the mark,
-/// which would otherwise show only through it.
+/// it. The window the session moves lies over that mark. Where it fades (`windows::fades`) the mark shows through it
+/// and it paints none of its own: the OS moves the window between its frames, so a mark painted in it would move with
+/// it, off its target, until the next one. A window that stays opaque paints the mark too, mapped to the same desktop
+/// place, as nothing else shows it there.
 pub(crate) fn ghost(ctx: &Context) -> Option<Ghost> {
     if delivering(ctx) {
         return None;
@@ -1643,7 +1645,7 @@ pub(crate) fn ghost(ctx: &Context) -> Option<Ghost> {
     let mark = mark.and_then(|mark| {
         let offset = if mark.viewport == viewport {
             Vec2::ZERO
-        } else if moves_this {
+        } else if moves_this && !windows::fades(ctx, viewport) {
             WindowHost::of(ctx).offset_between(mark.viewport, viewport)?
         } else {
             return None;

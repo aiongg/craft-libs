@@ -50,6 +50,7 @@ pub(crate) use lift::has_lift_state;
 pub(crate) use lift::{LiftOpen, LiftedButtons, begin_liftable, finish_lifted_input, keep_lifted_ghost, lift_layer, lifted_input};
 #[cfg(windows)]
 #[doc(hidden)]
+pub(crate) use native::fades;
 pub use native::route_root;
 pub use native::{WindowAction, act, double_click_action};
 pub use placement::StandardRestart;

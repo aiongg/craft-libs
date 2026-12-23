@@ -499,9 +499,8 @@ fn dragging_a_native_palette_by_its_title_row_docks_it_where_the_app_moves_windo
     assert!(!docked, "a cancelled move docks nothing");
 }
 
-/// A palette moved by its title row over the main window's group lies over the mark the group shows: its own window
-/// paints the mark too, at the same desktop place by the windows' inner rects, so the mark shows over the palette and
-/// not only through its faded window.
+/// A palette moved by its title row over the main window's group lies over the mark the group shows. Where its window
+/// can't fade, it paints the mark too, at the same desktop place by the windows' inner rects.
 #[trial]
 fn a_native_palette_moved_over_a_drop_target_paints_the_mark_over_itself() {
     let mut dock = NativeDock::on(Os::Linux, Arc::new(FakeSystem::new()));
@@ -527,6 +526,37 @@ fn a_native_palette_moved_over_a_drop_target_paints_the_mark_over_itself() {
     assert!(shows, "the palette's window paints the mark at {mapped:?}, where the main window's {area:?} lies under it");
     for events in [vec![key_press(Key::Escape, Modifiers::NONE)], vec![release(ROW_AT)], vec![]] {
         dock.frame(events);
+    }
+}
+
+/// A palette the OS moves over a drop target fades on macOS, so the main window's mark shows through it and the palette
+/// paints none: the OS moves the window between its frames, and a mark in it would leave its target with the window. On
+/// Windows the palette stays opaque during the OS's move and paints the mark.
+#[trial]
+fn a_native_palette_paints_the_mark_over_itself_only_where_its_window_stays_opaque() {
+    for (os, paints) in [(Os::Mac, false), (Os::Windows, true)] {
+        let system = Arc::new(FakeSystem::new());
+        let mut dock = NativeDock::on(os, system.clone());
+        if os == Os::Windows {
+            hand_windows_move_to_os(&mut dock, &system, Vec2::new(30.0, 20.0));
+        } else {
+            let pressed_at = FLOAT_AT.min + ROW_AT.to_vec2();
+            system.set_pointer(Some([pressed_at.x, pressed_at.y]));
+            system.set_buttons_held(Some(HeldButtons::PRIMARY));
+            dock.frame(vec![moved(ROW_AT)]);
+            dock.frame(vec![press(ROW_AT)]);
+        }
+        dock.windows.child_info(info(true, Rect::from_min_size(OVER_GROUP - ROW_AT.to_vec2(), FLOAT_AT.size())));
+        system.set_pointer(Some([OVER_GROUP.x, OVER_GROUP.y]));
+        for _ in 0..4 {
+            dock.frame(vec![]);
+        }
+        let area = match drag::mark(&dock.windows.ctx) {
+            Some(DropMark::Region { area, .. } | DropMark::Into(area)) => area,
+            mark => panic!("{os:?}: the main window's group marks the region the palette takes: {mark:?}"),
+        };
+        let marked = dock.palette_shapes.iter().any(|shape| matches!(shape, Shape::Rect(rect) if (rect.rect.size() - area.size()).length() < 0.5));
+        assert_eq!(marked, paints, "{os:?}: the palette paints the mark of {area:?}");
     }
 }
 

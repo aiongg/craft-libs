@@ -212,14 +212,24 @@ fn standing(ctx: &Context, viewport: ViewportId, level: WindowLevel) -> Standing
     level.standing(viewport, shared(ctx, |shared| shared.app), os_of(ctx))
 }
 
+/// Whether [`WindowAction::SetOpacity`] fades `viewport`'s window now, so what lies under it shows through: always on
+/// macOS; on Windows except while the system's move loop runs it (`SC_MOVE`,
+/// [`Shared::tracked_move`](super::Shared::tracked_move)), which drops mouse capture and aborts the move if
+/// `WS_EX_LAYERED` changes on the window it moves; nowhere else.
+pub(crate) fn fades(ctx: &Context, viewport: ViewportId) -> bool {
+    match os_of(ctx) {
+        Os::Mac => true,
+        Os::Windows => shared(ctx, |shared| shared.tracked_move != Some(viewport)),
+        _ => false,
+    }
+}
+
 /// Applies `opacity` to the OS window. A faded window is told again in every pass, because the window system's own
-/// style changes can drop the layered style; an opaque one only when it was faded. On Windows the system's move loop
-/// (`SC_MOVE`, [`Shared::tracked_move`](super::Shared::tracked_move)) drops mouse capture and aborts the move if
-/// `WS_EX_LAYERED` changes on the window it moves, so an opacity change waits while the OS moves it. Returns whether
-/// the platform applied it now.
+/// style changes can drop the layered style; an opaque one only when it was faded. On Windows an opacity change waits
+/// while the window can't fade ([`fades`]). Returns whether the platform applied it now.
 fn set_opacity(ctx: &Context, viewport: ViewportId, opacity: f32) -> bool {
     let opacity = opacity.clamp(0.0, 1.0);
-    if os_of(ctx) == Os::Windows && shared(ctx, |shared| shared.tracked_move == Some(viewport)) {
+    if os_of(ctx) == Os::Windows && !fades(ctx, viewport) {
         return false;
     }
     let (before, yields) = PerViewport::<Record>::with(ctx, viewport, |record| (record.opacity.replace(opacity), record.opacity_yields_to_popup));

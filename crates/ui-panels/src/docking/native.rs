@@ -21,6 +21,10 @@ use egui::{Context, Pos2, Rect, Vec2, ViewportId};
 /// resize: the OS rounds to pixels, and a model that records its own rounding would re-send it for ever.
 const SETTLED: f32 = 0.5;
 
+/// The opacity of a window dragged over a drop target: low enough that the target's mark, which lies under the window
+/// and shows only through it, reads as clearly as the window's own content.
+const OVER_TARGET: f32 = 0.5;
+
 /// How a floating window of the dock model shows.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -729,5 +733,5 @@ pub(crate) fn fade(ctx: &Context, output: &FloatingGroupOutput) {
     let host = WindowHost::of(ctx);
     let Some(viewport) = host.viewport_of(output.response.id) else { return };
     let highlighted = drag::moves(ctx, viewport) && drag::mark(ctx).is_some();
-    host.act(viewport, WindowAction::SetOpacity(if highlighted { craft_theme::Opacity::MOVING } else { 1.0 }));
+    host.act(viewport, WindowAction::SetOpacity(if highlighted { OVER_TARGET } else { 1.0 }));
 }
