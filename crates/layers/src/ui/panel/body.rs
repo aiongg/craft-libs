@@ -11,7 +11,7 @@ pub(in crate::ui::panel) use rows::{Claims, RevealPlan, ToggleSweeps, list_selec
 use craft_ui::contract::{Politeness, Props as _, RowAlign, Show as _, ShowCollection as _, ShowContainer as _, announce};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Row;
-use craft_ui::list::{HoverTint, SelectedTint};
+use craft_ui::list::{HoverTint, SelectedTint, TreeLeaves};
 use craft_ui::runtime::env::{Env, Label, with_env};
 use craft_ui::style::DataColor;
 use egui::Ui;
@@ -34,6 +34,8 @@ pub(super) struct BodyOptions<'a, Id> {
     pub(super) type_ahead: bool,
     /// Cmd/Ctrl+A with the rows focused selects every shown row.
     pub(super) select_all: bool,
+    /// How a top-level layer without rows under it lines up with the ones that have some.
+    pub(super) tree_leaves: TreeLeaves,
     /// The host's tint of the hovered and highlighted row; `None` keeps the theme's hover fill.
     pub(super) hover_tint: Option<DataColor>,
     /// The host's tint over the selected rows' fill; `None` keeps the theme's selection fill.
@@ -79,7 +81,8 @@ pub(super) fn show_body<T: LayerTree>(
         .deletable(options.deletable)
         .focus_on_press(options.focus_rows_on_press)
         .type_ahead(options.type_ahead)
-        .select_all(options.select_all);
+        .select_all(options.select_all)
+        .tree_leaves(options.tree_leaves);
     if let Some(drops) = options.drops {
         list = drops.kinds(list, &host_place);
     }
