@@ -48,7 +48,8 @@ pub enum WindowAction {
     /// Raises the window and gives it OS focus.
     Focus,
     /// Brings the window in front of the app's other windows without giving it focus, as the window holding an
-    /// app-modal layer comes in front of the palettes the modal lowered.
+    /// app-modal layer comes in front of the palettes the modal lowered. A window that stands above every window stays
+    /// where it is among the others that do.
     Raise,
     /// The OS starts moving the window with the pointer.
     StartMove,
@@ -128,8 +129,8 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
             PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
             viewports::raise_above(ctx, viewport, level);
-            // At the topmost level the two commands change nothing.
-            if level != egui::WindowLevel::AlwaysOnTop {
+            // At the topmost level the two commands change nothing, and the lowest one puts the window at the back of it.
+            if level == egui::WindowLevel::Normal {
                 stacking::raised(ctx, root::target(ctx, viewport));
             }
         }

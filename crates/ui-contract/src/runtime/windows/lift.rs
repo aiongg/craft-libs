@@ -9,7 +9,7 @@ use super::host::desktop_scale_of;
 use super::native::{WindowAction, act};
 use super::shell::{SeeThrough, base_shell, os_of, see_through};
 use super::viewport::{ViewportOpen, show_viewport, stands_above_layers, take_close_request, yield_to_inline_popup};
-use super::{FOCUS_HANDOFF_WAIT, Record, WindowHost, WindowLevel, WindowSpec, app_away, is_document, mark_window, opens_over, shared};
+use super::{FOCUS_HANDOFF_WAIT, Record, WindowHost, WindowLevel, WindowSpec, app_away, is_document, mark_window, opens_over, shared, stacking};
 use crate::runtime::egui::{areas, files, input as raw_input, pass, viewports};
 use crate::runtime::frame::{PerViewport, WindowInput, window_input};
 use crate::runtime::memory::{sub, unique};
@@ -636,6 +636,8 @@ fn open_lift(ctx: &Context, lift: &LiftWindow, mut body: impl FnMut(&mut egui::U
     });
     if !lift.owner_facts.minimized && ((focused && !before) || (opens && os_of(ctx) == Os::Mac && owner_focused)) {
         act(ctx, owner, WindowAction::Focus);
+        // The owner has reported the focus all along, so nothing else tells that it comes in front.
+        stacking::raised(ctx, owner);
         if lift.below.contains(&owner) {
             // The focus brings a palette in front of this window, which goes above it again in the next frame.
             PerViewport::<Record>::with(ctx, owner, |record| record.in_front_since = Some(frame));
