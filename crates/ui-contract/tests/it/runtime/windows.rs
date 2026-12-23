@@ -9970,6 +9970,93 @@ fn on_macos_a_raise_while_the_app_is_away_leaves_the_main_window_ordinary() {
     assert_eq!(frames(false), (Some(ViewportCommand::WindowLevel(egui::WindowLevel::Normal)), vec![ViewportId::ROOT]));
 }
 
+/// On macOS a raise finds its window by the title the window has at that moment. In the frame of the raise the windows get
+/// new titles by their builders, which they have once their passes have run, or by the app's action, which they have after
+/// the frame. The raise moves the window asked for and never another, whoever had the title before or gets it next, and
+/// moves none when two windows have one title or the window is hidden.
+#[trial]
+fn on_macos_a_raise_moves_no_window_but_the_one_asked_for_while_titles_change() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum When {
+        BeforeTheirPasses,
+        InTheFirstsPass,
+        AfterTheirPasses,
+    }
+    use When::{AfterTheirPasses, BeforeTheirPasses, InTheFirstsPass};
+    type Told = &'static [(usize, &'static str)];
+    // The main window "Main" and the windows "A" and "B" get these titles by builders, then by actions.
+    let builders: [[&'static str; 2]; 6] = [["A", "B"], ["C", "B"], ["B", "A"], ["B", "C"], ["C", "A"], ["Main", "B"]];
+    let actions: [Told; 6] = [&[], &[(0, "A")], &[(1, "B")], &[(1, "B"), (2, "A")], &[(0, "B"), (2, "Main")], &[(2, "C")]];
+    let info = |focused, title| ViewportInfo { focused: Some(focused), title, ..ViewportInfo::default() };
+    let mut wrong = Vec::new();
+    let mut check = |titles: [&'static str; 2], told: Told, when: When, raised: usize, hidden: bool| {
+        let windows = on_mac();
+        let host = WindowHost::of(&windows.ctx);
+        let ids = Cell::new([ViewportId::ROOT; 3]);
+        let frame = |titles: [&'static str; 2], act: &dyn Fn(When)| {
+            windows.root_info(info(true, windows.title(ViewportId::ROOT)));
+            for id in &ids.get()[1..] {
+                if *id != ViewportId::ROOT {
+                    windows.own_info(*id, info(false, windows.title(*id)));
+                }
+            }
+            windows.frame(vec![], vec![], |ui| {
+                act(BeforeTheirPasses);
+                for (key, title) in ["first", "second"].into_iter().zip(titles) {
+                    let spec = WindowSpec::document().level(WindowLevel::Normal);
+                    Palette::new(key, Some(spec)).label(title).show(ui, |_, _| {
+                        if key == "first" {
+                            act(InTheFirstsPass);
+                        }
+                    });
+                }
+                act(AfterTheirPasses);
+            })
+        };
+        windows.child_info(info(false, None));
+        assert!(host.act(ViewportId::ROOT, WindowAction::SetTitle("Main".to_owned())));
+        let out = frame(["A", "B"], &|_| {});
+        ids.set([ViewportId::ROOT, builder_titled(&out, "A").0, builder_titled(&out, "B").0]);
+        frame(["A", "B"], &|_| {});
+        let window = ids.get()[raised];
+        if hidden {
+            windows.ctx.send_viewport_cmd_to(window, ViewportCommand::Visible(false));
+            frame(["A", "B"], &|_| {});
+        }
+        let unique = Cell::new(true);
+        let out = frame(titles, &|now| {
+            if now != when {
+                return;
+            }
+            for (window, title) in told {
+                assert!(host.act(ids.get()[*window], WindowAction::SetTitle((*title).to_owned())));
+            }
+            let own = windows.title(window);
+            unique.set(ids.get().iter().filter(|id| windows.title(**id) == own).count() == 1);
+            assert!(host.act(window, WindowAction::Raise));
+        });
+        let expected = if unique.get() && !hidden { vec![window] } else { vec![] };
+        if out.fronted != expected {
+            wrong.push(format!(
+                "builders {titles:?}, actions {told:?}, {when:?}, raised {raised}, hidden {hidden}: {:?} of {:?}",
+                out.fronted,
+                ids.get()
+            ));
+        }
+    };
+    for titles in builders {
+        for told in actions {
+            for when in [BeforeTheirPasses, InTheFirstsPass, AfterTheirPasses] {
+                for raised in 0..3 {
+                    check(titles, told, when, raised, false);
+                }
+            }
+        }
+        check(titles, &[], AfterTheirPasses, 1, true);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[trial]
 fn an_open_submenu_is_raised_after_its_menu_is_restacked() {
     for windows in [on_x11(), on_mac()] {

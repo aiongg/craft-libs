@@ -236,19 +236,26 @@ pub(super) fn restack(ctx: &Context, viewport: ViewportId) {
 
 /// Puts the window of `viewport` in front of the others at its level on macOS, where a level change moves no window. It acts
 /// at once, before the commands of this frame: a window that one of them gives the focus comes in front of it. AppKit finds
-/// the window by its title, so one that shares its title with another shown window stays where it is.
+/// the window by its title, so one that is not shown or shares its title with another of the app's windows stays where it is.
 fn order_front(ctx: &Context, viewport: ViewportId) {
     if !crate::runtime::measure::effect(ctx, "windows::order_front") {
         return;
     }
     let viewport = root::target(ctx, viewport);
+    let title = title_now(ctx, viewport);
     #[cfg(feature = "testing")]
-    shared(ctx, |shared| shared.fronted.push(viewport));
-    // The window has the title it was last told once its pass has run, and until then, or when the app titles it through
-    // egui itself, the one the system reported at the start of the frame.
-    let told = PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.clone());
-    let titles = [told, viewports::title(ctx, viewport)];
-    titles.into_iter().flatten().filter_map(|title| NativeWindow::titled(&title, None)).any(|window| window.order_front());
+    shared(ctx, |shared| shared.fronted.push((viewport, title.clone())));
+    if let Some(window) = title.and_then(|title| NativeWindow::titled(&title, None)) {
+        window.order_front();
+    }
+}
+
+/// The title the window of `viewport` has at this point of the frame on macOS: the one the system reported at the start of
+/// the frame, unless its builder has given it one since. A title sent as a command reaches it after the pass.
+fn title_now(ctx: &Context, viewport: ViewportId) -> Option<String> {
+    let frame = pass::root_frame_nr(ctx);
+    let (built, in_this_frame) = PerViewport::<Record>::with(ctx, viewport, |record| (record.title.clone(), record.built_title_in == Some(frame)));
+    if in_this_frame { built } else { viewports::title(ctx, viewport).or(built) }
 }
 
 /// Applies `opacity` to the OS window. A faded window is told again in every pass, because the window system's own

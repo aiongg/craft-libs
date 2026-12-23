@@ -109,7 +109,7 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
     if away != state.away {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
-    let (standing, owned, builder_owner) = PerViewport::<Record>::with(ctx, viewport, |record| {
+    let (standing, owned, builder_owner, retitled) = PerViewport::<Record>::with(ctx, viewport, |record| {
         let level = *record.level.get_or_insert(spec.level);
         // A popup's host decides in each pass: the popup's palette can lose its own OS owner while the popup is open.
         let popup = record.opener.is_some() && !record.lifted;
@@ -130,7 +130,8 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
             record.awaits_palettes_since = Some(frame);
         }
         record.awaiting_first_paint |= (spec.shown_after_first_paint || record.awaits_palettes_since.is_some()) && record.facts.is_none();
-        if record.title.as_deref() != Some(open.title) {
+        let retitled = record.title.as_deref() != Some(open.title);
+        if retitled {
             record.title = Some(open.title.to_owned());
             record.told_title = Some(open.title.to_owned());
             // A routed window keeps its handle: the title the system shows changes after this pass.
@@ -148,7 +149,7 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
         let kept = record.stood_at.filter(|_| behind);
         // Known before the body runs, so a window that opens from the body in this pass opens at the same level.
         record.stood_away.get_or_insert((away, None));
-        (Standing { level: kept.unwrap_or(standing.level), ..standing }, record.owned, builder_owner)
+        (Standing { level: kept.unwrap_or(standing.level), ..standing }, record.owned, builder_owner, retitled)
     });
     let app = app_id(ctx);
     let mut builder = viewports::builder(&viewports::Spec {
@@ -297,6 +298,9 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
             }
         });
         return;
+    }
+    if retitled || recreated {
+        PerViewport::<Record>::with(ctx, viewport, |record| record.built_title_in = Some(frame));
     }
     if transparent {
         // A changed native window style can drop the layered style while the viewport is drawn.

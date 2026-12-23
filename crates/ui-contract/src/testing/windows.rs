@@ -30,9 +30,9 @@ pub fn applied_actions(ctx: &egui::Context) -> Vec<(egui::ViewportId, crate::run
     crate::runtime::windows::take_sent(ctx)
 }
 
-/// The windows the runtime put in front of the others at their level since the last call, in order, where AppKit does it and
-/// no command of egui's: on macOS.
-pub fn fronted_windows(ctx: &egui::Context) -> Vec<egui::ViewportId> {
+/// The windows the runtime asked AppKit to put in front of the others at their level since the last call, in order, each
+/// with the title AppKit finds it by. No command of egui's does it, and it happens on macOS alone.
+pub fn fronted_windows(ctx: &egui::Context) -> Vec<(egui::ViewportId, Option<String>)> {
     crate::runtime::windows::take_fronted(ctx)
 }
 
