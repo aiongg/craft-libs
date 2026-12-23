@@ -686,7 +686,11 @@ pub(crate) fn lift_drop_mark(ctx: &Context, moving: Id) {
         mark_window::note_moving(ctx, moving);
         return;
     }
-    let Some((drag, marked)) = lifted_mark(ctx, moving) else { return };
+    let Some((drag, marked)) = lifted_mark(ctx, moving) else {
+        #[cfg(target_os = "macos")]
+        mark_log::none(ctx, moving);
+        return;
+    };
     let targets = shared(ctx, |shared| {
         let (of, targets) = &mut shared.lifts.marked;
         if *of != Some(drag) {
@@ -699,6 +703,97 @@ pub(crate) fn lift_drop_mark(ctx: &Context, moving: Id) {
     });
     for target in targets {
         show_mark_window(ctx, moving, target, marked == Some(target));
+    }
+    #[cfg(target_os = "macos")]
+    mark_log::note(ctx, moving, marked);
+}
+
+/// Test build only: what the app believes of the drop mark's window beside what AppKit says, on each change.
+#[cfg(target_os = "macos")]
+mod mark_log {
+    use super::*;
+    use craft_window::native::NativeWindow;
+    use std::io::Write as _;
+    use std::sync::Mutex;
+
+    pub(super) const FILE: &str = "/tmp/cl17-mark.log";
+    /// The last line, the lines written, and for how many frames the mark's window was behind the moved one.
+    static STATE: Mutex<(String, usize, u32)> = Mutex::new((String::new(), 0, 0));
+
+    pub(super) fn note(ctx: &Context, moving: ViewportId, marked: Option<ViewportId>) {
+        let frame = pass::root_frame_nr(ctx);
+        let title = |window: ViewportId| viewports::title(ctx, window).unwrap_or_else(|| format!("{window:?}"));
+        let lifts: Vec<(ViewportId, ViewportId, bool, bool, bool, u64)> = shared(ctx, |shared| {
+            let marks = shared.lifts.shown.iter().filter_map(|lift| {
+                let (target, shows) = lift.marks?;
+                Some((lift.window, target, shows, lift.on_top, lift.below.contains(&moving), lift.since))
+            });
+            marks.collect()
+        });
+        let failed = shared(ctx, |shared| shared.lifts.failed.len());
+        let order = NativeWindow::titles_in_order();
+        let place = |window: ViewportId| order.iter().position(|known| *known == title(window));
+        let mut line = format!("moving={:?} marked={:?} failed={failed} away={}", title(moving), marked.map(title), app_away(ctx));
+        let mut behind = None;
+        for (window, target, shows, on_top, over, since) in lifts {
+            let (hidden, level, front, focused, place_known) = PerViewport::<Record>::with(ctx, window, |record| {
+                (record.hidden, record.stood_at, record.in_front_since, record.lift_focused, record.has_reported_place)
+            });
+            line += &format!(
+                " | mark {:?} of {:?} shows={shows} on_top={on_top} over_moving={over} since={since} hidden={hidden} level={level:?} front={front:?} focused={focused} place={place_known} takes_over={}",
+                title(window),
+                title(target),
+                mark_is_lifted(ctx, target)
+            );
+            if let (Some(mark), Some(moved)) = (place(window), place(moving)) {
+                line += if mark < moved { " REAL=in front" } else { " REAL=BEHIND" };
+                if mark > moved && shows {
+                    behind = Some(window);
+                }
+            } else {
+                line += " REAL=not listed";
+            }
+        }
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.2 = if behind.is_some() { state.2 + 1 } else { 0 };
+        if let Some(window) = behind.filter(|_| state.2 % 60 == 59) {
+            viewports::restack(ctx, window);
+            write(&mut state, frame, "RESTACK sent again");
+        }
+        if state.0 != line {
+            state.0.clone_from(&line);
+            write(&mut state, frame, &format!("{line}\n      appkit: {}", NativeWindow::describe_order()));
+        }
+    }
+
+    /// The drag moves a window, but no mark may be lifted for it.
+    pub(super) fn none(ctx: &Context, moving: ViewportId) {
+        if !drag::moves(ctx, moving) {
+            return;
+        }
+        let line = format!(
+            "NO LIFT measure={} positions={} marked_window={}",
+            crate::runtime::measure::active(ctx),
+            base_shell(ctx).window_positions(),
+            drag::marked_window(ctx, moving).is_some()
+        );
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.0 != line {
+            state.0.clone_from(&line);
+            write(&mut state, pass::root_frame_nr(ctx), &line);
+        }
+    }
+
+    fn write(state: &mut (String, usize, u32), frame: u64, text: &str) {
+        let first = state.1 == 0;
+        state.1 += 1;
+        if state.1 > 400 {
+            return;
+        }
+        let file = std::fs::OpenOptions::new().create(true).write(true).append(!first).truncate(first).open(FILE);
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{frame} {text}");
+        }
     }
 }
 

@@ -259,6 +259,39 @@ impl NativeWindow {
         Some(ordered.iter().map(|window| NativeWindow::by_title(window.title().to_string())).collect())
     }
 
+    /// Test build only: every shown window of the app from front to back, with its AppKit state.
+    #[cfg(all(feature = "appkit", target_os = "macos"))]
+    pub fn describe_order() -> String {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return "off the main thread".to_owned() };
+        let ordered = objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows();
+        let one = |window: &objc2_app_kit::NSWindow| {
+            let frame = window.frame();
+            format!(
+                "[{} level={} visible={} key={} opaque={} alpha={:.2} at={:.0},{:.0} {:.0}x{:.0}]",
+                window.title(),
+                window.level(),
+                window.isVisible(),
+                window.isKeyWindow(),
+                window.isOpaque(),
+                window.alphaValue(),
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height
+            )
+        };
+        ordered.iter().map(|window| one(&window)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The titles of the app's shown windows from front to back.
+    #[cfg(all(feature = "appkit", target_os = "macos"))]
+    pub fn titles_in_order() -> Vec<String> {
+        let title = |window: NativeWindow| match window.known {
+            Known::Title(title) => title,
+        };
+        Self::shown_front_to_back().unwrap_or_default().into_iter().map(title).collect()
+    }
+
     /// The app's windows on the X server from front to back, those of `windows` known by their id by that and the others by
     /// their titles; `None` where the window manager tells no order.
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
