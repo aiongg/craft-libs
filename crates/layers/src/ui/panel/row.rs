@@ -662,7 +662,9 @@ fn layer_row<'r, T: LayerTree>(cx: &'r LayerParts<'_, T>, id: &T::Id) -> (ListRo
     if let Some(warning) = info.warning.clone() {
         row = row.trailing_icon(IconSpec::svg(IconId::new("warning")), warning);
     }
-    let description = row_description(words, &info, active.then_some(cx.selection.target));
+    // Without a thumbnail there is no part to target.
+    let target = (active && (size != ThumbSize::None || cx.selection.target != LayerPart::Pixels)).then_some(cx.selection.target);
+    let description = row_description(words, &info, target);
     (row.description(description), Some(info))
 }
 
