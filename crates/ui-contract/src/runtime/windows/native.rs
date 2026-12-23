@@ -42,8 +42,8 @@ pub enum WindowAction {
     /// Raises the window and gives it OS focus.
     Focus,
     /// Brings the window in front of the app's other windows without giving it focus, as the window holding an
-    /// app-modal layer comes in front of the palettes the modal lowered. A window that stands above every window stays
-    /// where it is among the others that do.
+    /// app-modal layer comes in front of the palettes the modal lowered. A window that stands above every window comes in
+    /// front of the others that do on macOS, and stays where it is among them elsewhere.
     Raise,
     /// The OS starts moving the window with the pointer.
     StartMove,

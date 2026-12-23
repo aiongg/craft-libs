@@ -227,7 +227,7 @@ pub(crate) fn raise(ctx: &Context, viewport: ViewportId) {
 }
 
 /// Brings `viewport`'s window in front of the app's other windows without giving it focus, by standing it above every
-/// window and then back at `level`, its own level. egui-winit ignores `Focus` for a window that has focus, and the
+/// window and then back at `level`, its own level. Not for macOS, where a level change moves no window. egui-winit ignores `Focus` for a window that has focus, and the
 /// window holding a modal usually has it; on Windows the level change also puts the window in front of the ordinary
 /// windows that were made ordinary before it. A window that stands above every window already stays where it is, as a window
 /// system ignores a level a window has. A Wayland compositor gives clients no stacking control.
@@ -239,7 +239,8 @@ pub(crate) fn raise_above(ctx: &Context, viewport: ViewportId, level: WindowLeve
 }
 
 /// Brings `viewport`'s window, one that stands above every ordinary window, in front of the others that do, without
-/// giving it focus: it leaves their level and comes back to it, as a window system ignores a level a window has.
+/// giving it focus: it leaves their level and comes back to it, as a window system ignores a level a window has. Not for
+/// macOS, where a level change moves no window.
 pub(crate) fn restack(ctx: &Context, viewport: ViewportId) {
     command(ctx, viewport, ViewportCommand::WindowLevel(WindowLevel::Normal));
     command(ctx, viewport, ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
