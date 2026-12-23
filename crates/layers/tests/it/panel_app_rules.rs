@@ -180,6 +180,18 @@ fn an_empty_top_level_layer_lines_up_with_the_others_when_the_app_asks() {
     }
 }
 
+/// An app that wants no kind icons takes them off the rows in its own `row`, and the names close up.
+#[trial]
+fn the_apps_row_can_drop_the_kind_icon() {
+    let at = |drop: bool| {
+        let (fixture, _) =
+            rig(groups().0, move |panel| panel.thumbnail_size(ThumbSize::None).row(move |_, row| if drop { row.no_icon() } else { row }));
+        ["One", "a"].map(|text| start(&fixture, text))
+    };
+    let (with, without) = (at(false), at(true));
+    assert!(without[0] < with[0] && without[1] < with[1], "{without:?} {with:?}");
+}
+
 /// Alt copies the dragged layers unless the app turned copying off, where such a drop does nothing.
 #[trial]
 fn alt_copies_only_where_the_app_lets_a_drag_copy() {
