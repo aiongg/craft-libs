@@ -1252,7 +1252,7 @@ fn every_frame_of_a_drag_shows_the_drop_mark_on_macos() {
     }
     let (other, main) = (Step::Over(OTHER_AT.center()), Step::Over(OVER_GROUP));
     let pauses = [Step::Away(true), Step::Away(false), Step::Gap(true), Step::Gap(false)];
-    let steps = [other].into_iter().chain(pauses).chain([main]).chain(pauses).chain([other, Step::Away(true), Step::Away(false), main, other]);
+    let steps = [other, main, other].into_iter().chain(pauses).chain([main]).chain(pauses).chain([other, Step::Away(true), Step::Away(false), main, other]);
     for other_first in [false, true] {
         let system = Arc::new(FakeSystem::new());
         let (mut dock, other) = dock_with_another(Os::Mac, Arc::clone(&system), other_first);
