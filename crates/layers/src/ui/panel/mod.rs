@@ -703,10 +703,15 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
     /// counts as read by the panel. A trailing part it adds takes a number from
     /// [`FIRST_APP_PART`](crate::ui::experimental::FIRST_APP_PART) up, and a click on it is a [`LayersEvent::RowPart`].
     ///
+    /// **The eye and the lock.** [`ListRow::change_toggle`] changes the row's cell in the column [`LayerColumn::key`]
+    /// names; presses, sweeps and the cell's name stay the panel's.
+    ///
     /// Experimental: it may change in any release.
     ///
     /// ```ignore
     /// LayersPanel::new(&tree).row(|layer, row| if layer.info.linked { row.detail("Linked") } else { row })
+    /// // A hidden layer's eye cell is empty, in place of the outlined box.
+    /// LayersPanel::new(&tree).row(|_, row| row.change_toggle(LayerColumn::Visibility.key(), ToggleCell::empty_off))
     /// ```
     pub fn row(mut self, change: impl for<'k, 'r> Fn(LayerRowAt<'k, 'r, 'a, T::Id>, ListRow<'r>) -> ListRow<'r> + 'a) -> Self {
         self.row = Some(Box::new(RowHook { change, lends: PhantomData }));

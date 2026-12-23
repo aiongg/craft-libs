@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui, craft-layers: an app picks how a hidden layer's eye looks
+
+- `ListRow::change_toggle` changes the toggle cell a row already has. With `LayerColumn::key` an app gives a hidden
+  layer's eye another look in its `row`: `ToggleCell::empty_off` for an empty cell, the new `ToggleCell::off_icon` for
+  the crossed-out eye. Without it the cell keeps its outlined box.
+
 ### craft-ui-contract: a right-click opens a component's menu only where the component shows
 
 - Openers with `Trigger::Context` or `Trigger::Press`, and `Opener::context_release_at`, take a right-click on the part
