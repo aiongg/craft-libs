@@ -1196,11 +1196,19 @@ fn the_window_above_a_dragged_palette_closes_with_the_release_on_macos() {
     assert!(docked, "the release docks the palette");
 }
 
-/// The mark of a target in another palette shows above both palettes, over the one the target is in.
+/// The mark of a target in another palette shows above both palettes, over the one the target is in. The dragged palette gets
+/// the focus back when a second window opens for a mark, and both windows go above it again, whichever palette's pass runs
+/// first.
 #[trial]
 fn a_drop_mark_in_another_palette_shows_in_a_window_over_that_palette_on_macos() {
+    for other_first in [false, true] {
+        mark_shows_over_another_palette(other_first);
+    }
+}
+
+fn mark_shows_over_another_palette(other_first: bool) {
     let system = Arc::new(FakeSystem::new());
-    let (mut dock, other) = dock_with_another(Os::Mac, Arc::clone(&system), false);
+    let (mut dock, other) = dock_with_another(Os::Mac, Arc::clone(&system), other_first);
     let palette = dock.palette.expect("the palette has its window");
     drag_mac_palette(&mut dock, &system, OTHER_AT.center());
     for _ in 0..6 {
@@ -1222,6 +1230,7 @@ fn a_drop_mark_in_another_palette_shows_in_a_window_over_that_palette_on_macos()
         let (at, shows) = if *window == first { (OTHER_AT, false) } else { (MAIN_AT, true) };
         assert_eq!(dock.windows.facts(*window).inner_rect, Some(at));
         assert_eq!(!rects(shapes).is_empty(), shows, "only the window over the marked target shows a mark");
+        assert!(dock.windows.in_front(*window, palette), "above the dragged palette, over the main window: {shows}, other first {other_first}");
     }
     dock.frame(vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert!(dock.lifted.is_empty(), "the end of the drag closes both");
@@ -1268,7 +1277,9 @@ fn every_frame_of_a_drag_shows_the_drop_mark_on_macos() {
                     .painted
                     .iter()
                     .filter(|(_, shapes)| paints_lines(shapes, area))
-                    .map(|(window, _)| is_lifted(&dock.windows.ctx, *window))
+                    .map(|(window, _)| (*window, is_lifted(&dock.windows.ctx, *window)))
+                    .filter(|(window, lifted)| !lifted || dock.windows.in_front(*window, palette))
+                    .map(|(_, lifted)| lifted)
                     .collect();
                 assert!(
                     (1..=2).contains(&painters.len()),

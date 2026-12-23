@@ -28,9 +28,11 @@ All crates share the workspace version. See [the versioning policy](docs/version
   the handle it is given. The other windows are found by their titles (`NativeWindow::on_x11`), so two of them with one
   title keep the place the app knows, as does one the app titles through egui itself. `NativeWindow::of_handle` takes X11
   handles too.
-- On macOS a menu or tooltip shown above the panels comes in front of a panel that moves under it later. The level change
-  it used moves no window there. `NativeWindow::order_front` and `craft_window::mac::order_front` do it, without giving
-  the window the focus.
+- On macOS a menu, tooltip or drop mark shown above the panels comes in front of a panel that opens, is shown again or gets
+  the focus back after it. The level change it used moves no window there. `NativeWindow::order_front` and
+  `craft_window::mac::order_front` do it, without giving the window the focus.
+- A drag that marks targets in two windows keeps both windows that show marks above the dragged panel. The panel takes the
+  focus back as the second one opens, and only that one went above it again.
 - `WindowAction::SetTitle` sends a title again after a new title of the window's builder replaced it.
 - `WindowHost::viewport_at` and `viewports_at` list windows in that order, by their level first: a floating panel comes
   before the main window under it, also when the main window has the focus.

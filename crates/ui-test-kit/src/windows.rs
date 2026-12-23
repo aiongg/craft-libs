@@ -508,7 +508,7 @@ pub struct Out {
 
 impl Out {
     /// How many times `window` was put in front of the others without the focus: by AppKit on macOS, where a level change
-    /// moves no window, and elsewhere by a level it left and came back to.
+    /// moves no window, and elsewhere by the command for the topmost level.
     pub fn raises(&self, window: ViewportId) -> usize {
         if self.mac {
             return self.fronted.iter().filter(|id| **id == window).count();

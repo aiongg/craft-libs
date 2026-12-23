@@ -638,11 +638,13 @@ fn open_lift(ctx: &Context, lift: &LiftWindow, mut body: impl FnMut(&mut egui::U
         act(ctx, owner, WindowAction::Focus);
         // The owner has reported the focus all along, so nothing else tells that it comes in front.
         stacking::raised(ctx, owner);
-        if lift.below.contains(&owner) {
-            // The focus brings a palette in front of this window, which goes above it again in the next frame.
+        let covers = lift.below.contains(&owner) || shared(ctx, |shared| shared.lifts.shown.iter().any(|lift| lift.below.contains(&owner)));
+        if covers {
+            // The focus brings a palette in front of this window and of every other lifted one above it. They go above it
+            // again in the next frame.
             PerViewport::<Record>::with(ctx, owner, |record| record.in_front_since = Some(frame));
             shared(ctx, |shared| {
-                if let Some(lift) = shared.lifts.shown.iter_mut().find(|lift| lift.window == window) {
+                for lift in shared.lifts.shown.iter_mut().filter(|lift| lift.below.contains(&owner)) {
                     lift.below.retain(|window| *window != owner);
                     lift.on_top = false;
                 }
