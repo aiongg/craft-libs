@@ -11,53 +11,58 @@ use crate::runtime::frame::PerViewport;
 use craft_host::target::Os;
 use egui::{Context, ViewportId, WindowLevel};
 
-/// Follows the root frame that ends: of `windows`, the app's windows, one that opened, was shown again or took a level
-/// comes in front of the others, and one of `focused`, those that report the focus, that did not before comes in front of
-/// those.
+/// Follows the root frame that ends, for `windows`, the app's windows, of which `focused` report the focus. The windows that
+/// came in front in it do so in the order the desktop learns of them: what the user did to a window came before the
+/// frame, a press and then the focus it got; what the app did goes out after it, a window that opened, was shown again,
+/// took a level or was raised. Those of one step keep their order: the window system tells nothing of theirs.
 pub(super) fn follow(ctx: &Context, windows: &[ViewportId], focused: &[ViewportId]) {
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Came {
-        Shown,
-        Focused,
-    }
     let frame = pass::root_frame_nr(ctx);
-    let mut order = shared(ctx, |shared| shared.stacking.clone());
+    let (mut order, pressed) = shared(ctx, |shared| {
+        let pressed: Vec<ViewportId> = shared.presses.iter().filter(|(_, _, (at, _))| *at == frame).map(|(window, ..)| *window).collect();
+        (shared.stacking.clone(), pressed)
+    });
     order.retain(|window| windows.contains(window));
     let opened: Vec<ViewportId> = windows.iter().copied().filter(|window| !order.contains(window)).collect();
     order.extend(&opened);
-    let came = |window: ViewportId| {
-        PerViewport::<Record>::with(ctx, window, |record| {
-            record.focused_since = focused.contains(&window).then(|| record.focused_since.unwrap_or(frame));
-            if record.focused_since == Some(frame) {
-                Some(Came::Focused)
-            } else {
-                (record.in_front_since == Some(frame) || opened.contains(&window)).then_some(Came::Shown)
-            }
+    let came: Vec<(ViewportId, [bool; 3])> = order
+        .iter()
+        .map(|window| {
+            let (got_focus, by_app) = PerViewport::<Record>::with(ctx, *window, |record| {
+                record.focused_since = focused.contains(window).then(|| record.focused_since.unwrap_or(frame));
+                if opened.contains(window) {
+                    record.opened_or_raised = Some(frame);
+                }
+                (record.focused_since == Some(frame), [record.in_front_since, record.opened_or_raised].contains(&Some(frame)))
+            });
+            (*window, [pressed.contains(window), got_focus, by_app])
         })
-    };
-    let mut forward: Vec<(Came, ViewportId)> = order.iter().filter_map(|window| Some((came(*window)?, *window))).collect();
-    // Those that came for the same reason keep their order: the window system tells nothing of theirs.
-    forward.sort_by_key(|(came, _)| *came);
-    let forward: Vec<ViewportId> = forward.into_iter().map(|(_, window)| window).collect();
-    bring_forward(ctx, order, &forward);
+        .collect();
+    for step in 0..3 {
+        let came = |window: &ViewportId| came.iter().any(|(known, steps)| known == window && steps[step]);
+        let forward: Vec<ViewportId> = order.iter().copied().filter(came).collect();
+        order = brought_forward(ctx, order, &forward);
+    }
+    shared(ctx, |shared| shared.stacking = order);
 }
 
 /// `window` was put in front of the others without the focus.
 pub(super) fn raised(ctx: &Context, window: ViewportId) {
     let order = shared(ctx, |shared| shared.stacking.clone());
     if order.contains(&window) {
-        bring_forward(ctx, order, &[window]);
+        PerViewport::<Record>::with(ctx, window, |record| record.opened_or_raised = Some(pass::root_frame_nr(ctx)));
+        let order = brought_forward(ctx, order, &[window]);
+        shared(ctx, |shared| shared.stacking = order);
     }
 }
 
-/// Keeps `order` as the stacking order, with `forward`, windows of it, in front of the others.
-fn bring_forward(ctx: &Context, mut order: Vec<ViewportId>, forward: &[ViewportId]) {
-    if !forward.is_empty() {
-        order.retain(|window| !forward.contains(window));
-        order.extend(forward);
-        order = with_owners(ctx, &order);
+/// `order` with `forward`, windows of it, in front of the others.
+fn brought_forward(ctx: &Context, mut order: Vec<ViewportId>, forward: &[ViewportId]) -> Vec<ViewportId> {
+    if forward.is_empty() {
+        return order;
     }
-    shared(ctx, |shared| shared.stacking = order);
+    order.retain(|window| !forward.contains(window));
+    order.extend(forward);
+    with_owners(ctx, &order)
 }
 
 /// `order` with every window behind the ones kept above it ([`kept_above`]). They come forward together, so they take the
@@ -92,14 +97,26 @@ pub(super) fn read_system(ctx: &Context) {
             front_to_back.push(*window);
         }
     }
-    let mut back_to_front = front_to_back.iter().rev();
-    let mut corrected: Vec<ViewportId> =
-        order.iter().filter_map(|window| if front_to_back.contains(window) { back_to_front.next() } else { Some(window) }).copied().collect();
-    if front_to_back.len() < order.len() {
-        // A window the system does not tell of may have come behind its owner.
-        corrected = with_owners(ctx, &corrected);
-    }
+    front_to_back.reverse();
+    let corrected = corrected(&order, &front_to_back, |window| kept_above(ctx, window));
     shared(ctx, |shared| shared.stacking = corrected);
+}
+
+/// `order` corrected by `told`, those of its windows the system tells of, from the back to the front. They are in the order
+/// told, in the places they hold together. Each other window keeps its place among them, or takes the nearest one that is
+/// above its `owners`, the windows it is kept above, and below the windows it owns.
+pub(crate) fn corrected(order: &[ViewportId], told: &[ViewportId], owners: impl Fn(ViewportId) -> Vec<ViewportId>) -> Vec<ViewportId> {
+    let mut next = told.iter();
+    let filled: Vec<ViewportId> = order.iter().filter_map(|window| if told.contains(window) { next.next() } else { Some(window) }).copied().collect();
+    let mut placed = told.to_vec();
+    for (at, window) in filled.iter().enumerate().filter(|(_, window)| !told.contains(window)) {
+        let own = owners(*window);
+        let behind = placed.iter().filter(|other| filled[..at].contains(other)).count();
+        let lowest = placed.iter().rposition(|other| own.contains(other)).map_or(0, |owner| owner + 1);
+        let highest = placed.iter().position(|other| owners(*other).contains(window)).unwrap_or(placed.len());
+        placed.insert(behind.max(lowest).min(highest), *window);
+    }
+    placed
 }
 
 /// Whether the desktop shows `window` above `other` where both lie: by their levels first ([`level`]), then by their

@@ -73,6 +73,8 @@ pub(crate) use shell::{has_machine_shell, set_chrome, set_machine_shell, set_os}
 use shell::{refresh, window_info};
 use spec::{AppState, chrome_of};
 pub use spec::{WindowLevel, WindowSpec};
+#[cfg(feature = "testing")]
+pub(crate) use stacking::corrected as corrected_order;
 pub(crate) use viewport::{PopupOpen, ViewportOpen, close_popup, covered_at, place_popup, show_popup, show_viewport, take_close_request, unplaced};
 #[cfg(feature = "suite")]
 pub(crate) use viewport::{dialog_position, recreated_window_state, restored_size, tool_window_recreated, x11_window_type};
@@ -192,13 +194,14 @@ pub(crate) struct Shared {
     /// those at one level: the root's and those the mounts keep open, without the windows that only show a layer of
     /// another. Each has one place, so of two windows one stands above the other ([`stacking::stands_above`]).
     ///
-    /// The app follows what brings a window in front ([`stacking::follow`]): it opened, was shown again, took a level, got
-    /// the focus or was raised ([`WindowAction::Raise`]). When several come at once, one that got the focus is in front of
-    /// the others, which keep their order. On Windows an owner and the windows kept above it come together.
+    /// The app follows what brings a window in front ([`stacking::follow`]): a press in it, the focus, or that it opened, was
+    /// shown again, took a level or was raised ([`WindowAction::Raise`]). On Windows an owner and the windows kept above it
+    /// come together.
     ///
     /// While a drag can cross windows, the window system corrects this where it tells its own order
-    /// ([`stacking::read_system`]): the windows it tells of take that order in the places they hold together, and a window
-    /// it does not tell of keeps its place, except that on Windows it stays above its owner.
+    /// ([`stacking::read_system`]): the windows it tells of are in that order, in the places they hold together, and a window
+    /// it does not tell of keeps its place among them, except that on Windows it stays above its owners and below the
+    /// windows it owns.
     stacking: Vec<ViewportId>,
     /// The windows that receive a press, with its button, root frame and root pass, in this root frame and the last.
     presses: Vec<(ViewportId, egui::PointerButton, (u64, u64))>,
@@ -266,6 +269,9 @@ pub(crate) struct Record {
     in_front_since: Option<u64>,
     /// The root frame in which the window got the focus it has, as [`stacking::follow`] saw it; `None` without the focus.
     focused_since: Option<u64>,
+    /// The root frame in which the window opened, as [`stacking::follow`] saw it, or the app last raised it
+    /// ([`stacking::raised`]).
+    opened_or_raised: Option<u64>,
     /// The root frame in which a palette without an opener became shown by the app's state.
     palette_shown_since: Option<u64>,
     /// The root frame since which only a popup of the root window over the window hides it: it shows again once the

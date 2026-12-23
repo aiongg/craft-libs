@@ -28,7 +28,7 @@ use craft_ui::style::StyleCx;
 use craft_ui::testing::input::key_press;
 use craft_ui::testing::pointer::{moved, part_rect_of_node, press, release, trackpad, wheel};
 use craft_ui::testing::style::os_activation_count;
-use craft_ui::testing::windows::{FakeSystem, NoWindows};
+use craft_ui::testing::windows::{FakeSystem, NoWindows, corrected_window_order};
 use craft_ui::testing::{Fixture, Frames, forget_measurements, trial};
 use craft_ui_test_kit::body::Slab;
 use craft_ui_test_kit::contract::{PlainStyle, Probe, Seen};
@@ -7524,9 +7524,51 @@ fn a_window_covers_another_for_a_foreign_drag_by_their_native_levels() {
     }
 }
 
+/// Of four windows, without owners, with two palettes of one and with a palette of a palette, from every order and for
+/// every order the system may tell of some of them: the told windows are in the order told, no window is lost, and none is
+/// behind its owner.
+#[trial]
+fn windows_the_system_does_not_tell_of_never_change_the_order_it_tells() {
+    let [main, palette, other, document] = ["main", "palette", "other", "document"].map(ViewportId::from_hash_of);
+    let windows = [main, palette, other, document];
+    let orders = |of: &[ViewportId]| {
+        let mut orders = vec![Vec::new()];
+        for window in of {
+            orders = orders
+                .iter()
+                .flat_map(|order: &Vec<ViewportId>| (0..=order.len()).map(|at| [&order[..at], &[*window], &order[at..]].concat()))
+                .collect();
+        }
+        orders
+    };
+    // Each with the windows it is kept above, as Windows keeps them: an owner's owners too.
+    let ownerships = [vec![], vec![(palette, vec![main]), (other, vec![main])], vec![(palette, vec![main]), (other, vec![palette, main])]];
+    for owned in ownerships {
+        let owners = |window: ViewportId| owned.iter().find(|(known, _)| *known == window).map(|(_, owners)| owners.clone()).unwrap_or_default();
+        let place = |order: &[ViewportId], window: ViewportId| order.iter().position(|placed| *placed == window);
+        let in_groups = |order: &[ViewportId]| {
+            owned.iter().all(|(window, owners)| {
+                owners.iter().all(|owner| place(order, *window).zip(place(order, *owner)).is_none_or(|(window, owner)| window > owner))
+            })
+        };
+        for part in 0..16 {
+            let part: Vec<ViewportId> = windows.iter().enumerate().filter(|(at, _)| part >> at & 1 == 1).map(|(_, window)| *window).collect();
+            for told in orders(&part).into_iter().filter(|told| in_groups(told)) {
+                for order in orders(&windows) {
+                    let result = corrected_window_order(&order, &told, owners);
+                    let kept: Vec<ViewportId> = result.iter().copied().filter(|window| told.contains(window)).collect();
+                    assert_eq!(kept, told, "from {order:?}");
+                    assert!(result.len() == 4 && windows.iter().all(|window| result.contains(window)), "{result:?} from {order:?} and {told:?}");
+                    assert!(in_groups(&result), "{result:?} from {order:?} and {told:?}");
+                }
+            }
+        }
+    }
+}
+
 /// The windows under a point, from the one in front: by their level, then by which came in front last. A window does as it
-/// opens, gets the focus, is raised, is shown again or takes its level back, the palettes that did not leave theirs staying
-/// behind it. While the app is away on X11 its palettes stand under every ordinary window. On Windows the main window's
+/// opens, is pressed, gets the focus, is raised, is shown again or takes its level back, the palettes that did not leave
+/// theirs staying behind it. A window raised in the frame in which another gets the focus is in front of that one. While the app is away on X11 its palettes stand under every ordinary window. On Windows the main window's
 /// palette is above it at one level and comes along with it.
 #[trial]
 fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
@@ -7534,21 +7576,27 @@ fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
     enum Step {
         Open,
         Focus(&'static str),
+        Press(&'static str),
         Raise(&'static str),
+        /// The first gets the focus, and in the same frame the app raises the second.
+        FocusAndRaise(&'static str, &'static str),
         Away,
         Back,
         MainMinimizedAndRestored,
     }
-    use Step::{Away, Back, Focus, MainMinimizedAndRestored, Open, Raise};
+    use Step::{Away, Back, Focus, FocusAndRaise, MainMinimizedAndRestored, Open, Press, Raise};
     const PLACE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(400.0, 300.0) };
     let x11 = [
         (Open, ["palette", "top", "main", "document"]),
         (Focus("top"), ["top", "palette", "main", "document"]),
         (Away, ["top", "main", "document", "palette"]),
         (Back, ["palette", "top", "main", "document"]),
-        (Focus("document"), ["palette", "top", "document", "main"]),
+        (Press("top"), ["top", "palette", "main", "document"]),
+        (Focus("document"), ["top", "palette", "document", "main"]),
+        (Raise("palette"), ["palette", "top", "document", "main"]),
         (Raise("top"), ["top", "palette", "document", "main"]),
         (MainMinimizedAndRestored, ["palette", "top", "document", "main"]),
+        (FocusAndRaise("top", "palette"), ["palette", "top", "document", "main"]),
         (Raise("main"), ["palette", "top", "main", "document"]),
     ];
     let windows = [
@@ -7585,13 +7633,19 @@ fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
         let named = [named[0], named[1], named[2], ("main", ViewportId::ROOT)];
         let window = |name: &str| named.iter().find(|(known, _)| *known == name).expect("a window of the trial").1;
         let host = WindowHost::of(&desk.ctx);
+        let focus = |name: &str| {
+            for (known, id) in named {
+                if id == ViewportId::ROOT { desk.root_info(info(known == name)) } else { desk.own_info(id, info(known == name)) }
+            }
+        };
         for (step, expected) in steps {
             match *step {
                 Open => {}
-                Focus(name) => {
-                    for (known, id) in named {
-                        if id == ViewportId::ROOT { desk.root_info(info(known == name)) } else { desk.own_info(id, info(known == name)) }
-                    }
+                Focus(name) => focus(name),
+                Press(name) => desk.send(window(name), vec![moved(PLACE.center()), press(PLACE.center()), release(PLACE.center())]),
+                FocusAndRaise(name, raised) => {
+                    focus(name);
+                    assert!(host.act(window(raised), WindowAction::Raise));
                 }
                 Raise(name) => assert!(host.act(window(name), WindowAction::Raise)),
                 Away => system.set_app_active(Some(false)),

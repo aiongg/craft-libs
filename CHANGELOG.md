@@ -21,8 +21,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Where floating panels overlap, the one the desktop shows in front alone gets the drag, shows the mark and takes the drop.
   `craft_window::system::WindowSystem::window_order` tells the order of the app's windows on Windows and macOS, and is read
   only during a drag. An implementation of the trait that wraps `SystemWindows` passes the call on; one that leaves it out
-  tells no order. Without one, as on X11, the panel in front is the one that last opened, got the focus, was raised, was
-  shown again or took its level back.
+  tells no order. Without one, as on X11, the panel in front is the one that last opened, was pressed, got the focus, was
+  raised, was shown again or took its level back.
 - `WindowHost::viewport_at` and `viewports_at` list windows in that order, by their level first: a floating panel comes
   before the main window under it, also when the main window has the focus.
 - `craft_win32::picture_window` opens the Windows window, and its `testing` feature adds

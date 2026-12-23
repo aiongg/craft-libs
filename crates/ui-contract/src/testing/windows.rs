@@ -240,3 +240,13 @@ fn a_tool_window_saved_at_a_tiles_size_reopens_within_its_limits_and_owner() {
     assert_eq!(restore(WindowKind::Tool, vec2(100.0, 50.0), (Some(vec2(200.0, 120.0)), None), owner), vec2(200.0, 120.0));
     assert_eq!(restore(WindowKind::Tool, vec2(300.0, 500.0), (Some(vec2(200.0, 120.0)), None), owner), vec2(300.0, 500.0));
 }
+
+/// The stacking order of the app's windows once the window system told that of `told`, some of them, all from the back to
+/// the front: the order a drag that crosses windows goes by. `owners` gives the windows that one is kept above.
+pub fn corrected_window_order(
+    order: &[egui::ViewportId],
+    told: &[egui::ViewportId],
+    owners: impl Fn(egui::ViewportId) -> Vec<egui::ViewportId>,
+) -> Vec<egui::ViewportId> {
+    crate::runtime::windows::corrected_order(order, told, owners)
+}

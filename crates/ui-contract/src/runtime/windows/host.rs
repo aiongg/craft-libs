@@ -522,7 +522,7 @@ impl WindowHost {
     }
 
     /// The shown windows under the desktop point `at`, the topmost first: by their level, then by which came in front last,
-    /// as it opened, was shown again, took its level, got the focus or was raised. While a drag runs, the order the window
+    /// as it opened, was pressed, got the focus, was shown again, took its level or was raised. While a drag runs, the order the window
     /// system tells of the app's windows, where it tells one, corrects that. Windows the app opened through egui itself
     /// come behind the others of their level, the smallest first, but one that has the focus comes before those others.
     ///
