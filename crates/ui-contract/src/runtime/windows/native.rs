@@ -8,18 +8,12 @@ use super::shell::{base_shell, os_of, window_info};
 use super::spec::{Standing, WindowLevel};
 use super::{HandOff, Record, SEARCH_EVERY, shared, stacking};
 use crate::runtime::egui::{pass, root, viewports};
-use crate::runtime::frame::{PerViewport, Stored};
+use crate::runtime::frame::PerViewport;
 use craft_host::target::{Caps, DoubleClick, Os, WindowState};
 use craft_window::native::NativeWindow;
 use craft_window::policy::Frame;
 use egui::{Context, Pos2, Rect, Vec2, ViewportId};
 use std::sync::Arc;
-
-/// The last title the host set for a viewport.
-#[derive(Default)]
-struct SentTitle(Option<String>);
-
-impl Stored for SentTitle {}
 
 fn set_fullscreen(ctx: &Context, viewport: ViewportId, on: bool) {
     if viewport == ViewportId::ROOT && !crate::runtime::egui::root::windowless(ctx) && !crate::runtime::measure::active(ctx) {
@@ -199,15 +193,8 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
             // X11 rejects a title holding a NUL, so the host drops it before the compare: a title that differs only by
             // NULs is the one already sent.
             let title: String = title.chars().filter(|c| *c != '\0').collect();
-            // `ViewportInfo::title` is empty on X11 and Wayland, so the host remembers what it set itself.
-            let fresh = PerViewport::<SentTitle>::with(ctx, viewport, |sent| {
-                let fresh = sent.0.as_deref() != Some(title.as_str());
-                if fresh {
-                    sent.0 = Some(title.clone());
-                }
-                fresh
-            });
-            if fresh {
+            let before = PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.replace(title.clone()));
+            if before.as_ref() != Some(&title) {
                 viewports::command(ctx, viewport, egui::ViewportCommand::Title(title));
             }
         }
@@ -271,17 +258,20 @@ pub(super) fn native_of(ctx: &Context, viewport: ViewportId) -> Option<NativeWin
 }
 
 /// The OS window of `viewport` that the system finds in its window order
-/// ([`WindowSystem::window_order`](craft_window::system::WindowSystem::window_order)). AppKit finds it by the title it has
-/// now, which an app may change after the window opened, the root's too; the system reports that of every window.
+/// ([`WindowSystem::window_order`](craft_window::system::WindowSystem::window_order)). On macOS and X11 it
+/// is found by the title it has now, which an app may change after the window opened, the root's too. AppKit reports that of
+/// every window; on X11 it is the one last given to the window. Call it on Linux only where the app's windows are X11
+/// windows.
 pub(super) fn native_in_order(ctx: &Context, viewport: ViewportId) -> Option<NativeWindow> {
     #[cfg(feature = "testing")]
     if let Some(stand_in) = PerViewport::<Record>::with(ctx, viewport, |record| record.stand_in.clone()) {
         return Some(stand_in);
     }
-    if os_of(ctx) == Os::Mac {
-        return NativeWindow::titled(&viewports::title(ctx, viewport)?, None);
+    match os_of(ctx) {
+        Os::Mac => NativeWindow::titled(&viewports::title(ctx, viewport)?, None),
+        Os::Linux => NativeWindow::on_x11(&PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.clone())?),
+        _ => native_of(ctx, viewport),
     }
-    native_of(ctx, viewport)
 }
 
 /// Routes the Windows hit test of `viewport`'s window to its hit sink, once, when the OS window exists and the app

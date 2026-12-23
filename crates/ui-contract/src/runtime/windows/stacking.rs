@@ -2,7 +2,7 @@
 //! in it, and which of two windows the desktop shows above the other.
 
 use super::native::native_in_order;
-use super::shell::os_of;
+use super::shell::{base_shell, os_of};
 use super::viewport::os_owners;
 use super::{Record, shared};
 use crate::runtime::drag;
@@ -90,11 +90,12 @@ fn with_owners(order: &[ViewportId], owners: impl Fn(ViewportId) -> Vec<Viewport
 }
 
 /// Corrects the stacking order by the one the window system tells ([`WindowSystem::window_order`]), while a drag can cross
-/// from one window of the app to another. Runs from `set_input`, outside every egui lock.
+/// from one window of the app to another. A Wayland app does not ask: it has no windows on the X server that may run beside
+/// the compositor. Runs from `set_input`, outside every egui lock.
 ///
 /// [`WindowSystem::window_order`]: craft_window::system::WindowSystem::window_order
 pub(super) fn read_system(ctx: &Context) {
-    if !drag::crosses_windows(ctx) {
+    if !drag::crosses_windows(ctx) || !base_shell(ctx).window_positions() {
         return;
     }
     let (order, system) = shared(ctx, |shared| (shared.stacking.clone(), shared.system.clone()));

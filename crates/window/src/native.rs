@@ -184,6 +184,21 @@ impl NativeWindow {
         }
     }
 
+    /// This process's window titled `title` on the X server, by which
+    /// [`WindowSystem::window_order`](crate::system::WindowSystem::window_order) places it. It serves for nothing else: what
+    /// is set on it has no effect. `None` for an empty title, and where craft-window does not support X11.
+    pub fn on_x11(title: &str) -> Option<Self> {
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+        {
+            (!title.is_empty()).then(|| NativeWindow { title: title.to_owned() })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+        {
+            let _ = title;
+            None
+        }
+    }
+
     /// A window for tests with a [`FakeSystem`](crate::system::FakeSystem), the same one for the same `number`: no
     /// window of the operating system is behind it.
     #[doc(hidden)]
@@ -212,6 +227,12 @@ impl NativeWindow {
         let mtm = objc2::MainThreadMarker::new()?;
         let ordered = objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows();
         Some(ordered.iter().map(|window| NativeWindow { title: window.title().to_string() }).collect())
+    }
+
+    /// The app's windows on the X server from front to back, by their titles; `None` where the window manager tells no order.
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    pub(crate) fn managed_front_to_back() -> Option<Vec<NativeWindow>> {
+        Some(crate::x11::titles_front_to_back()?.into_iter().map(|title| NativeWindow { title }).collect())
     }
 
     /// The window `handle` names (the root window's handle from eframe's `Frame`). `None` for a handle of another

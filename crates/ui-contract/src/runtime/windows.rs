@@ -265,6 +265,9 @@ pub(crate) struct Record {
     /// The level a [`WindowAction`] last sent to the window. A window that no `show_viewport` builds (the root) keeps it
     /// until another is sent; for one that is built, `stood_at` counts.
     told_level: Option<egui::WindowLevel>,
+    /// The title last given to the window, by its builder or a [`WindowAction`], which winit does not report back on X11. One
+    /// the app sends through egui itself does not show here.
+    told_title: Option<String>,
     /// The root frame in which the window last came in front of the other windows at its level: it appeared or took the
     /// level. `None` while the window is hidden.
     in_front_since: Option<u64>,

@@ -25,8 +25,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Only Linux and the BSDs probe a Wayland compositor; everywhere else the frame is the OS's.
-# On X11 (XWayland included), over x11rb: `caps_lock` reads the XKB lock state, and a `system::RectsWindow` is cut to its
-# rects and lets the pointer through (`shape`).
+# On X11 (XWayland included), over x11rb: `caps_lock` reads the XKB lock state, `system::SystemWindows` the
+# window manager's order of the windows, and a `system::RectsWindow` is cut to its rects and lets the pointer through
+# (`shape`).
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 wayland-client = "0.31"
 x11rb = { version = "0.13", default-features = false, features = ["shape", "xkb"] }

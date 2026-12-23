@@ -1,14 +1,18 @@
-//! `RectsWindow` on an X server. The test opens windows, so it runs by hand, on a server of its own:
+//! `RectsWindow` and the order of the windows on an X server. The tests open windows, so they run by hand, on a server of
+//! their own without a window manager, one after the other:
 //! `xvfb-run -a cargo test -p craft-window --test it x11 -- --ignored`.
 
+use craft_window::native::NativeWindow;
 use craft_window::system::{FilledRect, SystemWindows, WindowSystem as _};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, ImageFormat, Rectangle, StackMode, Window, WindowClass,
+    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, ImageFormat, PropMode, Rectangle, StackMode, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// How often a check looks at the screen before it fails, and how long it waits in between.
 const TRIES: usize = 500;
@@ -19,6 +23,12 @@ const BAND: [u8; 4] = [0xf0, 0x60, 0x10, 0xff];
 /// The colour of the window below, which stands in for the app's.
 const BELOW: u32 = 0x00_aa_00;
 const BELOW_AT: Rectangle = Rectangle { x: 40, y: 30, width: 400, height: 300 };
+
+/// The server for one test at a time: each looks at all its windows.
+fn server() -> MutexGuard<'static, ()> {
+    static SERVER: Mutex<()> = Mutex::new(());
+    SERVER.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn color([red, green, blue, _]: [u8; 4]) -> u32 {
     u32::from_be_bytes([0, red, green, blue])
@@ -76,6 +86,7 @@ impl Desktop {
 #[test]
 #[ignore = "opens windows: run it on an X server of its own, as the module says"]
 fn a_rects_window_shows_its_rects_alone_and_lets_the_pointer_through() {
+    let _server = server();
     let desktop = Desktop::new();
     let origin = [i32::from(BELOW_AT.x), i32::from(BELOW_AT.y)];
     let size = [u32::from(BELOW_AT.width), u32::from(BELOW_AT.height)];
@@ -142,4 +153,62 @@ fn a_rects_window_shows_its_rects_alone_and_lets_the_pointer_through() {
     let mut again = SystemWindows.open_rects().expect("the server gives another window");
     assert!(again.show(origin, size, &line(50)));
     desktop.shows("another window", &first(true));
+}
+
+/// The order is the one the window manager lists, from the front, of this process's windows that have a title of their own.
+/// What else it lists is left out, a window that is gone since included, and that one spoils nothing for a `RectsWindow` on
+/// the same connection. Without a list no order is told.
+#[test]
+#[ignore = "opens windows: run it on an X server of its own, as the module says"]
+fn the_window_order_is_the_one_the_window_manager_lists() {
+    let _server = server();
+    let (connection, screen) = x11rb::connect(None).expect("an X server");
+    let root = connection.setup().roots[screen].root;
+    let atom = |name: &str| connection.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom;
+    let [list, pid, name, utf8] = ["_NET_CLIENT_LIST_STACKING", "_NET_WM_PID", "_NET_WM_NAME", "UTF8_STRING"].map(atom);
+    let window = |owner: Option<u32>, title: &str| {
+        let window = connection.generate_id().unwrap();
+        let look = CreateWindowAux::new();
+        connection.create_window(0, window, root, 0, 0, 9, 9, 0, WindowClass::INPUT_OUTPUT, 0, &look).unwrap().check().unwrap();
+        if let Some(owner) = owner {
+            connection.change_property32(PropMode::REPLACE, window, pid, AtomEnum::CARDINAL, &[owner]).unwrap().check().unwrap();
+        }
+        connection.change_property8(PropMode::REPLACE, window, name, utf8, title.as_bytes()).unwrap().check().unwrap();
+        window
+    };
+    let own = Some(std::process::id());
+    let [main, layers, twin, other_twin] = ["Poster", "Ebenen – 圖層", "Swatches", "Swatches"].map(|title| window(own, title));
+    let (foreign, unowned, unlisted) = (window(Some(1), "Poster"), window(None, "Ebenen – 圖層"), window(own, "Unlisted"));
+    let old = window(own, "");
+    connection.change_property8(PropMode::REPLACE, old, AtomEnum::WM_NAME, AtomEnum::STRING, b"Brushes").unwrap().check().unwrap();
+    let gone = window(own, "Gone");
+    connection.destroy_window(gone).unwrap().check().unwrap();
+
+    let titles = ["Gone", "Unlisted", "Swatches", "Brushes", "Ebenen – 圖層", "Poster"];
+    let order = || {
+        let windows = titles.map(|title| NativeWindow::on_x11(title).expect("a title"));
+        SystemWindows.window_order(&windows).map(|order| order.into_iter().map(|at| titles[at]).collect::<Vec<_>>())
+    };
+    let lists = |windows: &[Window]| connection.change_property32(PropMode::REPLACE, root, list, AtomEnum::WINDOW, windows).unwrap().check().unwrap();
+    assert_eq!(order(), None, "no window manager lists the windows");
+    let mut rects = SystemWindows.open_rects().expect("the server gives the window");
+
+    lists(&[main, foreign, twin, gone, layers, unowned, old, other_twin]);
+    assert_eq!(order().as_deref(), Some(["Brushes", "Ebenen – 圖層", "Poster"].as_slice()));
+    lists(&[old, layers, foreign, gone, main, unowned, twin]);
+    assert_eq!(
+        order().as_deref(),
+        Some(["Swatches", "Poster", "Ebenen – 圖層", "Brushes"].as_slice()),
+        "another order, and one of the two is closed"
+    );
+    lists(&[gone, foreign]);
+    assert_eq!(order().as_deref(), Some([].as_slice()), "none of this process");
+    assert!(rects.show([0, 0], [9, 9], &[]) && rects.hide(), "a window that is gone is no error of the rects");
+
+    drop(rects);
+    connection.delete_property(root, list).unwrap().check().unwrap();
+    assert_eq!(order(), None, "the window manager is gone");
+    for window in [main, layers, twin, other_twin, foreign, unowned, unlisted, old] {
+        connection.destroy_window(window).unwrap().check().unwrap();
+    }
 }

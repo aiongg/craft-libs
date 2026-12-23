@@ -1,15 +1,16 @@
-//! The X11 side of craft-window: the process's connection to the X server, and the window of
+//! The X11 side of craft-window: the process's connection to the X server, the order of its windows, and the window of
 //! [`RectsWindow`](crate::system::RectsWindow).
 
 use crate::system::{FilledRect, RectsWindow, ShownRects};
 use std::sync::OnceLock;
 use x11rb::connection::Connection as _;
+use x11rb::cookie::Cookie;
 use x11rb::errors::ConnectionError;
 use x11rb::protocol::Event;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeGCAux, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, PropMode,
-    Rectangle, Screen, StackMode, VisualClass, Visualtype, WindowClass,
+    Atom, AtomEnum, ChangeGCAux, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, GetPropertyReply,
+    PropMode, Rectangle, Screen, StackMode, VisualClass, Visualtype, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -18,6 +19,47 @@ use x11rb::wrapper::ConnectionExt as _;
 pub(crate) fn connection() -> Option<(&'static RustConnection, usize)> {
     static CONNECTION: OnceLock<Option<(RustConnection, usize)>> = OnceLock::new();
     CONNECTION.get_or_init(|| x11rb::connect(None).ok()).as_ref().map(|(connection, screen)| (connection, *screen))
+}
+
+x11rb::atom_manager! {
+    /// The properties [`titles_front_to_back`] reads, and the type of a title.
+    OrderAtoms: OrderAtomsCookie {
+        _NET_CLIENT_LIST_STACKING,
+        _NET_WM_PID,
+        _NET_WM_NAME,
+        UTF8_STRING,
+    }
+}
+
+/// The titles of this process's windows from front to back, as the window manager lists them. `None` without an X server or
+/// a window manager that keeps the list (`_NET_CLIENT_LIST_STACKING`). It holds the windows the window manager manages, so
+/// none with `override_redirect`. A window that has no title, or that closes meanwhile, is left out.
+///
+/// Three round trips however many windows there are, and one more at the first call.
+pub(crate) fn titles_front_to_back() -> Option<Vec<String>> {
+    static ATOMS: OnceLock<Option<OrderAtoms>> = OnceLock::new();
+    let (connection, screen) = connection()?;
+    let atoms = ATOMS.get_or_init(|| OrderAtoms::new(connection).ok()?.reply().ok()).as_ref()?;
+    let root = connection.setup().roots.get(screen)?.root;
+    let ask = |window: u32, property: Atom, kind: Atom| connection.get_property(false, window, property, kind, 0, u32::MAX);
+    let listed = ask(root, atoms._NET_CLIENT_LIST_STACKING, AtomEnum::WINDOW.into()).ok()?.reply().ok()?;
+    let windows: Vec<u32> = listed.value32()?.collect();
+    // Every reply is read, also of a window that is gone: an error left unread would count as one of `Rects::served`.
+    let asked = windows.iter().map(|window| ask(*window, atoms._NET_WM_PID, AtomEnum::CARDINAL.into()));
+    let pids = asked.collect::<Result<Vec<_>, _>>().ok()?;
+    let is_own = |pid: Option<GetPropertyReply>| pid.and_then(|pid| pid.value32()?.next()) == Some(std::process::id());
+    let own: Vec<u32> = windows.into_iter().zip(pids).filter_map(|(window, pid)| is_own(pid.reply().ok()).then_some(window)).collect();
+    let asked = own.iter().map(|window| {
+        let (name, plain) = (ask(*window, atoms._NET_WM_NAME, atoms.UTF8_STRING)?, ask(*window, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())?);
+        Ok([name, plain])
+    });
+    let names = asked.collect::<Result<Vec<_>, ConnectionError>>().ok()?;
+    let title = |names: [Cookie<'_, RustConnection, GetPropertyReply>; 2]| {
+        let [name, plain] = names.map(|name| name.reply().ok().map(|name| name.value).filter(|name| !name.is_empty()));
+        String::from_utf8(name.or(plain)?).ok()
+    };
+    // The list goes from the bottom to the top.
+    Some(names.into_iter().rev().filter_map(title).collect())
 }
 
 /// A window the X server itself paints, with no graphics surface.

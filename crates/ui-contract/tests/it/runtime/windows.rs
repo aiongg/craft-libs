@@ -28,7 +28,7 @@ use craft_ui::style::StyleCx;
 use craft_ui::testing::input::key_press;
 use craft_ui::testing::pointer::{moved, part_rect_of_node, press, release, trackpad, wheel};
 use craft_ui::testing::style::os_activation_count;
-use craft_ui::testing::windows::{FakeSystem, NoWindows, corrected_window_order, window_order_with_in_front};
+use craft_ui::testing::windows::{FakeSystem, NoWindows, corrected_window_order, set_native_window, window_order_with_in_front};
 use craft_ui::testing::{Fixture, Frames, forget_measurements, trial};
 use craft_ui_test_kit::body::Slab;
 use craft_ui_test_kit::contract::{PlainStyle, Probe, Seen};
@@ -7604,6 +7604,110 @@ fn windows_the_system_does_not_tell_of_never_change_the_order_it_tells() {
             assert!(result.len() == 4 && result.starts_with(&kept), "{window:?} in front: {result:?} from {order:?}");
             assert!(in_groups(&moved), "{window:?} in front: {result:?} from {order:?}");
         }
+    }
+}
+
+/// Two palettes over the main window, all three at one level and place, with a drag that can cross from one to another.
+struct DragOverWindows {
+    system: Arc<FakeSystem>,
+    desk: Windows,
+    /// The main window and the palettes.
+    windows: [ViewportId; 3],
+    /// The titles the palettes' builders carry.
+    titles: Cell<[&'static str; 2]>,
+}
+
+impl DragOverWindows {
+    const PLACE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(400.0, 300.0) };
+
+    fn new(backend: Backend, titles: [&'static str; 2]) -> Self {
+        let system = Arc::new(FakeSystem::new());
+        let desk = Windows::with(InstallSpec::new(linux_on(backend), Arc::clone(&system) as _));
+        let info = |focused| ViewportInfo {
+            focused: Some(focused),
+            inner_rect: Some(Self::PLACE),
+            outer_rect: Some(Self::PLACE),
+            ..ViewportInfo::default()
+        };
+        desk.root_info(info(true));
+        desk.child_info(info(false));
+        let mut trial = DragOverWindows { system, desk, windows: [ViewportId::ROOT; 3], titles: Cell::new(titles) };
+        let out = trial.frame(vec![], None);
+        trial.windows = [ViewportId::ROOT, builder_titled(&out, titles[0]).0, builder_titled(&out, titles[1]).0];
+        trial
+    }
+
+    fn frame(&self, events: Vec<Event>, drag_from: Option<egui::Id>) -> Out {
+        self.desk.frame(events, vec![], |ui| {
+            for (key, title) in ["first", "second"].into_iter().zip(self.titles.get()) {
+                let spec = WindowSpec::document().level(WindowLevel::Normal);
+                Palette::new(key, Some(spec)).label(title).show(ui, |ui, _| {
+                    ui.allocate_exact_size(Self::PLACE.size(), egui::Sense::hover());
+                });
+            }
+            if let Some(source) = drag_from {
+                use craft_ui::runtime::drag::DragPreview;
+                let env = craft_ui::runtime::env::Env::of(ui);
+                craft_ui::runtime::drag::start(ui.ctx(), source, &env.view(), Arc::new(7_u32), Vec::new(), DragPreview::None);
+            }
+        })
+    }
+
+    fn drag(&self) {
+        let at = Self::PLACE.center();
+        self.frame(vec![moved(at), press(at)], None);
+        self.frame(vec![moved(at + Vec2::splat(20.0))], Some(egui::Id::unique("dragged")));
+        self.frame(vec![], None);
+        assert!(craft_ui::runtime::drag::active::<u32>(&self.desk.ctx).is_some(), "the drag runs");
+    }
+}
+
+/// On X11 the window manager knows the app's windows by the titles they have now, whether a builder or the app's action gave
+/// them, and winit reports none of them back.
+#[cfg(target_os = "linux")]
+#[trial]
+fn on_x11_a_drag_finds_the_windows_in_the_told_order_by_the_titles_they_have_now() {
+    use craft_window::native::NativeWindow;
+    let trial = DragOverWindows::new(Backend::X11, ["Layers", "Swatches"]);
+    let [main, layers, swatches] = trial.windows;
+    let host = WindowHost::of(&trial.desk.ctx);
+    let retitle = |window, title: &str| assert!(host.act(window, WindowAction::SetTitle(title.to_owned())));
+    let told = |order: [&str; 3]| {
+        trial.system.set_window_order(Some(order.iter().filter_map(|title| NativeWindow::on_x11(title)).collect()));
+        trial.frame(vec![], None);
+        trial.frame(vec![], None);
+        host.viewports_at(DragOverWindows::PLACE.center())
+    };
+    retitle(main, "Poster");
+    trial.drag();
+    assert_eq!(told(["Swatches", "Poster", "Layers"]), [swatches, main, layers]);
+    assert_eq!(told(["Layers", "Poster", "Swatches"]), [layers, main, swatches]);
+    trial.titles.set(["Layers", "Brushes"]);
+    retitle(main, "Poster (edited)");
+    trial.frame(vec![], None);
+    assert_eq!(told(["Brushes", "Poster (edited)", "Layers"]), [swatches, main, layers], "a new builder title, and a new one of the main window");
+    retitle(layers, "Channels");
+    assert_eq!(told(["Channels", "Poster (edited)", "Brushes"]), [layers, main, swatches], "a palette the app gave a title");
+    // The builder's next title replaces that one, so the app's is sent again.
+    trial.titles.set(["Layers (2)", "Brushes"]);
+    trial.frame(vec![], None);
+    retitle(layers, "Channels");
+    assert!(trial.frame(vec![], None).commands.contains(&(layers, ViewportCommand::Title("Channels".to_owned()))));
+}
+
+/// The window system tells its order only while a drag can cross windows, and a Wayland app does not ask: it would connect
+/// to the X server that runs beside the compositor.
+#[trial]
+fn a_wayland_app_never_asks_for_the_order_of_its_windows() {
+    for (backend, asks) in [(Backend::X11, true), (Backend::Wayland, false)] {
+        let trial = DragOverWindows::new(backend, ["Layers", "Swatches"]);
+        for (window, number) in trial.windows.into_iter().zip(1..) {
+            set_native_window(&trial.desk.ctx, window, Some(craft_window::native::NativeWindow::stand_in(number)));
+        }
+        trial.frame(vec![], None);
+        assert_eq!(trial.system.order_asked(), 0, "{backend:?}: no drag");
+        trial.drag();
+        assert_eq!(trial.system.order_asked() > 0, asks, "{backend:?}");
     }
 }
 

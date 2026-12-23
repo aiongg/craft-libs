@@ -124,6 +124,7 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
         record.awaiting_first_paint |= (spec.shown_after_first_paint || record.awaits_palettes_since.is_some()) && record.facts.is_none();
         if record.title.as_deref() != Some(open.title) {
             record.title = Some(open.title.to_owned());
+            record.told_title = Some(open.title.to_owned());
             // A routed window keeps its handle: the title the system shows changes after this pass.
             if record.sink.is_none() {
                 record.native = None;
@@ -169,6 +170,7 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
         if recreated {
             record.opened_or_raised = Some(frame);
             record.recreations += 1;
+            record.told_title = Some(open.title.to_owned());
             record.native = None;
             record.sink = None;
             record.searched = None;
