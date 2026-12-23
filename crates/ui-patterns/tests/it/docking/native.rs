@@ -724,7 +724,7 @@ fn the_window_of_rects_follows_the_drop_mark_to_another_palette() {
 
 /// A palette collapsed to icons lies over the main window's group. While the title row of another palette is dragged over it,
 /// its icons or its title row, no window shows the mark of the group under it, whichever palette's pass runs first. Beside it
-/// the group marks the drop.
+/// the group marks the drop, before and after.
 #[trial]
 fn a_collapsed_palette_keeps_the_drop_mark_from_the_dock_under_it() {
     const STRIP_AT: Rect = Rect { min: Pos2::new(630.0, 390.0), max: Pos2::new(670.0, 450.0) };
@@ -776,8 +776,87 @@ fn a_collapsed_palette_keeps_the_drop_mark_from_the_dock_under_it() {
                 }
             }
         }
+        // Back beside the strip the mark returns, so the drag has gone on all the while.
+        match os {
+            Os::Mac => move_palette(&dock, &system, OVER_GROUP),
+            Os::Windows => drag_on(&mut dock, &system, os, Vec2::ZERO, 1.0),
+            _ => drag_on(&mut dock, &system, os, OVER_GROUP - from, 1.0),
+        }
+        for _ in 0..4 {
+            dock.frame(vec![]);
+        }
+        assert!(marks_group(&dock), "{os:?}: the mark of the group comes back");
     }
     assert!(wrong.is_empty(), "the group under the strip shows a mark: {wrong:#?}");
+}
+
+/// Two palettes overlap over the main window's group, and the title row of a third is dragged to where all of them lie.
+/// The palette that had the focus last is the one the desktop shows there: it alone gets the drag, shows the mark and
+/// takes the drop, whichever palette opened or runs its pass first.
+#[trial]
+fn of_two_overlapping_palettes_the_one_brought_forward_last_shows_the_mark_and_takes_the_drop() {
+    const PLACES: [Rect; 2] =
+        [Rect { min: Pos2::new(250.0, 250.0), max: Pos2::new(600.0, 600.0) }, Rect { min: Pos2::new(350.0, 300.0), max: Pos2::new(700.0, 650.0) }];
+    // Off the middle of either palette, so the mark of one is not that of the other.
+    const SPOT: Pos2 = Pos2::new(475.0, 450.0);
+    let mut wrong = Vec::new();
+    let cases = [([1, 3, 4], 0), ([1, 3, 4], 1), ([4, 3, 1], 0)];
+    for (os, (order, front)) in [Os::Linux, Os::Mac, Os::Windows].into_iter().flat_map(|os| cases.map(|case| (os, case))) {
+        let system = Arc::new(FakeSystem::new());
+        let mut dock = NativeDock::unopened(os, Arc::clone(&system), single_float(101, 1), false, 0);
+        let palettes = order.map(|panel| single_float(100 + u64::from(panel), panel)).to_vec();
+        dock.workspace = Arc::new(Workspace::new(Layout::new(Some(Node::tabs(vec![2], 0)), palettes)));
+        dock.windows.child_info(info(true, FLOAT_AT));
+        dock.frame(vec![]);
+        dock.frame(vec![]);
+        let children: Vec<ViewportId> = dock.painted.iter().map(|(window, _)| *window).filter(|window| *window != ViewportId::ROOT).collect();
+        let window_of = |panel: u32| children[order.iter().position(|shown| *shown == panel).expect("every palette is in the order")];
+        dock.palette = Some(window_of(1));
+        let under = [window_of(3), window_of(4)];
+        // Each has the focus once, the front one last, before the dragged one takes it.
+        dock.windows.root_info(info(false, MAIN_AT));
+        for focused in [Some(under[1 - front]), Some(under[front]), None] {
+            for (window, place) in under.into_iter().zip(PLACES) {
+                dock.windows.own_info(window, info(focused == Some(window), place));
+            }
+            dock.windows.child_info(info(focused.is_none(), FLOAT_AT));
+            dock.frame(vec![]);
+        }
+        let case = format!("{os:?}, opened {order:?}, panel {} in front", front + 3);
+        if os == Os::Mac {
+            drag_mac_palette(&mut dock, &system, SPOT);
+        } else {
+            drag_over_group(&mut dock, &system, os, 1.0);
+            drag_on(&mut dock, &system, os, SPOT - OVER_GROUP, 1.0);
+        }
+        for _ in 0..4 {
+            dock.frame(vec![]);
+        }
+        let reached: Vec<ViewportId> = std::iter::once(ViewportId::ROOT)
+            .chain(under)
+            .filter(|window| drag::cross_window_pointer(&dock.windows.ctx, *window).is_some())
+            .collect();
+        if reached != [under[front]] {
+            wrong.push(format!("{case}: {} windows get the drag", reached.len()));
+        }
+        if os != Os::Mac {
+            let shown: Vec<_> = system.open_rects_windows().into_iter().flatten().map(|mark| (mark.origin, mark.size)).collect();
+            if shown != [place(PLACES[front], 1.0)] {
+                wrong.push(format!("{case}: the mark shows over {shown:?}"));
+            }
+        }
+        system.set_buttons_held((os != Os::Linux).then_some(HeldButtons::NONE));
+        dock.frame(if os == Os::Linux { vec![release(ROW_AT)] } else { vec![] });
+        for _ in 0..4 {
+            dock.frame(vec![]);
+        }
+        let layout = dock.workspace.layout();
+        let taken = layout.floating.iter().find(|window| window.contains(&1)).is_some_and(|window| window.contains(&(front as u32 + 3)));
+        if !taken {
+            wrong.push(format!("{case}: the drop went to {:?}", layout.floating));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Whether `shapes` hold the opaque lines of the mark of the region `area`.
