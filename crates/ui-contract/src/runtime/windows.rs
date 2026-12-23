@@ -73,7 +73,7 @@ pub(crate) use shell::{has_machine_shell, set_chrome, set_machine_shell, set_os}
 use shell::{refresh, window_info};
 use spec::{AppState, chrome_of};
 pub use spec::{WindowLevel, WindowSpec};
-pub(crate) use stacking::pressed as note_pressed;
+pub(crate) use stacking::note_pressed;
 #[cfg(feature = "testing")]
 pub(crate) use stacking::{brought_forward, corrected as corrected_order};
 pub(crate) use viewport::{PopupOpen, ViewportOpen, close_popup, covered_at, place_popup, show_popup, show_viewport, take_close_request, unplaced};
@@ -195,9 +195,9 @@ pub(crate) struct Shared {
     /// those at one level: the root's and those the mounts keep open, without the windows that only show a layer of
     /// another. Each has one place, so of two windows one stands above the other ([`stacking::stands_above`]).
     ///
-    /// The app follows what brings a window in front ([`stacking::follow`]): a press in it, the focus, or that it opened, was
-    /// shown again, took a level or was raised ([`WindowAction::Raise`]). On Windows an owner and the windows kept above it
-    /// come together.
+    /// The app follows what brings a window in front ([`stacking::follow`]): a press in it, the focus, or that it opened,
+    /// also as the OS window that replaces its last one, was shown again, took a level or was raised
+    /// ([`WindowAction::Raise`]). On Windows an owner and the windows kept above it come together.
     ///
     /// While a drag can cross windows, the window system corrects this where it tells its own order
     /// ([`stacking::read_system`]): the windows it tells of are in that order, in the places they hold together, and a window
@@ -268,7 +268,7 @@ pub(crate) struct Record {
     /// The root frame in which the window last came in front of the other windows at its level: it appeared or took the
     /// level. `None` while the window is hidden.
     in_front_since: Option<u64>,
-    /// The root frame in which a press last arrived for the window ([`stacking::pressed`]).
+    /// The root frame in which a press last arrived for the window ([`stacking::note_pressed`]).
     pressed_in: Option<u64>,
     /// The root frame in which the window got the focus it has, as [`stacking::follow`] saw it; `None` without the focus.
     focused_since: Option<u64>,

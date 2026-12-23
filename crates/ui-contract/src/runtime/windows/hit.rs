@@ -282,6 +282,7 @@ pub(super) fn replay_caption_events(ctx: &Context, viewport: ViewportId, input: 
             }
         }
     }
+    super::stacking::note_pressed(ctx, viewport, &replay);
     // Before the events winit delivered in the same frame: a pointer that moved on from the button to the client
     // area is the later fact.
     input.events.splice(0..0, replay);

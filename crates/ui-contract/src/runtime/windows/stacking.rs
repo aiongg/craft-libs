@@ -43,11 +43,14 @@ pub(super) fn follow(ctx: &Context, windows: &[ViewportId], focused: &[ViewportI
     shared(ctx, |shared| shared.stacking = order);
 }
 
-/// `window` receives a press: the desktop has brought it in front, whatever the app then does with the press. Called with the
-/// input as it arrives, before a stage holds the press back for a later frame or takes it for a menu it dismisses.
-pub(crate) fn pressed(ctx: &Context, window: ViewportId) {
-    let frame = pass::root_frame_nr(ctx);
-    PerViewport::<Record>::with(ctx, window, |record| record.pressed_in = Some(frame));
+/// The OS gives `window` these `events`. A press among them has brought the window in front, whatever the app then does with
+/// it: one that is held back for a later frame, only dismisses a menu or goes to another window counts here and now. One
+/// the app injects itself moves no window and is never given here.
+pub(crate) fn note_pressed(ctx: &Context, window: ViewportId, events: &[egui::Event]) {
+    if events.iter().any(|event| matches!(event, egui::Event::PointerButton { pressed: true, .. })) {
+        let frame = pass::root_frame_nr(ctx);
+        PerViewport::<Record>::with(ctx, window, |record| record.pressed_in = Some(frame));
+    }
 }
 
 /// `window` was put in front of the others without the focus.
@@ -121,11 +124,13 @@ pub(crate) fn corrected(order: &[ViewportId], told: &[ViewportId], owners: impl 
     let mut placed = told.to_vec();
     for (at, window) in filled.iter().enumerate().filter(|(_, window)| !told.contains(window)) {
         let own = owners(*window);
-        let behind = filled[..at].iter().filter(|other| told.contains(other)).count();
-        let place = told.get(behind).and_then(|next| placed.iter().position(|other| other == next)).unwrap_or(placed.len());
         let lowest = placed.iter().rposition(|other| own.contains(other)).map_or(0, |owner| owner + 1);
         let highest = placed.iter().position(|other| owners(*other).contains(window)).unwrap_or(placed.len());
-        placed.insert(place.max(lowest).min(highest), *window);
+        // In front of the untold windows that came to the same gap between told ones before it.
+        let told_behind = |windows: &[ViewportId]| windows.iter().filter(|other| told.contains(other)).count();
+        let gap = told_behind(&filled[..at]).max(told_behind(&placed[..lowest]));
+        let place = told.get(gap).and_then(|next| placed.iter().position(|other| other == next)).unwrap_or(placed.len());
+        placed.insert(place.min(highest), *window);
     }
     placed
 }

@@ -7526,7 +7526,8 @@ fn a_window_covers_another_for_a_foreign_drag_by_their_native_levels() {
 
 /// Of four windows, without owners, with one or two palettes of one and with a palette of a palette, from every order and
 /// for every order the system may tell of some of them: the told windows are in the order told, no window is lost, none is
-/// behind its owner, and one without owners and palettes keeps its place among the told ones. A window that comes in front
+/// behind its owner, one without owners and palettes keeps its place among the told ones, and two of one owner or none keep
+/// their order. A window that comes in front
 /// takes its owners and their palettes along, and the others keep their order.
 #[trial]
 fn windows_the_system_does_not_tell_of_never_change_the_order_it_tells() {
@@ -7567,6 +7568,13 @@ fn windows_the_system_does_not_tell_of_never_change_the_order_it_tells() {
                     assert_eq!(kept, told, "from {order:?}");
                     assert!(result.len() == 4 && windows.iter().all(|window| result.contains(window)), "{result:?} from {order:?} and {told:?}");
                     assert!(in_groups(&result), "{result:?} from {order:?} and {told:?}");
+                    let untold = |window: &ViewportId| !told.contains(window) && !owned.iter().any(|(_, owners)| owners.contains(window));
+                    for (a, b) in windows.iter().flat_map(|a| windows.iter().map(move |b| (a, b))) {
+                        if a != b && untold(a) && untold(b) && owners(*a) == owners(*b) {
+                            let in_front = |order: &[ViewportId]| place(order, *a) > place(order, *b);
+                            assert_eq!(in_front(&result), in_front(&order), "{a:?} and {b:?} in {result:?} from {order:?} and {told:?}");
+                        }
+                    }
                     for alone in windows.iter().filter(|window| {
                         !told.contains(window) && group(**window) == **window && !owned.iter().any(|(_, owners)| owners.contains(window))
                     }) {
@@ -7589,9 +7597,10 @@ fn windows_the_system_does_not_tell_of_never_change_the_order_it_tells() {
 
 /// The windows under a point, from the one in front: by their level, then by which came in front last. A window does as it
 /// opens, is pressed, gets the focus, is raised, is shown again or takes its level back, the palettes that did not leave
-/// theirs staying behind it. A window raised in the frame in which another gets the focus is in front of that one. A press
-/// counts when it arrives, also one that waits for a later frame behind another or only dismisses a menu. While the app is
-/// away on X11 its palettes stand under every ordinary window. On Windows the main window's palette is above it at one
+/// theirs staying behind it. A window raised in the frame in which another gets the focus is in front of that one, and
+/// raising one that stands above every window changes nothing. A press counts when it arrives, also one that waits for a
+/// later frame behind another or only dismisses a menu. While the app is away on X11 its palettes stand under every
+/// ordinary window. On Windows the main window's palette is above it at one
 /// level and comes along with it.
 #[trial]
 fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
@@ -7624,11 +7633,11 @@ fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
         (Back, ["palette", "top", "main", "document"]),
         (Press("top"), ["top", "palette", "main", "document"]),
         (Focus("document"), ["top", "palette", "document", "main"]),
-        (Raise("palette"), ["palette", "top", "document", "main"]),
-        (Raise("top"), ["top", "palette", "document", "main"]),
-        (MainMinimizedAndRestored, ["palette", "top", "document", "main"]),
-        (FocusAndRaise("top", "palette"), ["palette", "top", "document", "main"]),
-        (Raise("main"), ["palette", "top", "main", "document"]),
+        (Raise("palette"), ["top", "palette", "document", "main"]),
+        (Raise("main"), ["top", "palette", "main", "document"]),
+        (MainMinimizedAndRestored, ["palette", "top", "main", "document"]),
+        (Focus("top"), ["top", "palette", "main", "document"]),
+        (FocusAndRaise("document", "main"), ["top", "palette", "main", "document"]),
         (DoubleClickAndPress("top", "palette"), ["palette", "top", "main", "document"]),
         (Raise("document"), ["palette", "top", "document", "main"]),
         (MainOnTopAndBack, ["palette", "top", "main", "document"]),
@@ -7712,18 +7721,7 @@ fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
                     focus(name);
                     assert!(host.act(window(raised), WindowAction::Raise));
                 }
-                Raise(name) => {
-                    assert!(host.act(window(name), WindowAction::Raise));
-                    let commands = frame().commands;
-                    let levels: Vec<_> = commands
-                        .iter()
-                        .filter(|(id, command)| *id == window(name) && matches!(command, ViewportCommand::WindowLevel(_)))
-                        .map(|(_, command)| command)
-                        .collect();
-                    if levels.len() != 2 || levels[0] == levels[1] {
-                        wrong.push(format!("{os:?}, {step:?}: a window system ignores the level a window has: {levels:?}"));
-                    }
-                }
+                Raise(name) => assert!(host.act(window(name), WindowAction::Raise)),
                 Away => system.set_app_active(Some(false)),
                 Back => system.set_app_active(Some(true)),
                 MainMinimizedAndRestored => {

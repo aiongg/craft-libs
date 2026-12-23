@@ -25,7 +25,6 @@ All crates share the workspace version. See [the versioning policy](docs/version
   raised, was shown again or took its level back.
 - `WindowHost::viewport_at` and `viewports_at` list windows in that order, by their level first: a floating panel comes
   before the main window under it, also when the main window has the focus.
-- `WindowAction::Raise` brings a window that stands above every window in front of the others that do.
 - `craft_win32::picture_window` opens the Windows window, and its `testing` feature adds
   `screen_color`, which reads a pixel of the screen.
 

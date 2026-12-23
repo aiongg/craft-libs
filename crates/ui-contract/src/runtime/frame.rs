@@ -1011,9 +1011,6 @@ pub(crate) fn input_hook(ctx: &Context, input: &mut RawInput, (lifted, admitted)
         input.dropped_files.clear();
         events.retain(|event| raw_input::kept_under_external_modal(&event.event));
     }
-    if events.iter().any(|arrived| matches!(arrived.event, egui::Event::PointerButton { pressed: true, .. })) {
-        windows::note_pressed(ctx, viewport);
-    }
     // H0: one press per pass.
     let frame = pass::frame_nr(ctx, viewport);
     let pass_nr = pass::pass_nr(ctx, viewport);

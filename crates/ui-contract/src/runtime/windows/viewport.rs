@@ -167,6 +167,7 @@ pub(crate) fn show_viewport(ctx: &Context, open: &ViewportOpen<'_>, mut body: im
         let recreated = builder_recreated(&mut record.builder, &builder, os) || owner_recreated;
         record.owner_recreations = owned.then_some(owner_recreations);
         if recreated {
+            record.opened_or_raised = Some(frame);
             record.recreations += 1;
             record.native = None;
             record.sink = None;

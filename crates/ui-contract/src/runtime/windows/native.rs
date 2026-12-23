@@ -128,7 +128,10 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
             PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
             viewports::raise_above(ctx, viewport, level);
-            stacking::raised(ctx, root::target(ctx, viewport));
+            // At the topmost level the two commands change nothing.
+            if level != egui::WindowLevel::AlwaysOnTop {
+                stacking::raised(ctx, root::target(ctx, viewport));
+            }
         }
         WindowAction::Minimize => viewports::command(ctx, viewport, egui::ViewportCommand::Minimized(true)),
         WindowAction::ToggleMaximize => viewports::command(ctx, viewport, egui::ViewportCommand::Maximized(window.state != WindowState::Maximized)),
