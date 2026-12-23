@@ -20,7 +20,7 @@ use super::context::{HostDrops, RowChange, TrailingCell};
 use super::drag::host_drop_place;
 use super::events::LayersEvent;
 use super::parts::{LayerListOutput, LayerParts};
-use super::{RenameOn, Session, TrailingFit};
+use super::{Session, TrailingFit};
 use crate::ui::tree::{LayerRowKey, LayerTree};
 
 /// The options of `LayersPanel` that are settings of its list or changes of its rows, which an app that assembles the
@@ -30,8 +30,6 @@ pub(super) struct BodyOptions<'a, Id> {
     pub(super) deletable: bool,
     /// The rows take keyboard focus from a pointer press.
     pub(super) focus_rows_on_press: bool,
-    /// Where a double click renames a row.
-    pub(super) rename_on: RenameOn,
     /// The host's tint of the hovered and highlighted row; `None` keeps the theme's hover fill.
     pub(super) hover_tint: Option<DataColor>,
     /// The host's tint over the selected rows' fill; `None` keeps the theme's selection fill.
@@ -72,11 +70,7 @@ pub(super) fn show_body<T: LayerTree>(
 
     let parent_of = |id: &T::Id| tree.parent(id);
     let host_place = |at: &_| host_drop_place(order, &parent_of, filtered, at);
-    let mut list = parts
-        .list(ui, rows, &mut selection)
-        .deletable(options.deletable)
-        .focus_on_press(options.focus_rows_on_press)
-        .rename_on_name_only(options.rename_on == RenameOn::Name);
+    let mut list = parts.list(ui, rows, &mut selection).deletable(options.deletable).focus_on_press(options.focus_rows_on_press);
     if let Some(drops) = options.drops {
         list = drops.kinds(list, &host_place);
     }

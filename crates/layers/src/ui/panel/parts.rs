@@ -23,7 +23,7 @@ use super::drag::{
 use super::events::{LayerColumn, LayerDrop, LayerMove, LayersEvent};
 use super::menu::OpenMenu;
 use super::row::{EYE, LOCK, NAME, build_row};
-use super::{LayerRowLook, LayersPanelWords};
+use super::{LayerRowLook, LayersPanelWords, RenameOn};
 use crate::ui::options::LayersOptions;
 use crate::ui::thumbs::LayerThumb;
 use crate::ui::tree::{LayerInfo, LayerRowKey, LayerSelection, LayerTree, sub_row_of};
@@ -91,6 +91,8 @@ pub struct LayerParts<'a, T: LayerTree> {
     pub(super) held: Mods,
     /// How the rows are drawn.
     pub(super) look: LayerRowLook,
+    /// Which click renames a row.
+    pub(super) rename_on: RenameOn,
     /// Which of the selected rows a drag carries.
     pub(super) drag_scope: DragScope,
     /// Alt copies the dragged rows.
@@ -189,6 +191,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             claims: Claims::default(),
             held: craft_ui::runtime::pointer::mods(ui.ctx()),
             look: LayerRowLook::default(),
+            rename_on: RenameOn::default(),
             drag_scope: DragScope::default(),
             drag_copies: true,
         }
@@ -281,7 +284,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
         // neighbouring listed layers wherever their groups are.
         let reorder = ReorderRule::new().into_groups();
         let reorder = if self.drag_copies { reorder.copy_with(CopyKeys::Alt) } else { reorder };
-        List::new(self.words.list.clone())
+        let list = List::new(self.words.list.clone())
             .id(list_id)
             .tree(true)
             .reorder(if relaxed { reorder } else { reorder.below_rows_at_top_level() })
@@ -289,8 +292,6 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             // Cmd/Ctrl+A with the rows focused is the app's Select All (pixels); selecting every layer is its own command.
             .select_all(false)
             .rename(true)
-            .rename_column(NAME)
-            .rename_on_name_only(true)
             .drag_scope(self.drag_scope)
             .columns(columns)
             .selection(Bind::bound(selection))
@@ -305,7 +306,12 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             .takes_drop(DropKind::new(DropPlace::Onto, move |drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
                 accepts_part_drop(tree, list_id, drag, at)
             }))
-            .edge_press(Mods::ALT, move |above: &LayerRowKey<T::Id>, below: &LayerRowKey<T::Id>| clip_cursor(tree, above, below))
+            .edge_press(Mods::ALT, move |above: &LayerRowKey<T::Id>, below: &LayerRowKey<T::Id>| clip_cursor(tree, above, below));
+        match self.rename_on {
+            RenameOn::Name => list.rename_column(NAME).rename_on_name_only(true),
+            RenameOn::Column => list.rename_column(NAME),
+            RenameOn::SlowClick => list.slow_click_rename(true),
+        }
     }
 
     /// The default row of `item`: a plain [`ListRow`] with its cells, state and depth set, which the app may change.

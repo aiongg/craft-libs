@@ -185,7 +185,7 @@ pub enum EyeAlt {
     Host,
 }
 
-/// Where on a row a double click opens its name for editing ([`LayersPanel::rename_on`]).
+/// Which click on a row opens its name for editing ([`LayersPanel::rename_on`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RenameOn {
@@ -195,6 +195,9 @@ pub enum RenameOn {
     Name,
     /// Anywhere on the name column outside its parts (TextureCraft's): the row has no activation of its own there.
     Column,
+    /// No double click: a second click on the name of the only selected row, after the double-click interval, opens it,
+    /// as a file manager does. A double click anywhere on the row activates it.
+    SlowClick,
 }
 
 /// The Layers panel over the app's [`LayerTree`].
@@ -570,7 +573,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         self
     }
 
-    /// Where a double click renames a row: only on its painted name, the default, or anywhere on its name column.
+    /// Which click renames a row: a double click on its painted name, the default, one anywhere on its name column, or a
+    /// slow second click on its name.
     pub fn rename_on(mut self, on: RenameOn) -> Self {
         self.rename_on = on;
         self
@@ -723,6 +727,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         parts.thumbs = thumbnails;
         parts.effects_parts = effects_parts;
         parts.look = look;
+        parts.rename_on = rename_on;
         parts.drag_scope = drag_scope;
         parts.drag_copies = drag_copies;
         if let Some(key) = visibility_key {
@@ -745,7 +750,6 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         let body_options = BodyOptions {
             deletable,
             focus_rows_on_press,
-            rename_on,
             hover_tint,
             selected_tint,
             drops: drops.as_deref(),
