@@ -299,6 +299,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
                 LayerRowKey::Layer(id) => tree.info(id).renamable,
                 sub => sub_row_of(tree, sub).is_some_and(|row| row.renamable),
             })
+            .rename_draft(move |key| key.is_layer().then(|| tree.info(key.layer()).rename_draft).flatten())
             .accepts(move |drag: &ListDrag<LayerRowKey<T::Id>>, over, insert| accepts_gap(drag, rows, order, (over, insert)))
             .accepts_move(move |mv| accepts_drop(tree, mv, order, relaxed, drag::drop_modifiers(&ctx)))
             .top_level_takes(move |drag| relaxed || tree.top_level_takes(&drag.keys))

@@ -1,5 +1,5 @@
-//! `LayersPanel` rules an app picks: which click renames, which rows a drag carries, and whether
-//! Alt copies.
+//! `LayersPanel` rules an app picks: which click renames, what an unnamed layer's rename opens with, which rows a drag
+//! carries, and whether Alt copies.
 
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
@@ -60,6 +60,11 @@ fn moves(events: &Events) -> Vec<LayerMove<u32>> {
     drops.filter_map(|drop| if let LayerDrop::Layers(layers) = drop { Some(layers) } else { None }).collect()
 }
 
+fn renames(events: &Events) -> Vec<String> {
+    let events = std::mem::take(&mut *events.borrow_mut());
+    events.into_iter().filter_map(|event| if let LayersEvent::Rename { text, .. } = event { Some(text) } else { None }).collect()
+}
+
 fn field_open(fixture: &Fixture) -> bool {
     !fixture.by_role(Role::TEXT_INPUT).is_empty()
 }
@@ -85,6 +90,34 @@ fn a_slow_second_click_renames_and_a_double_click_activates() {
     fixture.advance(1.0).idle(2);
     assert!(!field_open(&fixture), "a double click opens no rename");
     assert!(events.borrow().iter().any(|event| matches!(event, LayersEvent::Activate { .. })), "it activates the row");
+}
+
+/// An unnamed layer's rename opens with its draft: left as it is it renames nothing. A cleared field takes the name off
+/// a layer that may go without one, and renames nothing on any other.
+#[trial]
+fn a_rename_opens_with_the_draft_and_clears_only_an_optional_name() {
+    for (optional, typed, reported) in
+        [(true, None, vec![]), (true, Some(""), vec![""]), (false, Some(""), vec![]), (false, Some("Box"), vec!["Box"])]
+    {
+        let mut tree = FakeLayers::default();
+        let mut info = LayerInfo::new("<rectangle>", LayerKind::Object);
+        info.rename_draft = Some(String::from("rectangle"));
+        info.name_optional = optional;
+        let id = tree.add(None, info, false);
+        select(&mut tree, &[id]);
+        let (mut fixture, events) = rig(tree, |panel| panel.rename_on(RenameOn::Column));
+        let at = name(&fixture, "<rectangle>");
+        fixture.click_at(at).click_at(at).settle();
+        assert!(fixture.texts().iter().any(|run| run.text == "rectangle"), "the field opens with the draft");
+        if let Some(typed) = typed {
+            fixture.key(Key::A, Modifiers::COMMAND).key(Key::Backspace, Modifiers::NONE);
+            if !typed.is_empty() {
+                fixture.type_text(typed);
+            }
+        }
+        fixture.key(Key::Enter, Modifiers::NONE).settle();
+        assert_eq!(renames(&events), reported, "optional {optional}, typed {typed:?}");
+    }
 }
 
 /// `DragScope::Siblings` drags the selected layers of the grabbed layer's group; the default drags the selection.
