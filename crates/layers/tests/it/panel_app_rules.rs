@@ -1,6 +1,7 @@
 //! `LayersPanel` rules an app picks: which click renames, what an unnamed layer's rename opens with, which rows a drag
 //! carries, whether Alt copies, and whether a right-click selects.
 
+use craft_behavior::SelectionChange;
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerSelection};
@@ -179,4 +180,34 @@ fn a_stacking_key_beside_a_delivered_drop_keeps_its_own_modifiers() {
     let moved = moves(&events);
     assert_eq!(moved.len(), 1, "the key moves the layer and the drop is refused: {moved:?}");
     assert_eq!((moved[0].layers.as_slice(), moved[0].target, moved[0].position), (&[b][..], one, LayerPosition::Into));
+}
+
+/// Cmd/Ctrl+A with the rows focused selects every shown layer where the panel takes the key, and is left to the app's
+/// Select All where it doesn't.
+#[trial]
+fn select_all_takes_the_shown_layers_only_where_the_panel_has_the_key() {
+    for on in [true, false] {
+        let (mut tree, [one, a, b, c, two, d, e]) = groups();
+        select(&mut tree, &[a]);
+        let (mut fixture, events) = rig(tree, move |panel| panel.select_all(on));
+        let at = name(&fixture, "a");
+        fixture.click_at(at).idle(40);
+        events.borrow_mut().clear();
+        fixture.key(Key::A, Modifiers::COMMAND).idle(2);
+        let mut sets: Vec<Vec<u32>> = events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                LayersEvent::Select(select) => match &select.change {
+                    SelectionChange::Set(layers) => Some(layers.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        // The lead stays the lead, so it comes last.
+        sets.iter_mut().for_each(|layers| layers.sort_unstable());
+        let all = vec![one, a, b, c, two, d, e];
+        assert_eq!(sets, if on { vec![all] } else { vec![] });
+    }
 }

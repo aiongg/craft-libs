@@ -30,6 +30,10 @@ pub(super) struct BodyOptions<'a, Id> {
     pub(super) deletable: bool,
     /// The rows take keyboard focus from a pointer press.
     pub(super) focus_rows_on_press: bool,
+    /// Typed letters move the lead to the row whose name they start.
+    pub(super) type_ahead: bool,
+    /// Cmd/Ctrl+A with the rows focused selects every shown row.
+    pub(super) select_all: bool,
     /// The host's tint of the hovered and highlighted row; `None` keeps the theme's hover fill.
     pub(super) hover_tint: Option<DataColor>,
     /// The host's tint over the selected rows' fill; `None` keeps the theme's selection fill.
@@ -70,7 +74,12 @@ pub(super) fn show_body<T: LayerTree>(
 
     let parent_of = |id: &T::Id| tree.parent(id);
     let host_place = |at: &_| host_drop_place(order, &parent_of, filtered, at);
-    let mut list = parts.list(ui, rows, &mut selection).deletable(options.deletable).focus_on_press(options.focus_rows_on_press);
+    let mut list = parts
+        .list(ui, rows, &mut selection)
+        .deletable(options.deletable)
+        .focus_on_press(options.focus_rows_on_press)
+        .type_ahead(options.type_ahead)
+        .select_all(options.select_all);
     if let Some(drops) = options.drops {
         list = drops.kinds(list, &host_place);
     }

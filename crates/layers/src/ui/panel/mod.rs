@@ -267,6 +267,8 @@ pub struct LayersPanel<'a, T: LayerTree> {
     drag_scope: DragScope,
     drag_copies: bool,
     primary_picks: bool,
+    type_ahead: bool,
+    select_all: bool,
     label_colors: Option<&'a [LabelColor]>,
     reveal: Option<(T::Id, Groups)>,
     rename: Option<LayerRowKey<T::Id>>,
@@ -322,6 +324,10 @@ pub struct LayersOutput<Id> {
     pub menu_anchor: Option<Rect>,
     /// Key focus is in the rows this pass.
     pub focused: bool,
+    /// The rows' list, for a focus request of the app's.
+    pub list: egui::Id,
+    /// Where the rows show this pass; empty in a pass that shows none.
+    pub list_rect: Rect,
     /// The filter switch's new state when it was turned on or off this pass ([`LayersPanel::filter_switch`]).
     pub filter_switched: Option<bool>,
     /// The pass's real run applied its one-time requests ([`start_rename`](LayersPanel::start_rename),
@@ -373,6 +379,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             drag_scope: DragScope::default(),
             drag_copies: true,
             primary_picks: false,
+            type_ahead: false,
+            select_all: false,
             label_colors: None,
             reveal: None,
             rename: None,
@@ -603,6 +611,19 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         self
     }
 
+    /// Typed letters move to the row whose name they start while the rows have focus (default off, so the app's letter
+    /// keys keep working).
+    pub fn type_ahead(mut self, on: bool) -> Self {
+        self.type_ahead = on;
+        self
+    }
+
+    /// Cmd/Ctrl+A selects every shown row while the rows have focus (default off, so the app's Select All keeps the key).
+    pub fn select_all(mut self, on: bool) -> Self {
+        self.select_all = on;
+        self
+    }
+
     /// The label colours the eye's menu and the row menu's Label Color submenu offer after "None", in this order;
     /// `LabelColor::ALL` without it.
     pub fn label_colors(mut self, colors: &'a [LabelColor]) -> Self {
@@ -717,6 +738,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             drag_scope,
             drag_copies,
             primary_picks,
+            type_ahead,
+            select_all,
             label_colors,
             reveal,
             rename,
@@ -761,6 +784,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         let body_options = BodyOptions {
             deletable,
             focus_rows_on_press,
+            type_ahead,
+            select_all,
             hover_tint,
             selected_tint,
             drops: drops.as_deref(),
@@ -914,12 +939,12 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             while let Some((key, _)) = stack.take_command::<LayersPanelKeys>() {
                 reported.extend(key.event(tree, cx.effects_parts));
             }
-            (reported, body.drop_preview, body.hovered, focused, menus.anchor)
+            (reported, body.drop_preview, body.hovered, focused, menus.anchor, Some(body.response.rect))
         });
         let requests_taken = shown.settle(|_, _| ()).is_some();
         // Only the real run's result comes back, so the reveal's opens and the list's events are reported once.
         let mut events = events.into_inner();
-        let (body, drop_preview, hovered, focused, menu_anchor) = shown.inner.unwrap_or_default();
+        let (body, drop_preview, hovered, focused, menu_anchor, list_rect) = shown.inner.unwrap_or_default();
         events.extend(body);
         LayersOutput {
             events,
@@ -927,6 +952,8 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             hovered,
             menu_anchor,
             focused,
+            list,
+            list_rect: list_rect.unwrap_or(Rect::NOTHING),
             filter_switched: filter_switched.get(),
             requests_taken,
             response: shown.output,
