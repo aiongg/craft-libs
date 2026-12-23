@@ -1,5 +1,5 @@
 //! `LayersPanel` rules an app picks: which click renames, what an unnamed layer's rename opens with, which rows a drag
-//! carries, and whether Alt copies.
+//! carries, whether Alt copies, and whether a right-click selects.
 
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
@@ -146,6 +146,20 @@ fn alt_copies_only_where_the_app_lets_a_drag_copy() {
         fixture.frame_held(vec![pointer::release(to)]).idle(2);
         let reported = if copies { vec![true] } else { vec![] };
         assert_eq!(moves(&events).into_iter().map(|mv| mv.copy).collect::<Vec<_>>(), reported);
+    }
+}
+
+/// A right-click outside the selection selects its row, unless only primary presses pick.
+#[trial]
+fn a_right_click_selects_unless_only_primary_presses_pick() {
+    for primary_only in [true, false] {
+        let (mut tree, [_, a, ..]) = groups();
+        select(&mut tree, &[a]);
+        let (mut fixture, events) = rig(tree, move |panel| panel.primary_picks(primary_only));
+        let at = name(&fixture, "e");
+        fixture.frame(vec![pointer::moved(at)]).frame(vec![pointer::secondary(at, true)]).frame(vec![pointer::secondary(at, false)]).idle(2);
+        let selects = events.borrow().iter().any(|event| matches!(event, LayersEvent::Select(_)));
+        assert_eq!(selects, !primary_only);
     }
 }
 

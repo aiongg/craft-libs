@@ -97,6 +97,8 @@ pub struct LayerParts<'a, T: LayerTree> {
     pub(super) drag_scope: DragScope,
     /// Alt copies the dragged rows.
     pub(super) drag_copies: bool,
+    /// Only a primary press selects; a right-click leaves the selection.
+    pub(super) primary_picks: bool,
 }
 
 /// What the rows keep between passes, which the app holds for them, one per list
@@ -194,6 +196,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             rename_on: RenameOn::default(),
             drag_scope: DragScope::default(),
             drag_copies: true,
+            primary_picks: false,
         }
     }
 
@@ -293,6 +296,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             .select_all(false)
             .rename(true)
             .drag_scope(self.drag_scope)
+            .primary_picks(self.primary_picks)
             .columns(columns)
             .selection(Bind::bound(selection))
             .can_rename(move |key| match key {

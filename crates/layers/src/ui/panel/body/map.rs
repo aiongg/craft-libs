@@ -123,7 +123,7 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
                     let current = shared_label(tree, &rows);
                     session.menu = Some(OpenMenu::Eye { layer, rows, current });
                 } else if plain {
-                    if !selected {
+                    if !selected && !cx.primary_picks {
                         events.push(LayersEvent::Select(LayerSelect::new(SelectionChange::Set(vec![layer.clone()]), None).on_row(&request.key)));
                         session.produced = vec![layer.clone()];
                         session.anchor = Some(LayerRowKey::Layer(layer));

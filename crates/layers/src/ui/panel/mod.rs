@@ -266,6 +266,7 @@ pub struct LayersPanel<'a, T: LayerTree> {
     rename_on: RenameOn,
     drag_scope: DragScope,
     drag_copies: bool,
+    primary_picks: bool,
     label_colors: Option<&'a [LabelColor]>,
     reveal: Option<(T::Id, Groups)>,
     rename: Option<LayerRowKey<T::Id>>,
@@ -371,6 +372,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             rename_on: RenameOn::default(),
             drag_scope: DragScope::default(),
             drag_copies: true,
+            primary_picks: false,
             label_colors: None,
             reveal: None,
             rename: None,
@@ -594,6 +596,13 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         self
     }
 
+    /// Whether only a primary press selects a row (default off). On, a right-click opens the menu for its row and
+    /// leaves the selection as it is.
+    pub fn primary_picks(mut self, on: bool) -> Self {
+        self.primary_picks = on;
+        self
+    }
+
     /// The label colours the eye's menu and the row menu's Label Color submenu offer after "None", in this order;
     /// `LabelColor::ALL` without it.
     pub fn label_colors(mut self, colors: &'a [LabelColor]) -> Self {
@@ -707,6 +716,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
             rename_on,
             drag_scope,
             drag_copies,
+            primary_picks,
             label_colors,
             reveal,
             rename,
@@ -730,6 +740,7 @@ impl<'a, T: LayerTree> LayersPanel<'a, T> {
         parts.rename_on = rename_on;
         parts.drag_scope = drag_scope;
         parts.drag_copies = drag_copies;
+        parts.primary_picks = primary_picks;
         if let Some(key) = visibility_key {
             parts = parts.visibility_key(key);
         }
