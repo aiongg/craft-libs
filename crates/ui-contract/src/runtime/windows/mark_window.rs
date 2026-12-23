@@ -78,28 +78,37 @@ pub(crate) fn takes_lines(ctx: &Context, rects: impl Iterator<Item = (Rect, Colo
 /// Shows the mark of this frame, or none, and closes the window once no drag moves a window. It runs as the root's pass
 /// ends. Every other window's pass runs inside the root's, also one that paints in the move loop of Windows, so each frame
 /// comes here. The main window, which may hold the target, has left its mark then, and a moved window that is gone since
-/// ends the mark as well.
+/// ends the mark as well. A target's window that left its lines to this one in vain paints them, or no mark, in the frame
+/// this asks for.
 pub(super) fn settle(ctx: &Context) {
     if !is_used(ctx) || crate::runtime::measure::active(ctx) {
         return;
     }
     let frame = pass::root_frame_nr(ctx);
+    let left = shared(ctx, |shared| shared.mark_window.left.clone()).filter(|(_, left, _)| *left == frame);
+    let awaited = left.is_some();
+    if !show(ctx, left.map(|(window, _, rects)| (window, rects))) && awaited {
+        repaint::request_of(ctx, ViewportId::ROOT);
+    }
+}
+
+/// Shows the mark of this frame with the rects `left` by a target's window in it. Returns whether the mark shows.
+fn show(ctx: &Context, left: Option<(ViewportId, Vec<FilledRect>)>) -> bool {
     let Some((drag, marked)) = shown_mark(ctx) else {
         let closed = shared(ctx, |shared| shared.mark_window.open.take());
         drop(closed);
-        return;
+        return false;
     };
     let mark = marked.and_then(|target| {
         let place = mark_place(ctx, target)?;
         let (scale, _) = WindowHost::of(ctx).pixels_per_point_of(target)?;
-        let left = shared(ctx, |shared| shared.mark_window.left.clone());
-        let (_, _, rects) = left.filter(|(window, left, _)| (*window, *left) == (target, frame))?;
+        let (_, rects) = left.filter(|(window, _)| *window == target)?;
         let [left, top, right, bottom] = pixels_of(place.inner, scale);
         Some(([left, top], [right.abs_diff(left), bottom.abs_diff(top)], rects))
     });
     let (open, system) = shared(ctx, |shared| (shared.mark_window.open.take(), shared.system.clone()));
     if open.is_none() && mark.is_none() {
-        return;
+        return false;
     }
     let window = open.or_else(|| system?.open_rects()).and_then(|mut window| {
         let served = match &mark {
@@ -108,14 +117,12 @@ pub(super) fn settle(ctx: &Context) {
         };
         served.then_some(window)
     });
-    if window.is_none() {
-        // The target's window left its lines out of this frame, and paints them in the next.
-        repaint::request_of(ctx, ViewportId::ROOT);
-    }
+    let shows = window.is_some() && mark.is_some();
     shared(ctx, |shared| {
         if window.is_none() {
             shared.mark_window.refused = Some(drag);
         }
         shared.mark_window.open = window;
     });
+    shows
 }
