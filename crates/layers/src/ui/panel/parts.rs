@@ -307,6 +307,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             .accepts(move |drag: &ListDrag<LayerRowKey<T::Id>>, over, insert| accepts_gap(drag, rows, order, (over, insert)))
             .accepts_move(move |mv| accepts_drop(tree, mv, order, relaxed, drag::drop_modifiers(&ctx)))
             .top_level_takes(move |drag| relaxed || tree.top_level_takes(&drag.keys))
+            .top_level_only(move |drag| tree.top_level_only(&drag.keys))
             .drag_payload(move |drag: &ListDrag<LayerRowKey<T::Id>>| Some(LayersDrag::of_rows(drag, document)))
             .takes_drop(DropKind::new(DropPlace::Onto, move |drag: &LayersDrag<T::Id>, at: &DropAt<LayerRowKey<T::Id>>| {
                 accepts_part_drop(tree, list_id, drag, at)
