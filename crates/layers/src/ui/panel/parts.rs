@@ -7,8 +7,8 @@ use std::sync::Arc;
 use craft_behavior::{ColumnWidth, CopyKeys, IconId, Selection};
 use craft_keymap::{Chord, Mods};
 use craft_ui::contract::{
-    Bind, CollectionEvent, CollectionResponse, ColumnSpec, DropAt, DropKind, DropPlace, ItemCx, ListDrag, PendingDrop, Props as _, ReorderRule,
-    ToggleColumn, Tracked,
+    Bind, CollectionEvent, CollectionResponse, ColumnSpec, DragScope, DropAt, DropKind, DropPlace, ItemCx, ListDrag, PendingDrop, Props as _,
+    ReorderRule, ToggleColumn, Tracked,
 };
 use craft_ui::list::{List, ListRow, ListWords, RowEvent};
 use craft_ui::primitives::textures::{ThumbSource, Thumbnails};
@@ -91,6 +91,10 @@ pub struct LayerParts<'a, T: LayerTree> {
     pub(super) held: Mods,
     /// How the rows are drawn.
     pub(super) look: LayerRowLook,
+    /// Which of the selected rows a drag carries.
+    pub(super) drag_scope: DragScope,
+    /// Alt copies the dragged rows.
+    pub(super) drag_copies: bool,
 }
 
 /// What the rows keep between passes, which the app holds for them, one per list
@@ -185,6 +189,8 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             claims: Claims::default(),
             held: craft_ui::runtime::pointer::mods(ui.ctx()),
             look: LayerRowLook::default(),
+            drag_scope: DragScope::default(),
+            drag_copies: true,
         }
     }
 
@@ -273,7 +279,8 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
 
         // The space below the rows is the bottom of the top level, except in a flattened view, whose drops land beside the
         // neighbouring listed layers wherever their groups are.
-        let reorder = ReorderRule::new().into_groups().copy_with(CopyKeys::Alt);
+        let reorder = ReorderRule::new().into_groups();
+        let reorder = if self.drag_copies { reorder.copy_with(CopyKeys::Alt) } else { reorder };
         List::new(self.words.list.clone())
             .id(list_id)
             .tree(true)
@@ -284,6 +291,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             .rename(true)
             .rename_column(NAME)
             .rename_on_name_only(true)
+            .drag_scope(self.drag_scope)
             .columns(columns)
             .selection(Bind::bound(selection))
             .can_rename(move |key| match key {

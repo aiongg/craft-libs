@@ -1,9 +1,9 @@
-//! `LayersPanel` rules: which modifiers a stacking key's move is judged with.
+//! `LayersPanel` rules an app picks: which rows a drag carries, and whether Alt copies.
 
 use craft_layers::ui::mock::FakeLayers;
 use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel};
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerSelection};
-use craft_ui::contract::Tracked;
+use craft_ui::contract::{DragScope, Tracked};
 use craft_ui::testing::{Fixture, pointer, trial};
 use egui::{Key, Modifiers, Pos2, Vec2};
 use std::cell::RefCell;
@@ -56,6 +56,35 @@ fn moves(events: &Events) -> Vec<LayerMove<u32>> {
         _ => None,
     });
     drops.filter_map(|drop| if let LayerDrop::Layers(layers) = drop { Some(layers) } else { None }).collect()
+}
+
+/// `DragScope::Siblings` drags the selected layers of the grabbed layer's group; the default drags the selection.
+#[trial]
+fn a_sibling_drag_leaves_the_other_groups_layers() {
+    for (scope, siblings_only) in [(DragScope::Siblings, true), (DragScope::Selection, false)] {
+        let (mut tree, [_, a, _, c, _, d, _]) = groups();
+        select(&mut tree, &[a, c, d]);
+        let (mut fixture, events) = rig(tree, move |panel| panel.drag_scope(scope));
+        let to = drag_over(&mut fixture, "c", "Two");
+        fixture.frame(vec![pointer::release(to)]).idle(2);
+        let carried = if siblings_only { vec![a, c] } else { vec![a, c, d] };
+        assert_eq!(moves(&events).into_iter().map(|mv| mv.layers).collect::<Vec<_>>(), [carried], "{scope:?}");
+    }
+}
+
+/// Alt copies the dragged layers unless the app turned copying off, where such a drop does nothing.
+#[trial]
+fn alt_copies_only_where_the_app_lets_a_drag_copy() {
+    for copies in [true, false] {
+        let (mut tree, [_, a, ..]) = groups();
+        select(&mut tree, &[a]);
+        let (mut fixture, events) = rig(tree, move |panel| panel.drag_copies(copies));
+        fixture.hold(Modifiers::ALT);
+        let to = drag_over(&mut fixture, "a", "Two");
+        fixture.frame_held(vec![pointer::release(to)]).idle(2);
+        let reported = if copies { vec![true] } else { vec![] };
+        assert_eq!(moves(&events).into_iter().map(|mv| mv.copy).collect::<Vec<_>>(), reported);
+    }
 }
 
 /// A stacking key pressed in the pass that delivers a drop is judged with its own modifiers, and the drop with those of
