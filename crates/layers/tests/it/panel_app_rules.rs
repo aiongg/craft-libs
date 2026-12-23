@@ -1,12 +1,13 @@
 //! `LayersPanel` rules an app picks: which click renames, what an unnamed layer's rename opens with, which rows a drag
-//! carries, whether Alt copies, and whether a right-click selects.
+//! carries, whether Alt copies, whether a right-click selects, and which menu one on an eye or a lock opens.
 
 use craft_behavior::SelectionChange;
 use craft_layers::ui::mock::FakeLayers;
-use craft_layers::ui::panel::{LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
+use craft_layers::ui::panel::{CellMenu, LayerDrop, LayerMove, LayerPosition, LayersEvent, LayersPanel, RenameOn};
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerSelection};
-use craft_ui::contract::{DragScope, Tracked};
+use craft_ui::contract::{DragScope, Entry, Tracked};
 use craft_ui::list::{ThumbSize, TreeLeaves};
+use craft_ui::menu::MenuRow;
 use craft_ui::runtime::access::Role;
 use craft_ui::testing::{Fixture, pointer, trial};
 use egui::{Key, Modifiers, Pos2, Vec2};
@@ -122,6 +123,61 @@ fn a_rename_opens_with_the_draft_and_clears_only_an_optional_name() {
     }
 }
 
+/// Enter on a name nobody edited renames nothing, also when the name has spaces around it.
+#[trial]
+fn an_unedited_name_with_outer_spaces_renames_nothing() {
+    let mut tree = FakeLayers::default();
+    let mut info = LayerInfo::new("Box", LayerKind::Object);
+    info.rename_draft = Some(String::from("  Box "));
+    let id = tree.add(None, info, false);
+    select(&mut tree, &[id]);
+    let (mut fixture, events) = rig(tree, |panel| panel.rename_on(RenameOn::Column));
+    let at = name(&fixture, "Box");
+    fixture.click_at(at).click_at(at).settle();
+    assert!(field_open(&fixture));
+    fixture.key(Key::Enter, Modifiers::NONE).settle();
+    assert!(!field_open(&fixture));
+    assert_eq!(renames(&events), Vec::<String>::new());
+}
+
+/// An app that selects only the top-level layers of a picked range keeps the range's start for the next Shift click.
+#[trial]
+fn a_shift_range_keeps_its_start_when_the_app_keeps_part_of_it() {
+    let mut tree = groups().0;
+    let tops: Vec<u32> = tree.layers.iter().filter(|layer| layer.info.kind == LayerKind::Group).map(|layer| layer.id).collect();
+    let more = ["Three", "Four"].map(|name| tree.add(None, LayerInfo::new(name, LayerKind::Group), false));
+    let tops: Vec<u32> = tops.into_iter().chain(more).collect();
+    let (tree, kept) = (Rc::new(RefCell::new(Tracked::new(tree))), tops.clone());
+    let shared = Rc::clone(&tree);
+    let mut fixture = Fixture::new(move |ui| {
+        let mut tree = shared.borrow_mut();
+        for event in LayersPanel::new(&tree).show(ui).events {
+            if let LayersEvent::Select(picked) = event
+                && let SelectionChange::Set(mut layers) = picked.change
+            {
+                layers.retain(|layer| kept.contains(layer));
+                select(&mut tree, &layers);
+            }
+        }
+    });
+    fixture.room(Vec2::new(420.0, 560.0));
+    fixture.settle();
+    for (held, row, picked) in [
+        (Modifiers::NONE, "One", &tops[..1]),
+        (Modifiers::SHIFT, "Three", &tops[..3]),
+        (Modifiers::SHIFT, "Four", &tops[..4]),
+        (Modifiers::SHIFT, "Two", &tops[..2]),
+    ] {
+        let at = name(&fixture, row);
+        fixture.advance(1.0).hold(held).click_at(at).settle();
+        let mut selected = tree.borrow().selection.layers.clone();
+        selected.sort_unstable();
+        let mut picked = picked.to_vec();
+        picked.sort_unstable();
+        assert_eq!(selected, picked, "{row}");
+    }
+}
+
 /// `DragScope::Siblings` drags the selected layers of the grabbed layer's group; the default drags the selection.
 #[trial]
 fn a_sibling_drag_leaves_the_other_groups_layers() {
@@ -218,6 +274,43 @@ fn a_right_click_selects_unless_only_primary_presses_pick() {
         fixture.frame(vec![pointer::moved(at)]).frame(vec![pointer::secondary(at, true)]).frame(vec![pointer::secondary(at, false)]).idle(2);
         let selects = events.borrow().iter().any(|event| matches!(event, LayersEvent::Select(_)));
         assert_eq!(selects, !primary_only);
+    }
+}
+
+/// `CellMenu::Row` opens the row's menu from the eye and the lock as from the name, with the same selection rule; without
+/// a row menu nothing opens. By default the eye has the panel's own menu and the lock none.
+#[trial]
+fn a_right_click_on_an_eye_or_lock_opens_the_menu_the_app_picked() {
+    for (menu, column, has_row_menu, opens) in [
+        (CellMenu::Shared, "Visibility", true, Some("Hide this layer")),
+        (CellMenu::Shared, "Lock", true, None),
+        (CellMenu::Row, "Visibility", true, Some("Menu of e")),
+        (CellMenu::Row, "Lock", true, Some("Menu of e")),
+        (CellMenu::Row, "Visibility", false, None),
+        (CellMenu::Row, "Lock", false, None),
+    ] {
+        for primary_only in [true, false] {
+            let (mut tree, [_, a, .., e]) = groups();
+            select(&mut tree, &[a]);
+            let (mut fixture, events) = rig(tree, move |panel| {
+                let panel = panel.lock_column(true).cell_menu(menu).primary_picks(primary_only);
+                if !has_row_menu {
+                    return panel;
+                }
+                panel.row_menu(move |target| {
+                    let on_e = target.row.as_ref().is_some_and(|row| *row.layer() == e);
+                    vec![MenuRow::Entry(Entry::new(String::from("menu"), if on_e { "Menu of e" } else { "Menu of another row" }))]
+                })
+            });
+            let at = fixture.by_label(&format!("{column} e")).expect("the cell has a node").rect.center();
+            fixture.frame(vec![pointer::moved(at)]).frame(vec![pointer::secondary(at, true)]).frame(vec![pointer::secondary(at, false)]).idle(3);
+            for label in ["Hide this layer", "Menu of e", "Menu of another row"] {
+                assert_eq!(fixture.by_label(label).is_some(), opens == Some(label), "{menu:?}, {column}, row menu {has_row_menu}: {label}");
+            }
+            let selects = events.borrow().iter().any(|event| matches!(event, LayersEvent::Select(_)));
+            assert_eq!(selects, menu == CellMenu::Row && !primary_only, "{menu:?}, {column}: selects");
+            assert!(!events.borrow().iter().any(|event| matches!(event, LayersEvent::Toggle(_))), "a right-click flips no cell");
+        }
     }
 }
 
