@@ -9527,6 +9527,30 @@ fn a_menu_opened_from_a_menu_stays_above_it_when_the_outer_one_is_lifted_later()
     }
 }
 
+/// The main window set above every window is an ordinary one while the app is away, also on macOS, where a raise moves it by
+/// AppKit: the raise tells it the level it stands at.
+#[trial]
+fn on_macos_a_raise_while_the_app_is_away_leaves_the_main_window_ordinary() {
+    let system = Arc::new(FakeSystem::new());
+    let shell = ShellInfo::default().os(Os::Mac).runtime(Runtime::Native).caps(Caps::native(Os::Mac));
+    let windows = Windows::with(InstallSpec::new(shell, Arc::clone(&system) as _));
+    let host = WindowHost::of(&windows.ctx);
+    let frames = |focused: bool| {
+        system.set_app_active(Some(focused));
+        windows.root_info(ViewportInfo { focused: Some(focused), ..ViewportInfo::default() });
+        let outs: Vec<Out> = (0..5).map(|_| windows.frame(vec![], vec![], |_| {})).collect();
+        let levels = outs.iter().flat_map(|out| &out.commands).filter(|(_, command)| matches!(command, ViewportCommand::WindowLevel(_)));
+        let fronted: Vec<ViewportId> = outs.iter().flat_map(|out| out.fronted.clone()).collect();
+        (levels.last().map(|(_, command)| command.clone()), fronted)
+    };
+    frames(true);
+    assert!(host.act(ViewportId::ROOT, WindowAction::SetLevel(WindowLevel::Palette)));
+    assert_eq!(frames(true), (Some(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop)), vec![]));
+    frames(false);
+    assert!(host.act(ViewportId::ROOT, WindowAction::Raise));
+    assert_eq!(frames(false), (Some(ViewportCommand::WindowLevel(egui::WindowLevel::Normal)), vec![ViewportId::ROOT]));
+}
+
 #[trial]
 fn an_open_submenu_is_raised_after_its_menu_is_restacked() {
     for windows in [on_x11(), on_mac()] {
@@ -9578,6 +9602,7 @@ fn submenu_is_raised_after_its_menu_is_restacked(windows: &Windows) {
         raises[outer_frame + 1..].iter().any(|out| raised(out, inner)),
         "the submenu is raised in a later frame so native output order cannot leave it below the outer menu"
     );
+    assert!(windows.in_front(inner, outer), "the submenu ends above the outer menu");
 }
 
 #[trial]

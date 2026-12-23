@@ -41,6 +41,8 @@ thread_local! {
     /// The window facts of each child that has its own ([`has_own_facts`], or given by [`Windows::own_info`]): it opens
     /// where its builder puts it and follows its own commands.
     static OWN_INFO: RefCell<Vec<(ViewportId, ViewportInfo)>> = const { RefCell::new(Vec::new()) };
+    /// The windows AppKit put in front of the others in this frame.
+    static FRONTED: RefCell<Vec<ViewportId>> = const { RefCell::new(Vec::new()) };
     /// The actual visibility and level of the open windows, with the last step that raised each one.
     static STACK: RefCell<WindowStack> = const { RefCell::new(WindowStack { mac: false, step: 0, windows: Vec::new() }) };
     /// The child [`Windows::focus`] focused, whose window alone of the children reports focus; `None` until it is called.
@@ -210,17 +212,20 @@ fn os_stacks<'a>(commands: impl IntoIterator<Item = (ViewportId, &'a ViewportCom
     });
 }
 
-/// AppKit puts each of `windows` in front of the others at its level, one after the other.
-fn os_fronts(fronted: &[ViewportId]) {
+/// AppKit puts each shown window the runtime asked for in front of the others at its level, one after the other. It does so
+/// during the pass, so before the commands of its output.
+fn os_fronts(ctx: &Context) {
+    let fronted = fronted_windows(ctx);
     STACK.with(|stack| {
         let WindowStack { step, windows, .. } = &mut *stack.borrow_mut();
-        for id in fronted {
+        for id in &fronted {
             *step += 1;
-            if let Some((_, window)) = windows.iter_mut().find(|(held, _)| held == id) {
+            if let Some((_, window)) = windows.iter_mut().find(|(held, window)| held == id && window.visible) {
                 window.record_raise(*step);
             }
         }
     });
+    FRONTED.with(|kept| kept.borrow_mut().extend(fronted));
 }
 
 fn keep_commands(output: &FullOutput) {
@@ -384,6 +389,7 @@ fn render_child(ctx: &Context, viewport: egui::ImmediateViewport<'_>) {
     input.viewports.insert(viewport.ids.this, info);
     let mut output = ctx.run_ui(input, |ui| callback(ui));
     paint_textures(viewport.ids.this, &mut output.textures_delta);
+    os_fronts(ctx);
     keep_commands(&output);
     keep_tree(&mut output, viewport.ids.this);
 }
@@ -479,8 +485,11 @@ pub struct PaintedText {
 pub struct Out {
     /// The window commands of every pass of the frame.
     pub commands: Vec<(ViewportId, ViewportCommand)>,
-    /// The windows AppKit put in front of the others at their level, in order, before the root's commands: on macOS.
+    /// The windows AppKit put in front of the others at their level, in order, each before the commands of the pass that
+    /// asked for it: on macOS.
     pub fronted: Vec<ViewportId>,
+    /// Whether the desktop is macOS's.
+    mac: bool,
     /// How each viewport asked to open or change its window.
     pub builders: Vec<(ViewportId, ViewportBuilder)>,
     /// The AccessKit tree each viewport's pass produced, in pass order: the children's first, as they run inside the
@@ -497,12 +506,14 @@ pub struct Out {
 }
 
 impl Out {
-    /// How many times `window` was put in front of the others without the focus: by a level it left and came back to, or by
-    /// AppKit on macOS.
+    /// How many times `window` was put in front of the others without the focus: by AppKit on macOS, where a level change
+    /// moves no window, and elsewhere by a level it left and came back to.
     pub fn raises(&self, window: ViewportId) -> usize {
+        if self.mac {
+            return self.fronted.iter().filter(|id| **id == window).count();
+        }
         let on_top = ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop);
-        let by_level = self.commands.iter().filter(|(id, command)| *id == window && *command == on_top).count();
-        by_level + self.fronted.iter().filter(|id| **id == window).count()
+        self.commands.iter().filter(|(id, command)| *id == window && *command == on_top).count()
     }
 }
 
@@ -761,15 +772,15 @@ impl Windows {
         BUILDERS.with(|kept| kept.borrow_mut().retain(|(id, _)| shown(id)));
         STACK.with(|stack| stack.borrow_mut().windows.retain(|(id, _)| shown(id)));
         paint_textures(ViewportId::ROOT, &mut output.textures_delta);
-        let fronted = fronted_windows(&self.ctx);
-        os_fronts(&fronted);
+        os_fronts(&self.ctx);
         keep_commands(&output);
         keep_tree(&mut output, ViewportId::ROOT);
         let builders = output.viewport_output.iter().map(|(id, viewport)| (*id, viewport.builder.clone())).collect();
         let root_repaint = output.viewport_output.get(&ViewportId::ROOT).map_or(std::time::Duration::MAX, |viewport| viewport.repaint_delay);
         Out {
             commands: COMMANDS.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
-            fronted,
+            fronted: FRONTED.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
+            mac: STACK.with(|stack| stack.borrow().mac),
             builders,
             trees: TREES.with(|kept| std::mem::take(&mut *kept.borrow_mut())),
             shapes: SHAPES.with(|kept| std::mem::take(&mut *kept.borrow_mut())),

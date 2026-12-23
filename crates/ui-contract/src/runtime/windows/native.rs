@@ -121,9 +121,13 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
         WindowAction::Focus => viewports::raise(ctx, viewport),
         WindowAction::Raise => {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
-            PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
+            let (opened, before) = PerViewport::<Record>::with(ctx, viewport, |record| (record.kind.is_some(), record.told_level.replace(level)));
             if os_of(ctx) == Os::Mac {
                 order_front(ctx, viewport);
+                // A window opened by `show_viewport` gets its level with the build of its viewport.
+                if !opened && before.unwrap_or_default() != level {
+                    viewports::command(ctx, viewport, egui::ViewportCommand::WindowLevel(level));
+                }
             } else {
                 viewports::raise_above(ctx, viewport, level);
             }
@@ -231,7 +235,8 @@ pub(super) fn restack(ctx: &Context, viewport: ViewportId) {
 }
 
 /// Puts the window of `viewport` in front of the others at its level on macOS, where a level change moves no window. It acts
-/// at once, before the commands of this frame: a window that one of them gives the focus comes in front of it.
+/// at once, before the commands of this frame: a window that one of them gives the focus comes in front of it. AppKit finds
+/// the window by its title, so one that shares its title with another shown window stays where it is.
 fn order_front(ctx: &Context, viewport: ViewportId) {
     if !crate::runtime::measure::effect(ctx, "windows::order_front") {
         return;
@@ -239,11 +244,11 @@ fn order_front(ctx: &Context, viewport: ViewportId) {
     let viewport = root::target(ctx, viewport);
     #[cfg(feature = "testing")]
     shared(ctx, |shared| shared.fronted.push(viewport));
-    // A window that opened in this frame is not among those the system has reported.
-    let told = || PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.clone());
-    if let Some(native) = viewports::title(ctx, viewport).or_else(told).and_then(|title| NativeWindow::titled(&title, None)) {
-        native.order_front();
-    }
+    // The window has the title it was last told once its pass has run, and until then, or when the app titles it through
+    // egui itself, the one the system reported at the start of the frame.
+    let told = PerViewport::<Record>::with(ctx, viewport, |record| record.told_title.clone());
+    let titles = [told, viewports::title(ctx, viewport)];
+    titles.into_iter().flatten().filter_map(|title| NativeWindow::titled(&title, None)).any(|window| window.order_front());
 }
 
 /// Applies `opacity` to the OS window. A faded window is told again in every pass, because the window system's own
