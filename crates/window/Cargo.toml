@@ -32,8 +32,9 @@ wayland-client = "0.31"
 x11rb = { version = "0.13", default-features = false, features = ["shape", "xkb"] }
 
 # `mac::set_movable` (`NSWindow.movable`), `mac::measure` (button frames, OS version), `system::SystemWindows`
-# (`NSEvent` pointer, buttons and modifiers, `NSScreen` for the primary screen, `CGEventSourceKeyState` for a key),
-# `NSApplication.orderedWindows`), `system::ListingWindows` (`NSScreen`'s visible frames), `native_menu` (muda menus, AppKit titles).
+# (`NSEvent` pointer, buttons and modifiers, `NSScreen` for the primary screen, `CGEventSourceKeyState` for a key,
+# `NSApplication.orderedWindows`), `system::ListingWindows` (`NSScreen`'s visible frames), `native_menu` (muda menus,
+# AppKit titles).
 [target.'cfg(target_os = "macos")'.dependencies]
 craft-appkit = { workspace = true, optional = true }
 muda = { version = "0.21.2", default-features = false, optional = true }

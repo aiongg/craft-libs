@@ -522,9 +522,10 @@ impl WindowHost {
     }
 
     /// The shown windows under the desktop point `at`, the topmost first: by their level, then by which came in front last,
-    /// as it opened, was pressed, got the focus, was shown again, took its level or was raised. While a drag runs, the order the window
-    /// system tells of the app's windows, where it tells one, corrects that. Windows the app opened through egui itself
-    /// come behind the others of their level, the smallest first, but one that has the focus comes before those others.
+    /// as it opened, was pressed, got the focus, was shown again, took its level or was raised. While something the app drags
+    /// can cross from one of its windows to another, the order the window system tells of them, where it tells one, corrects
+    /// that. Windows the app opened through egui itself come behind the others of their level, the smallest first, but one
+    /// that has the focus comes before those others.
     ///
     /// A minimized window, a window the app's state hides and a window waiting for its first pass are not listed, and
     /// neither is one that only shows a layer of another window above the palettes.

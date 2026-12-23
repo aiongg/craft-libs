@@ -17,32 +17,37 @@ use egui::{Context, ViewportId, WindowLevel};
 /// took a level or was raised. Those of one step keep their order: the window system tells nothing of theirs.
 pub(super) fn follow(ctx: &Context, windows: &[ViewportId], focused: &[ViewportId]) {
     let frame = pass::root_frame_nr(ctx);
-    let (mut order, pressed) = shared(ctx, |shared| {
-        let pressed: Vec<ViewportId> = shared.presses.iter().filter(|(_, _, (at, _))| *at == frame).map(|(window, ..)| *window).collect();
-        (shared.stacking.clone(), pressed)
-    });
+    let mut order = shared(ctx, |shared| shared.stacking.clone());
     order.retain(|window| windows.contains(window));
     let opened: Vec<ViewportId> = windows.iter().copied().filter(|window| !order.contains(window)).collect();
     order.extend(&opened);
     let came: Vec<(ViewportId, [bool; 3])> = order
         .iter()
         .map(|window| {
-            let (got_focus, by_app) = PerViewport::<Record>::with(ctx, *window, |record| {
+            let steps = PerViewport::<Record>::with(ctx, *window, |record| {
                 record.focused_since = focused.contains(window).then(|| record.focused_since.unwrap_or(frame));
                 if opened.contains(window) {
                     record.opened_or_raised = Some(frame);
                 }
-                (record.focused_since == Some(frame), [record.in_front_since, record.opened_or_raised].contains(&Some(frame)))
+                let by_app = [record.in_front_since, record.opened_or_raised].contains(&Some(frame));
+                [record.pressed_in == Some(frame), record.focused_since == Some(frame), by_app]
             });
-            (*window, [pressed.contains(window), got_focus, by_app])
+            (*window, steps)
         })
         .collect();
     for step in 0..3 {
         let came = |window: &ViewportId| came.iter().any(|(known, steps)| known == window && steps[step]);
         let forward: Vec<ViewportId> = order.iter().copied().filter(came).collect();
-        order = brought_forward(ctx, order, &forward);
+        order = brought_forward(order, &forward, |window| kept_above(ctx, window));
     }
     shared(ctx, |shared| shared.stacking = order);
+}
+
+/// `window` receives a press: the desktop has brought it in front, whatever the app then does with the press. Called with the
+/// input as it arrives, before a stage holds the press back for a later frame or takes it for a menu it dismisses.
+pub(crate) fn pressed(ctx: &Context, window: ViewportId) {
+    let frame = pass::root_frame_nr(ctx);
+    PerViewport::<Record>::with(ctx, window, |record| record.pressed_in = Some(frame));
 }
 
 /// `window` was put in front of the others without the focus.
@@ -50,25 +55,30 @@ pub(super) fn raised(ctx: &Context, window: ViewportId) {
     let order = shared(ctx, |shared| shared.stacking.clone());
     if order.contains(&window) {
         PerViewport::<Record>::with(ctx, window, |record| record.opened_or_raised = Some(pass::root_frame_nr(ctx)));
-        let order = brought_forward(ctx, order, &[window]);
+        let order = brought_forward(order, &[window], |window| kept_above(ctx, window));
         shared(ctx, |shared| shared.stacking = order);
     }
 }
 
-/// `order` with `forward`, windows of it, in front of the others.
-fn brought_forward(ctx: &Context, mut order: Vec<ViewportId>, forward: &[ViewportId]) -> Vec<ViewportId> {
+/// `order` with `forward`, windows of it, in front of the others, together with their `owners`, the windows each is kept
+/// above from the nearest to the outermost, and all that is kept above those. The other windows keep their order.
+pub(crate) fn brought_forward(mut order: Vec<ViewportId>, forward: &[ViewportId], owners: impl Fn(ViewportId) -> Vec<ViewportId>) -> Vec<ViewportId> {
     if forward.is_empty() {
         return order;
     }
     order.retain(|window| !forward.contains(window));
     order.extend(forward);
-    with_owners(ctx, &order)
+    let outermost = |window: ViewportId| owners(window).last().copied().unwrap_or(window);
+    let groups: Vec<ViewportId> = forward.iter().map(|window| outermost(*window)).collect();
+    let (moved, mut order): (Vec<ViewportId>, Vec<ViewportId>) = order.into_iter().partition(|window| groups.contains(&outermost(*window)));
+    order.extend(with_owners(&moved, owners));
+    order
 }
 
-/// `order` with every window behind the ones kept above it ([`kept_above`]). They come forward together, so they take the
+/// `order` with every window behind the ones kept above it, by their `owners`. They come forward together, so they take the
 /// place of the last of them.
-fn with_owners(ctx: &Context, order: &[ViewportId]) -> Vec<ViewportId> {
-    let owned: Vec<(ViewportId, Vec<ViewportId>)> = order.iter().map(|window| (*window, kept_above(ctx, *window))).collect();
+fn with_owners(order: &[ViewportId], owners: impl Fn(ViewportId) -> Vec<ViewportId>) -> Vec<ViewportId> {
+    let owned: Vec<(ViewportId, Vec<ViewportId>)> = order.iter().map(|window| (*window, owners(*window))).collect();
     let last_of = |window: ViewportId| owned.iter().rposition(|(stacked, owners)| *stacked == window || owners.contains(&window));
     let mut placed: Vec<(Vec<Option<usize>>, ViewportId)> =
         owned.iter().map(|(window, owners)| (owners.iter().rev().chain([window]).map(|at| last_of(*at)).collect(), *window)).collect();
@@ -111,10 +121,11 @@ pub(crate) fn corrected(order: &[ViewportId], told: &[ViewportId], owners: impl 
     let mut placed = told.to_vec();
     for (at, window) in filled.iter().enumerate().filter(|(_, window)| !told.contains(window)) {
         let own = owners(*window);
-        let behind = placed.iter().filter(|other| filled[..at].contains(other)).count();
+        let behind = filled[..at].iter().filter(|other| told.contains(other)).count();
+        let place = told.get(behind).and_then(|next| placed.iter().position(|other| other == next)).unwrap_or(placed.len());
         let lowest = placed.iter().rposition(|other| own.contains(other)).map_or(0, |owner| owner + 1);
         let highest = placed.iter().position(|other| owners(*other).contains(window)).unwrap_or(placed.len());
-        placed.insert(behind.max(lowest).min(highest), *window);
+        placed.insert(place.max(lowest).min(highest), *window);
     }
     placed
 }

@@ -73,8 +73,9 @@ pub(crate) use shell::{has_machine_shell, set_chrome, set_machine_shell, set_os}
 use shell::{refresh, window_info};
 use spec::{AppState, chrome_of};
 pub use spec::{WindowLevel, WindowSpec};
+pub(crate) use stacking::pressed as note_pressed;
 #[cfg(feature = "testing")]
-pub(crate) use stacking::corrected as corrected_order;
+pub(crate) use stacking::{brought_forward, corrected as corrected_order};
 pub(crate) use viewport::{PopupOpen, ViewportOpen, close_popup, covered_at, place_popup, show_popup, show_viewport, take_close_request, unplaced};
 #[cfg(feature = "suite")]
 pub(crate) use viewport::{dialog_position, recreated_window_state, restored_size, tool_window_recreated, x11_window_type};
@@ -267,6 +268,8 @@ pub(crate) struct Record {
     /// The root frame in which the window last came in front of the other windows at its level: it appeared or took the
     /// level. `None` while the window is hidden.
     in_front_since: Option<u64>,
+    /// The root frame in which a press last arrived for the window ([`stacking::pressed`]).
+    pressed_in: Option<u64>,
     /// The root frame in which the window got the focus it has, as [`stacking::follow`] saw it; `None` without the focus.
     focused_since: Option<u64>,
     /// The root frame in which the window opened, as [`stacking::follow`] saw it, or the app last raised it

@@ -184,8 +184,11 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
                 ctx.request_repaint_of(viewport);
             } else {
                 let level = standing(ctx, viewport, level).level;
-                PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
+                let before = PerViewport::<Record>::with(ctx, viewport, |record| record.told_level.replace(level));
                 viewports::command(ctx, viewport, egui::ViewportCommand::WindowLevel(level));
+                if before.unwrap_or_default() != level {
+                    stacking::raised(ctx, viewport);
+                }
             }
         }
         WindowAction::SetTitle(title) => {

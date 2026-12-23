@@ -250,3 +250,13 @@ pub fn corrected_window_order(
 ) -> Vec<egui::ViewportId> {
     crate::runtime::windows::corrected_order(order, told, owners)
 }
+
+/// The stacking order of the app's windows once `forward`, some of them, came in front, from the back to the front.
+/// `owners` gives the windows that one is kept above, from the nearest to the outermost.
+pub fn window_order_with_in_front(
+    order: Vec<egui::ViewportId>,
+    forward: &[egui::ViewportId],
+    owners: impl Fn(egui::ViewportId) -> Vec<egui::ViewportId>,
+) -> Vec<egui::ViewportId> {
+    crate::runtime::windows::brought_forward(order, forward, owners)
+}
