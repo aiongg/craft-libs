@@ -23,7 +23,7 @@ use super::drag::{
 use super::events::{LayerColumn, LayerDrop, LayerMove, LayersEvent};
 use super::menu::OpenMenu;
 use super::row::{EYE, LOCK, NAME, build_row};
-use super::{LayerRowLook, LayersPanelWords, RenameOn};
+use super::{CellMenu, LayerRowLook, LayersPanelWords, RenameOn};
 use crate::ui::options::LayersOptions;
 use crate::ui::thumbs::LayerThumb;
 use crate::ui::tree::{LayerInfo, LayerRowKey, LayerSelection, LayerTree, sub_row_of};
@@ -99,6 +99,8 @@ pub struct LayerParts<'a, T: LayerTree> {
     pub(super) drag_copies: bool,
     /// Only a primary press selects; a right-click leaves the selection.
     pub(super) primary_picks: bool,
+    /// Which menu a right-click on an eye or a lock opens.
+    pub(super) cell_menu: CellMenu,
 }
 
 /// What the rows keep between passes, which the app holds for them, one per list
@@ -197,6 +199,7 @@ impl<'a, T: LayerTree> LayerParts<'a, T> {
             drag_scope: DragScope::default(),
             drag_copies: true,
             primary_picks: false,
+            cell_menu: CellMenu::default(),
         }
     }
 

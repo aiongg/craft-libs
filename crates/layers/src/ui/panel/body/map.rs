@@ -8,6 +8,7 @@ use craft_ui::runtime::env::Label;
 use egui::{Rect, Ui};
 use std::sync::Arc;
 
+use super::super::CellMenu;
 use super::super::drag::{LayersDrag, drop_event, host_drop_place, part_drop_event, reorderable};
 use super::super::events::{ActivateOn, LayerColumn, LayerSelect, LayerToggle, LayersEvent, MenuTarget};
 use super::super::menu::{MenuAt, OpenMenu, shared_label};
@@ -115,8 +116,9 @@ pub(in crate::ui::panel) fn map_events<T: LayerTree>(
             }
             CollectionEvent::ContextMenu(request) => {
                 let layer = request.key.layer().clone();
-                let eye = request.column.as_ref() == Some(&EYE) && matches!(request.key, LayerRowKey::Layer(_));
-                let plain = request.column.as_ref().is_none_or(|column| *column == NAME) || request.key.sub_row().is_some();
+                let row_menu = cx.cell_menu == CellMenu::Row;
+                let eye = !row_menu && request.column.as_ref() == Some(&EYE) && matches!(request.key, LayerRowKey::Layer(_));
+                let plain = row_menu || request.column.as_ref().is_none_or(|column| *column == NAME) || request.key.sub_row().is_some();
                 let selected = cx.selection.layers.contains(&layer);
                 if eye {
                     let rows = if selected { cx.selection.layers.clone() } else { vec![layer.clone()] };
