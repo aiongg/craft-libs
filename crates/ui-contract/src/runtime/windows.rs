@@ -109,10 +109,9 @@ pub(crate) struct Shared {
     /// The opacity requests since the last [`take_sent`], for trials: the platform applies them out of reach.
     #[cfg(feature = "testing")]
     sent: Vec<(ViewportId, WindowAction)>,
-    /// The windows put in front on macOS since the last [`take_fronted`], each with the title it is found by, for trials:
-    /// AppKit does it, by no command.
+    /// The windows put in front on macOS since the last [`take_fronted`], for trials: AppKit does it, by no command.
     #[cfg(feature = "testing")]
-    fronted: Vec<(ViewportId, Option<String>)>,
+    fronted: Vec<ViewportId>,
     shell: Option<ShellInfo>,
     /// The shell is the machine's own, as the testing fixtures install it, and no trial set an OS on it since.
     #[cfg(feature = "testing")]
@@ -275,9 +274,6 @@ pub(crate) struct Record {
     /// The title last given to the window, by its builder or a [`WindowAction`], which winit does not report back on X11. One
     /// the app sends through egui itself does not show here.
     told_title: Option<String>,
-    /// The root frame in which the window last got the title of its builder, set once its pass has run: until then it has the
-    /// one it had before.
-    built_title_in: Option<u64>,
     /// Whether the window last stood as one of an app without the focus, and the root frame in which that last changed.
     /// A popup window follows a frame after its opener's (`viewport::away_after_opener`).
     stood_away: Option<(bool, Option<u64>)>,
@@ -466,9 +462,9 @@ pub(crate) fn take_sent(ctx: &Context) -> Vec<(ViewportId, WindowAction)> {
     shared(ctx, |shared| std::mem::take(&mut shared.sent))
 }
 
-/// The windows put in front on macOS since the last call, in order, each with the title it is found by.
+/// The windows put in front on macOS since the last call, in order.
 #[cfg(feature = "testing")]
-pub(crate) fn take_fronted(ctx: &Context) -> Vec<(ViewportId, Option<String>)> {
+pub(crate) fn take_fronted(ctx: &Context) -> Vec<ViewportId> {
     shared(ctx, |shared| std::mem::take(&mut shared.fronted))
 }
 

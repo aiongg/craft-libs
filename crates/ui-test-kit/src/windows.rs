@@ -87,9 +87,6 @@ struct WindowStack {
 }
 
 struct StackWindow {
-    /// The title it has now: its builder's once its pass has run, or the one a command gave it. The main window has none
-    /// until a command gives it one.
-    title: Option<String>,
     visible: bool,
     level: egui::WindowLevel,
     raised: Option<u64>,
@@ -181,7 +178,6 @@ fn os_opens(id: ViewportId, builder: &ViewportBuilder) {
         let mut stack = stack.borrow_mut();
         stack.step += 1;
         let mut window = StackWindow {
-            title: builder.title.clone(),
             visible: builder.visible.unwrap_or(true),
             level: builder.window_level.unwrap_or(egui::WindowLevel::Normal),
             raised: None,
@@ -202,10 +198,6 @@ fn os_stacks<'a>(commands: impl IntoIterator<Item = (ViewportId, &'a ViewportCom
         for (id, command) in commands {
             let Some((_, window)) = windows.iter_mut().find(|(held, _)| *held == id) else { continue };
             match command {
-                ViewportCommand::Title(title) => {
-                    window.title = Some(title.clone());
-                    continue;
-                }
                 ViewportCommand::Visible(shown) if window.visible != *shown => window.visible = *shown,
                 ViewportCommand::WindowLevel(level) if window.level != *level => {
                     window.level = *level;
@@ -220,23 +212,20 @@ fn os_stacks<'a>(commands: impl IntoIterator<Item = (ViewportId, &'a ViewportCom
     });
 }
 
-/// AppKit puts each window the runtime asked for in front of the others at its level, one after the other. It does so during
-/// the pass, so before the commands of its output. It finds a window by its title, and moves none that is hidden or shares its
-/// title with another; the main window is itself while it has no title.
+/// AppKit puts each shown window the runtime asked for in front of the others at its level, one after the other. It does so
+/// during the pass, so before the commands of its output.
 fn os_fronts(ctx: &Context) {
+    let fronted = fronted_windows(ctx);
     STACK.with(|stack| {
         let WindowStack { step, windows, .. } = &mut *stack.borrow_mut();
-        for (asked, title) in fronted_windows(ctx) {
+        for id in &fronted {
             *step += 1;
-            let mut found = windows.iter_mut().filter(|(id, window)| if title.is_some() { window.title == title } else { *id == asked });
-            if let (Some((id, window)), None) = (found.next(), found.next())
-                && window.visible
-            {
+            if let Some((_, window)) = windows.iter_mut().find(|(held, window)| held == id && window.visible) {
                 window.record_raise(*step);
-                FRONTED.with(|kept| kept.borrow_mut().push(*id));
             }
         }
     });
+    FRONTED.with(|kept| kept.borrow_mut().extend(fronted));
 }
 
 fn keep_commands(output: &FullOutput) {
@@ -273,9 +262,8 @@ fn has_own_facts(ctx: &Context, ids: egui::ViewportIdPair) -> bool {
 
 /// Patches the window of `ids.this` with `builder`, as an integration does before the child's pass: the fields that
 /// changed go to the window as commands. The first builder opens the window; one with its own facts ([`has_own_facts`])
-/// opens where the builder puts it, with focus unless the builder opens it inactive. Returns the command for a new title,
-/// which reaches the window after the pass.
-fn patch_window(ctx: &Context, ids: egui::ViewportIdPair, builder: ViewportBuilder) -> Option<ViewportCommand> {
+/// opens where the builder puts it, with focus unless the builder opens it inactive.
+fn patch_window(ctx: &Context, ids: egui::ViewportIdPair, builder: ViewportBuilder) {
     let id = ids.this;
     let commands = BUILDERS.with(|kept| {
         let mut kept = kept.borrow_mut();
@@ -300,16 +288,13 @@ fn patch_window(ctx: &Context, ids: egui::ViewportIdPair, builder: ViewportBuild
             }
         }
     });
-    let (titles, others): (Vec<_>, Vec<_>) = commands.iter().partition(|command| matches!(command, ViewportCommand::Title(_)));
-    os_stacks(others.into_iter().map(|command| (id, command)));
-    let title = titles.into_iter().next_back().cloned();
+    os_stacks(commands.iter().map(|command| (id, command)));
     COMMANDS.with(|kept| {
         for command in commands {
             os_applies(id, &command);
             kept.borrow_mut().push((id, command));
         }
     });
-    title
 }
 
 /// The window OS files hover over and drop on in [`Windows::frame_with_files`].
@@ -362,7 +347,7 @@ fn render_child(ctx: &Context, viewport: egui::ImmediateViewport<'_>) {
         return;
     }
     os_fronts(ctx);
-    let title = patch_window(ctx, viewport.ids, viewport.builder);
+    patch_window(ctx, viewport.ids, viewport.builder);
     let mut callback = viewport.viewport_ui_cb;
     let this = viewport.ids.this;
     let mut events: Vec<Event> = CHILD_EVENTS.with(|events| {
@@ -406,7 +391,6 @@ fn render_child(ctx: &Context, viewport: egui::ImmediateViewport<'_>) {
     let mut output = ctx.run_ui(input, |ui| callback(ui));
     paint_textures(viewport.ids.this, &mut output.textures_delta);
     os_fronts(ctx);
-    os_stacks(title.iter().map(|title| (viewport.ids.this, title)));
     keep_commands(&output);
     keep_tree(&mut output, viewport.ids.this);
 }
@@ -590,11 +574,6 @@ impl Windows {
             window_input: Cell::new(WindowInput::Live),
             commands: RefCell::new(CommandInput::new()),
         }
-    }
-
-    /// The title the window of `viewport` has, which macOS reports back.
-    pub fn title(&self, viewport: ViewportId) -> Option<String> {
-        STACK.with(|stack| stack.borrow().windows.iter().find(|(held, _)| *held == viewport).and_then(|(_, window)| window.title.clone()))
     }
 
     /// The window facts child passes report from now on.

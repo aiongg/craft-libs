@@ -317,7 +317,7 @@ impl NativeWindow {
     }
 
     /// Puts the window in front of the others at its level, without giving it the focus. Returns whether it did: on macOS,
-    /// for a shown window whose title no other one of the app has. Nothing elsewhere, where a window that leaves its level and
+    /// for a shown window whose title no other shown one has. Nothing elsewhere, where a window that leaves its level and
     /// comes back to it is put in front.
     pub fn order_front(&self) -> bool {
         #[cfg(windows)]

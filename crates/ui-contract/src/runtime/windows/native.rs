@@ -42,8 +42,8 @@ pub enum WindowAction {
     /// Raises the window and gives it OS focus.
     Focus,
     /// Brings the window in front of the app's other windows without giving it focus, as the window holding an
-    /// app-modal layer comes in front of the palettes the modal lowered. A window that stands above every window comes in
-    /// front of the others that do on macOS, and stays where it is among them elsewhere.
+    /// app-modal layer comes in front of the palettes the modal lowered. A window that stands above every window stays
+    /// where it is among the others that do.
     Raise,
     /// The OS starts moving the window with the pointer.
     StartMove,
@@ -121,19 +121,10 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
         WindowAction::Focus => viewports::raise(ctx, viewport),
         WindowAction::Raise => {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
-            let (opened, before) = PerViewport::<Record>::with(ctx, viewport, |record| (record.kind.is_some(), record.told_level.replace(level)));
-            if os_of(ctx) == Os::Mac {
-                order_front(ctx, viewport);
-                // A window opened by `show_viewport` gets its level with the build of its viewport.
-                if !opened && before.unwrap_or_default() != level {
-                    viewports::command(ctx, viewport, egui::ViewportCommand::WindowLevel(level));
-                }
-            } else {
-                viewports::raise_above(ctx, viewport, level);
-            }
-            // Elsewhere the two commands change nothing at the topmost level, and the lowest one puts the window at the back
-            // of it.
-            if level == egui::WindowLevel::Normal || os_of(ctx) == Os::Mac {
+            PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
+            viewports::raise_above(ctx, viewport, level);
+            // At the topmost level the two commands change nothing, and the lowest one puts the window at the back of it.
+            if level == egui::WindowLevel::Normal {
                 stacking::raised(ctx, root::target(ctx, viewport));
             }
         }
@@ -224,38 +215,24 @@ fn standing(ctx: &Context, viewport: ViewportId, level: WindowLevel) -> Standing
     level.standing(app.modal_lowers(ctx, viewport), app, os_of(ctx), has_os_owner)
 }
 
-/// Puts the window of `viewport`, one that stands above every ordinary window, in front of the others that do, without
-/// giving it the focus.
+/// Puts the window of the lifted layer `viewport` in front of the others that stand above every ordinary window, without
+/// giving it the focus. On macOS, where a window that leaves a level and comes back to it keeps its place, AppKit does it: at
+/// once, before the commands of this frame, so a window that one of them gives the focus comes in front of it. AppKit finds
+/// the window by its title, which is the layer's own and never changes.
 pub(super) fn restack(ctx: &Context, viewport: ViewportId) {
-    if os_of(ctx) == Os::Mac {
-        order_front(ctx, viewport);
-    } else {
+    if os_of(ctx) != Os::Mac {
         viewports::restack(ctx, viewport);
-    }
-}
-
-/// Puts the window of `viewport` in front of the others at its level on macOS, where a level change moves no window. It acts
-/// at once, before the commands of this frame: a window that one of them gives the focus comes in front of it. AppKit finds
-/// the window by its title, so one that is not shown or shares its title with another of the app's windows stays where it is.
-fn order_front(ctx: &Context, viewport: ViewportId) {
-    if !crate::runtime::measure::effect(ctx, "windows::order_front") {
         return;
     }
-    let viewport = root::target(ctx, viewport);
-    let title = title_now(ctx, viewport);
+    if !crate::runtime::measure::effect(ctx, "windows::restack") {
+        return;
+    }
     #[cfg(feature = "testing")]
-    shared(ctx, |shared| shared.fronted.push((viewport, title.clone())));
+    shared(ctx, |shared| shared.fronted.push(viewport));
+    let title = PerViewport::<Record>::with(ctx, viewport, |record| record.title.clone());
     if let Some(window) = title.and_then(|title| NativeWindow::titled(&title, None)) {
         window.order_front();
     }
-}
-
-/// The title the window of `viewport` has at this point of the frame on macOS: the one the system reported at the start of
-/// the frame, unless its builder has given it one since. A title sent as a command reaches it after the pass.
-fn title_now(ctx: &Context, viewport: ViewportId) -> Option<String> {
-    let frame = pass::root_frame_nr(ctx);
-    let (built, in_this_frame) = PerViewport::<Record>::with(ctx, viewport, |record| (record.title.clone(), record.built_title_in == Some(frame)));
-    if in_this_frame { built } else { viewports::title(ctx, viewport).or(built) }
 }
 
 /// Applies `opacity` to the OS window. A faded window is told again in every pass, because the window system's own

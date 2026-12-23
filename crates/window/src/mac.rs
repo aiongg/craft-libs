@@ -230,8 +230,8 @@ pub fn order_front_without_activating() -> bool {
 
 /// Puts the shown AppKit window titled `title` in front of the others at its level, without making it the key window. A
 /// level change alone moves no window on macOS. A window of an app that is not active stays behind the active app's windows
-/// at its level. Returns whether it did: it moves no window when two have the title, whether they are shown or not, and
-/// shows no hidden one. Does nothing off macOS.
+/// at its level. Returns whether one shown window has the title: a hidden one is not shown by this, and of two none is
+/// moved. Does nothing off macOS.
 pub fn order_front(title: &str) -> bool {
     #[cfg(all(feature = "appkit", target_os = "macos"))]
     {
@@ -242,11 +242,8 @@ pub fn order_front(title: &str) -> bool {
         let Some(mtm) = MainThreadMarker::new() else { return false };
         let title = NSString::from_str(title);
         let windows = NSApplication::sharedApplication(mtm).windows();
-        let mut titled = windows.iter().filter(|window| window.title().isEqualToString(&title));
+        let mut titled = windows.iter().filter(|window| window.isVisible() && window.title().isEqualToString(&title));
         let (Some(window), None) = (titled.next(), titled.next()) else { return false };
-        if !window.isVisible() {
-            return false;
-        }
         window.orderFront(None);
         true
     }
