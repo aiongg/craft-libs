@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 pub use crate::runtime::egui::fixture::{FullOutput, RawInput, dragged_id, record_input_hooks};
 
+pub use craft_window::native::NativeWindow;
 pub use craft_window::system::{DesktopPointer, FakeSystem, HeldButtons, NoWindows};
 
 /// An install spec for the running build's shell and a system with no OS services, with the stories' command sets.
@@ -37,6 +38,12 @@ pub fn has_lift_state(ctx: &egui::Context, owner: egui::ViewportId) -> bool {
 /// Whether `viewport` was opened to show a lifted layer of its opener or a drop mark above the palettes.
 pub fn is_lifted(ctx: &egui::Context, viewport: egui::ViewportId) -> bool {
     crate::runtime::windows::is_lifted(ctx, viewport)
+}
+
+/// Gives `viewport`'s window an OS window ([`NativeWindow::stand_in`]) that the system's window order finds it by
+/// ([`FakeSystem::set_window_order`]); `None` for a window not found, as every window is before.
+pub fn set_native_window(ctx: &egui::Context, viewport: egui::ViewportId, native: Option<NativeWindow>) {
+    crate::runtime::windows::set_native(ctx, viewport, native);
 }
 
 /// Whether the first hit-test routing attempt happened before the viewport revealed, if routing was attempted.

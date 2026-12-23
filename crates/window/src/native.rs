@@ -1,6 +1,6 @@
 //! `NativeWindow`: the operating system's window behind an app window, for what egui has no command for: the
 //! Windows hit test of an app-drawn frame (snap layouts, native move and resize), keeping an app-drawn frame's window
-//! borderless on Windows, and a window's opacity.
+//! borderless on Windows, a window's opacity, and the order the app's windows lie in.
 //!
 //! The hit test is answered by [`Hits`], which the app side implements from the exclusive parts of its last pass.
 //! The pure part (which zone is which `WM_NCHITTEST` value) is here and runs everywhere; the Win32 calls are in
@@ -142,8 +142,19 @@ pub(crate) fn near_origin(origin: [i32; 2], reported: [i32; 2], slop: u32) -> bo
     origin[0].abs_diff(reported[0]) <= slop && origin[1].abs_diff(reported[1]) <= slop
 }
 
+/// The places in `windows` of those that `ordered`, a list from front to back, holds, in its order. A window that is in either
+/// list twice cannot be told from its double and is left out.
+pub(crate) fn front_to_back(ordered: &[NativeWindow], windows: &[NativeWindow]) -> Vec<usize> {
+    let once = |list: &[NativeWindow], window: &NativeWindow| list.iter().filter(|listed| *listed == window).count() == 1;
+    ordered
+        .iter()
+        .filter(|window| once(ordered, window) && once(windows, window))
+        .filter_map(|window| windows.iter().position(|given| given == window))
+        .collect()
+}
+
 /// The operating system window of an app window.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeWindow {
     #[cfg(windows)]
     hwnd: crate::win32::Hwnd,
@@ -171,6 +182,36 @@ impl NativeWindow {
             let _ = client_origin;
             cfg!(all(feature = "appkit", target_os = "macos")).then(|| NativeWindow { title: title.to_owned() })
         }
+    }
+
+    /// A window for tests with a [`FakeSystem`](crate::system::FakeSystem), the same one for the same `number`: no
+    /// window of the operating system is behind it.
+    #[doc(hidden)]
+    pub fn stand_in(number: u8) -> Self {
+        #[cfg(windows)]
+        {
+            NativeWindow { hwnd: crate::win32::Hwnd::new(number.into()) }
+        }
+        #[cfg(not(windows))]
+        {
+            NativeWindow { title: format!("stand-in {number}") }
+        }
+    }
+
+    /// Those of `windows` that are open, each once, as the Z order has them from the top.
+    #[cfg(windows)]
+    pub(crate) fn met_from_the_top(windows: &[NativeWindow]) -> Vec<NativeWindow> {
+        let handles: Vec<_> = windows.iter().map(|window| window.hwnd).collect();
+        crate::win32::met_from_the_top(&handles).into_iter().map(|hwnd| NativeWindow { hwnd }).collect()
+    }
+
+    /// The app's shown windows from front to back, by their titles; `None` off the main thread.
+    #[cfg(all(feature = "appkit", target_os = "macos"))]
+    pub(crate) fn shown_front_to_back() -> Option<Vec<NativeWindow>> {
+        // eframe runs the app on the main thread; anywhere else AppKit is out of reach.
+        let mtm = objc2::MainThreadMarker::new()?;
+        let ordered = objc2_app_kit::NSApplication::sharedApplication(mtm).orderedWindows();
+        Some(ordered.iter().map(|window| NativeWindow { title: window.title().to_string() }).collect())
     }
 
     /// The window `handle` names (the root window's handle from eframe's `Frame`). `None` for a handle of another
@@ -257,6 +298,22 @@ mod opengl_tests {
         assert_eq!(stated_opengl(), Some(false));
         set_draws_through_opengl(None);
         assert_eq!(stated_opengl(), None, "back to an unknown renderer");
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::{NativeWindow, front_to_back};
+
+    /// The system lists windows nobody asked for, and a given one may be closed or share its title with another.
+    #[test]
+    fn windows_take_the_order_of_the_system_and_one_it_cannot_tell_apart_is_left_out() {
+        let of = |numbers: &[u8]| numbers.iter().copied().map(NativeWindow::stand_in).collect::<Vec<_>>();
+        assert_eq!(front_to_back(&of(&[9, 3, 8, 1, 2]), &of(&[1, 2, 3])), [2, 0, 1]);
+        assert_eq!(front_to_back(&of(&[3, 1]), &of(&[1, 2, 3])), [2, 0], "2 is closed");
+        assert_eq!(front_to_back(&of(&[3, 1, 2, 3]), &of(&[1, 2, 3])), [0, 1], "two shown windows are titled as 3");
+        assert_eq!(front_to_back(&of(&[2, 1, 3]), &of(&[1, 2, 1])), [1], "two given windows are titled as 1");
+        assert_eq!(front_to_back(&[], &of(&[1])), [0; 0]);
     }
 }
 

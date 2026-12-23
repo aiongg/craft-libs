@@ -7524,6 +7524,99 @@ fn a_window_covers_another_for_a_foreign_drag_by_their_native_levels() {
     }
 }
 
+/// The windows under a point, from the one in front: by their level, then by which came in front last. A window does as it
+/// opens, gets the focus, is raised, is shown again or takes its level back, the palettes that did not leave theirs staying
+/// behind it. While the app is away on X11 its palettes stand under every ordinary window. On Windows the main window's
+/// palette is above it at one level and comes along with it.
+#[trial]
+fn overlapping_windows_are_listed_in_the_order_they_came_in_front() {
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Open,
+        Focus(&'static str),
+        Raise(&'static str),
+        Away,
+        Back,
+        MainMinimizedAndRestored,
+    }
+    use Step::{Away, Back, Focus, MainMinimizedAndRestored, Open, Raise};
+    const PLACE: Rect = Rect { min: Pos2::ZERO, max: Pos2::new(400.0, 300.0) };
+    let x11 = [
+        (Open, ["palette", "top", "main", "document"]),
+        (Focus("top"), ["top", "palette", "main", "document"]),
+        (Away, ["top", "main", "document", "palette"]),
+        (Back, ["palette", "top", "main", "document"]),
+        (Focus("document"), ["palette", "top", "document", "main"]),
+        (Raise("top"), ["top", "palette", "document", "main"]),
+        (MainMinimizedAndRestored, ["palette", "top", "document", "main"]),
+        (Raise("main"), ["palette", "top", "main", "document"]),
+    ];
+    let windows = [
+        (Open, ["top", "palette", "main", "document"]),
+        (Focus("document"), ["top", "document", "palette", "main"]),
+        (Raise("main"), ["top", "palette", "main", "document"]),
+        (Raise("document"), ["top", "document", "palette", "main"]),
+        (Focus("palette"), ["top", "palette", "main", "document"]),
+    ];
+    let mut wrong = Vec::new();
+    for (os, steps) in [(Os::Linux, x11.as_slice()), (Os::Windows, windows.as_slice())] {
+        let system = Arc::new(FakeSystem::new());
+        let desk = Windows::with(InstallSpec::new(ShellInfo::default().os(os).caps(Caps::native(os)), Arc::clone(&system) as _));
+        let info =
+            |focused: bool| ViewportInfo { focused: Some(focused), inner_rect: Some(PLACE), outer_rect: Some(PLACE), ..ViewportInfo::default() };
+        let frame = || {
+            desk.frame(vec![], vec![], |ui| {
+                let specs = [
+                    ("document", WindowSpec::document()),
+                    ("top", WindowSpec::tool().level(WindowLevel::AlwaysOnTop)),
+                    ("palette", WindowSpec::tool()),
+                ];
+                for (title, spec) in specs {
+                    Palette::new(title, Some(spec)).show(ui, |ui, _| {
+                        ui.allocate_exact_size(PLACE.size(), egui::Sense::hover());
+                    });
+                }
+            })
+        };
+        desk.root_info(info(true));
+        desk.child_info(info(false));
+        let out = frame();
+        let named = ["document", "top", "palette"].map(|title| (title, builder_titled(&out, title).0));
+        let named = [named[0], named[1], named[2], ("main", ViewportId::ROOT)];
+        let window = |name: &str| named.iter().find(|(known, _)| *known == name).expect("a window of the trial").1;
+        let host = WindowHost::of(&desk.ctx);
+        for (step, expected) in steps {
+            match *step {
+                Open => {}
+                Focus(name) => {
+                    for (known, id) in named {
+                        if id == ViewportId::ROOT { desk.root_info(info(known == name)) } else { desk.own_info(id, info(known == name)) }
+                    }
+                }
+                Raise(name) => assert!(host.act(window(name), WindowAction::Raise)),
+                Away => system.set_app_active(Some(false)),
+                Back => system.set_app_active(Some(true)),
+                MainMinimizedAndRestored => {
+                    desk.root_info(ViewportInfo { minimized: Some(true), ..info(false) });
+                    for _ in 0..3 {
+                        frame();
+                    }
+                    desk.root_info(info(false));
+                }
+            }
+            for _ in 0..3 {
+                frame();
+            }
+            let under = host.viewports_at(PLACE.center());
+            let under: Vec<&str> = under.iter().filter_map(|id| named.iter().find(|(_, known)| known == id)).map(|(name, _)| *name).collect();
+            if under != *expected {
+                wrong.push(format!("{os:?}, {step:?}: {under:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A palette covers the main window exactly where it lies on the desktop, whatever the scales of the monitors the
 /// palette, the main window and the window the drag started in are on, and whether the system tells the pointer or the
 /// drag's own window does: under the pointer it keeps the drag and the drop from the main window, and elsewhere the main

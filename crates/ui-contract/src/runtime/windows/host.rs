@@ -5,7 +5,7 @@ use super::native::{WindowAction, act};
 use super::placement::{StandardRestart, placement_of};
 use super::shell::{base_shell, shell_of, window_info};
 use super::spec::frame_of;
-use super::{Record, keep_root_frame, shared};
+use super::{Record, keep_root_frame, shared, stacking};
 use crate::runtime::egui::access::{AccessTree, Declared, NodeKey};
 use crate::runtime::egui::injected::{self, InjectedPointer, Released};
 use crate::runtime::egui::input_filter;
@@ -515,17 +515,20 @@ impl WindowHost {
         PerViewport::<Record>::with(&self.ctx, viewport, |record| record.kind.is_some()).then_some(viewport)
     }
 
-    /// The shown window under the desktop point `at`: where windows overlap, the focused one, else the one focused
-    /// last, else the smallest.
+    /// The shown window under the desktop point `at`, the one in front where windows overlap: the first of
+    /// [`Self::viewports_at`].
     pub fn viewport_at(&self, at: Pos2) -> Option<ViewportId> {
         self.viewports_at(at).first().copied()
     }
 
-    /// The shown windows under the desktop point `at`, the topmost first (the order of [`Self::viewport_at`]). A
-    /// minimized window, a window the app's state hides and a window waiting for its first pass are not listed, and
+    /// The shown windows under the desktop point `at`, the topmost first: by their level, then by which came in front last,
+    /// as it opened, was shown again, took its level, got the focus or was raised. While a drag runs, the order the window
+    /// system tells of the app's windows, where it tells one, corrects that. Windows the app opened through egui itself
+    /// come behind the others of their level, the smallest first, but one that has the focus comes before those others.
+    ///
+    /// A minimized window, a window the app's state hides and a window waiting for its first pass are not listed, and
     /// neither is one that only shows a layer of another window above the palettes.
     pub fn viewports_at(&self, at: Pos2) -> Vec<ViewportId> {
-        let stacking = shared(&self.ctx, |shared| shared.stacking.clone());
         let mut under: Vec<(ViewportId, WindowFacts)> = viewports::reported(&self.ctx)
             .into_iter()
             .filter(|(viewport, _)| {
@@ -541,8 +544,11 @@ impl WindowHost {
             let rect = facts.outer.unwrap_or(facts.inner);
             rect.width() * rect.height()
         };
-        let height = |viewport: &ViewportId| stacking.iter().position(|stacked| stacked == viewport).map_or(0, |at| at + 1);
-        under.sort_by(|(a_id, a), (b_id, b)| b.focused.cmp(&a.focused).then(height(b_id).cmp(&height(a_id))).then(area(a).total_cmp(&area(b))));
+        let height = |viewport: ViewportId, facts: &WindowFacts| {
+            let place = shared(&self.ctx, |shared| shared.place_of(viewport)).or(facts.focused.then_some(usize::MAX));
+            (stacking::level(&self.ctx, viewport), place)
+        };
+        under.sort_by(|(a_id, a), (b_id, b)| height(*b_id, b).cmp(&height(*a_id, a)).then(area(a).total_cmp(&area(b))));
         under.into_iter().map(|(viewport, _)| viewport).collect()
     }
 

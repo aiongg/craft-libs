@@ -6,8 +6,8 @@ use super::host::scale_of;
 use super::logic;
 use super::shell::{base_shell, os_of, window_info};
 use super::spec::{Standing, WindowLevel};
-use super::{HandOff, Record, SEARCH_EVERY, shared};
-use crate::runtime::egui::{pass, viewports};
+use super::{HandOff, Record, SEARCH_EVERY, shared, stacking};
+use crate::runtime::egui::{pass, root, viewports};
 use crate::runtime::frame::{PerViewport, Stored};
 use craft_host::target::{Caps, DoubleClick, Os, WindowState};
 use craft_window::native::NativeWindow;
@@ -128,6 +128,7 @@ pub fn act(ctx: &Context, viewport: ViewportId, action: WindowAction) -> bool {
             let level = standing(ctx, viewport, level_of(ctx, viewport)).level;
             PerViewport::<Record>::with(ctx, viewport, |record| record.told_level = Some(level));
             viewports::raise_above(ctx, viewport, level);
+            stacking::raised(ctx, root::target(ctx, viewport));
         }
         WindowAction::Minimize => viewports::command(ctx, viewport, egui::ViewportCommand::Minimized(true)),
         WindowAction::ToggleMaximize => viewports::command(ctx, viewport, egui::ViewportCommand::Maximized(window.state != WindowState::Maximized)),
@@ -260,6 +261,20 @@ pub(super) fn native_of(ctx: &Context, viewport: ViewportId) -> Option<NativeWin
         record.native = found.clone();
     });
     found
+}
+
+/// The OS window of `viewport` that the system finds in its window order
+/// ([`WindowSystem::window_order`](craft_window::system::WindowSystem::window_order)). AppKit finds it by the title it has
+/// now, which an app may change after the window opened, the root's too; the system reports that of every window.
+pub(super) fn native_in_order(ctx: &Context, viewport: ViewportId) -> Option<NativeWindow> {
+    #[cfg(feature = "testing")]
+    if let Some(stand_in) = PerViewport::<Record>::with(ctx, viewport, |record| record.stand_in.clone()) {
+        return Some(stand_in);
+    }
+    if os_of(ctx) == Os::Mac {
+        return NativeWindow::titled(&viewports::title(ctx, viewport)?, None);
+    }
+    native_of(ctx, viewport)
 }
 
 /// Routes the Windows hit test of `viewport`'s window to its hit sink, once, when the OS window exists and the app

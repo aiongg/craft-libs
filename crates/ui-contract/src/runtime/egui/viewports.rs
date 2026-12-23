@@ -183,6 +183,11 @@ pub(crate) fn reported(ctx: &Context) -> Vec<(ViewportId, Facts)> {
     ctx.input(|input| input.raw.viewports.iter().map(|(id, info)| (*id, facts_of(info))).collect())
 }
 
+/// The title of `viewport`'s window as the last root input reported it. It is empty on X11 and Wayland.
+pub(crate) fn title(ctx: &Context, viewport: ViewportId) -> Option<String> {
+    ctx.input(|input| input.raw.viewports.get(&viewport)?.title.clone())
+}
+
 /// The window that has the keys: the one the running pass's input reports focused, else the root. Where it reports
 /// more than one focused, the root wins.
 pub(crate) fn key_window(ctx: &Context) -> ViewportId {

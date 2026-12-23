@@ -27,7 +27,7 @@ use craft_ui::testing::focus::key_release;
 use craft_ui::testing::input::{key_press, key_repeat};
 use craft_ui::testing::pointer::{gone, moved, press, release, secondary};
 use craft_ui::testing::trial;
-use craft_ui::testing::windows::{DesktopPointer, FakeSystem, HeldButtons, is_lifted};
+use craft_ui::testing::windows::{DesktopPointer, FakeSystem, HeldButtons, NativeWindow, is_lifted, set_native_window};
 use craft_ui::text::{NumberField, TextField};
 use craft_ui_test_kit::windows::{AppKitWindow, FilesOver, Out, Windows};
 use egui::{
@@ -790,18 +790,45 @@ fn a_collapsed_palette_keeps_the_drop_mark_from_the_dock_under_it() {
     assert!(wrong.is_empty(), "the group under the strip shows a mark: {wrong:#?}");
 }
 
-/// Two palettes overlap over the main window's group, and the title row of a third is dragged to where all of them lie.
-/// The palette that had the focus last is the one the desktop shows there: it alone gets the drag, shows the mark and
-/// takes the drop, whichever palette opened or runs its pass first.
-#[trial]
-fn of_two_overlapping_palettes_the_one_brought_forward_last_shows_the_mark_and_takes_the_drop() {
-    const PLACES: [Rect; 2] =
-        [Rect { min: Pos2::new(250.0, 250.0), max: Pos2::new(600.0, 600.0) }, Rect { min: Pos2::new(350.0, 300.0), max: Pos2::new(700.0, 650.0) }];
-    // Off the middle of either palette, so the mark of one is not that of the other.
-    const SPOT: Pos2 = Pos2::new(475.0, 450.0);
-    let mut wrong = Vec::new();
-    let cases = [([1, 3, 4], 0), ([1, 3, 4], 1), ([4, 3, 1], 0)];
-    for (os, (order, front)) in [Os::Linux, Os::Mac, Os::Windows].into_iter().flat_map(|os| cases.map(|case| (os, case))) {
+/// What happens between the focus of the palettes of an [`Overlap`] and the drag.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    Drag,
+    /// The app goes away and comes back, and every palette takes its level back.
+    Away,
+    /// The palette with the last focus opens and closes a modal, which lowers the other one meanwhile.
+    Modal,
+}
+
+/// Two palettes, of the panels 3 and 4, overlap over the main window's group, and a third, of panel 1, is dragged to where
+/// all of them lie. The main window counts as 0.
+#[derive(Clone, Copy, Debug)]
+struct Overlap {
+    os: Os,
+    /// The palette's tab is dragged, not its title row; on X11, where its window tells the pointer.
+    tab: bool,
+    /// The panels as their palettes open and run their passes.
+    order: [u32; 3],
+    /// The one of the two that had the focus last.
+    focused: u32,
+    then: Then,
+    /// The windows the system tells the order of, the one in front first; `None` where it tells none.
+    told: Option<&'static [u8]>,
+}
+
+impl Overlap {
+    const X11: Overlap = Overlap { os: Os::Linux, tab: false, order: [1, 3, 4], focused: 3, then: Then::Drag, told: None };
+
+    /// What goes wrong when `front` is to get the drag, show the mark and take the drop, and no other window.
+    fn wrong(self, front: u32) -> Vec<String> {
+        const PLACES: [Rect; 2] = [
+            Rect { min: Pos2::new(250.0, 250.0), max: Pos2::new(600.0, 600.0) },
+            Rect { min: Pos2::new(350.0, 300.0), max: Pos2::new(700.0, 650.0) },
+        ];
+        // Off the middle of either palette, so the mark of one is not that of the other.
+        const SPOT: Pos2 = Pos2::new(475.0, 450.0);
+        let Overlap { os, tab, order, focused, then, told } = self;
+        let mut wrong = Vec::new();
         let system = Arc::new(FakeSystem::new());
         let mut dock = NativeDock::unopened(os, Arc::clone(&system), single_float(101, 1), false, 0);
         let palettes = order.map(|panel| single_float(100 + u64::from(panel), panel)).to_vec();
@@ -812,50 +839,115 @@ fn of_two_overlapping_palettes_the_one_brought_forward_last_shows_the_mark_and_t
         let children: Vec<ViewportId> = dock.painted.iter().map(|(window, _)| *window).filter(|window| *window != ViewportId::ROOT).collect();
         let window_of = |panel: u32| children[order.iter().position(|shown| *shown == panel).expect("every palette is in the order")];
         dock.palette = Some(window_of(1));
-        let under = [window_of(3), window_of(4)];
-        // Each has the focus once, the front one last, before the dragged one takes it.
+        let under = [3, 4].map(window_of);
+        for (window, number) in [(ViewportId::ROOT, 0), (window_of(1), 1), (under[0], 3), (under[1], 4)] {
+            set_native_window(&dock.windows.ctx, window, Some(NativeWindow::stand_in(number)));
+        }
+        system.set_window_order(told.map(|told| told.iter().copied().map(NativeWindow::stand_in).collect()));
+        // Each has the focus once, `focused` last, before the dragged one takes it.
         dock.windows.root_info(info(false, MAIN_AT));
-        for focused in [Some(under[1 - front]), Some(under[front]), None] {
+        for focus in [Some(window_of(7 - focused)), Some(window_of(focused)), None] {
             for (window, place) in under.into_iter().zip(PLACES) {
-                dock.windows.own_info(window, info(focused == Some(window), place));
+                dock.windows.own_info(window, info(focus == Some(window), place));
             }
-            dock.windows.child_info(info(focused.is_none(), FLOAT_AT));
+            dock.windows.child_info(info(focus.is_none(), FLOAT_AT));
             dock.frame(vec![]);
         }
-        let case = format!("{os:?}, opened {order:?}, panel {} in front", front + 3);
-        if os == Os::Mac {
+        for on in [true, false] {
+            match then {
+                Then::Drag => continue,
+                Then::Away => system.set_app_active(Some(!on)),
+                Then::Modal => dock.windows.app_modal(on.then(|| window_of(focused))),
+            }
+            for _ in 0..2 {
+                dock.frame(vec![]);
+            }
+        }
+        let mut let_go = ROW_AT;
+        if tab {
+            let tree = dock.palette_tree.as_ref().expect("the palette's tree");
+            let at = node_rect(tree, PALETTE_TITLE, Role::TAB).expect("the palette's tab").center();
+            let_go = SPOT - FLOAT_AT.min.to_vec2();
+            for event in [moved(at), press(at), moved(at.lerp(let_go, 0.5)), moved(let_go)] {
+                dock.frame(vec![event]);
+            }
+        } else if os == Os::Mac {
             drag_mac_palette(&mut dock, &system, SPOT);
         } else {
             drag_over_group(&mut dock, &system, os, 1.0);
             drag_on(&mut dock, &system, os, SPOT - OVER_GROUP, 1.0);
         }
-        for _ in 0..4 {
+        // The windows that show the lines of the mark, in their own paint or in a window of rects over them.
+        let mut marked = BTreeSet::new();
+        for frame in 0..4 {
             dock.frame(vec![]);
-        }
-        let reached: Vec<ViewportId> = std::iter::once(ViewportId::ROOT)
-            .chain(under)
-            .filter(|window| drag::cross_window_pointer(&dock.windows.ctx, *window).is_some())
-            .collect();
-        if reached != [under[front]] {
-            wrong.push(format!("{case}: {} windows get the drag", reached.len()));
-        }
-        if os != Os::Mac {
-            let shown: Vec<_> = system.open_rects_windows().into_iter().flatten().map(|mark| (mark.origin, mark.size)).collect();
-            if shown != [place(PLACES[front], 1.0)] {
-                wrong.push(format!("{case}: the mark shows over {shown:?}"));
+            // The mark of the place before may take a frame to go.
+            if let Some(DropMark::Region { area, .. }) = drag::mark(&dock.windows.ctx).filter(|_| frame > 0) {
+                let own = |window: &ViewportId| dock.painted.iter().any(|(painted, shapes)| painted == window && paints_lines(shapes, area));
+                let above = system.open_rects_windows();
+                let above = |at: Rect| above.iter().flatten().any(|shown| (shown.origin, shown.size) == place(at, 1.0));
+                let windows = [(0, ViewportId::ROOT, MAIN_AT), (3, under[0], PLACES[0]), (4, under[1], PLACES[1])];
+                marked.extend(windows.into_iter().filter(|(_, window, at)| own(window) || above(*at)).map(|(panel, ..)| panel));
             }
         }
+        let reached: Vec<u32> = [(0, ViewportId::ROOT), (3, under[0]), (4, under[1])]
+            .into_iter()
+            .filter(|(_, window)| drag::cross_window_pointer(&dock.windows.ctx, *window).is_some())
+            .map(|(panel, _)| panel)
+            .collect();
+        if reached != [front] {
+            wrong.push(format!("{self:?}: {reached:?} get the drag, not {front}"));
+        }
+        if marked != BTreeSet::from([front]) {
+            wrong.push(format!("{self:?}: {marked:?} show the mark, not {front}"));
+        }
         system.set_buttons_held((os != Os::Linux).then_some(HeldButtons::NONE));
-        dock.frame(if os == Os::Linux { vec![release(ROW_AT)] } else { vec![] });
+        dock.frame(if tab || os == Os::Linux { vec![release(let_go)] } else { vec![] });
         for _ in 0..4 {
             dock.frame(vec![]);
         }
         let layout = dock.workspace.layout();
-        let taken = layout.floating.iter().find(|window| window.contains(&1)).is_some_and(|window| window.contains(&(front as u32 + 3)));
-        if !taken {
-            wrong.push(format!("{case}: the drop went to {:?}", layout.floating));
+        if !layout.floating.iter().any(|window| window.contains(&1) && window.contains(&front)) {
+            wrong.push(format!("{self:?}: the drop went to {:?}, not {front}", layout.floating));
         }
+        wrong
     }
+}
+
+/// The palette that had the focus last is in front where the window system tells no order, whichever opened or runs its pass
+/// first, for a drag of a title row and of a tab.
+#[trial]
+fn of_two_overlapping_palettes_the_one_focused_last_shows_the_mark_and_takes_the_drop() {
+    let cases = [
+        (Overlap::X11, 3),
+        (Overlap { os: Os::Mac, focused: 4, ..Overlap::X11 }, 4),
+        (Overlap { os: Os::Windows, order: [4, 3, 1], ..Overlap::X11 }, 3),
+        (Overlap { tab: true, ..Overlap::X11 }, 3),
+    ];
+    let wrong: Vec<String> = cases.into_iter().flat_map(|(overlap, front)| overlap.wrong(front)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A palette that alone takes its level back, after a modal of the other one, comes in front of it without the focus. When
+/// both do at once, as the app comes back, nothing tells their order, and the one before stays.
+#[trial]
+fn of_two_overlapping_palettes_the_one_that_took_its_level_last_takes_the_drop() {
+    let cases = [(Overlap { then: Then::Modal, ..Overlap::X11 }, 4), (Overlap { then: Then::Away, ..Overlap::X11 }, 3)];
+    let wrong: Vec<String> = cases.into_iter().flat_map(|(overlap, front)| overlap.wrong(front)).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where the window system tells the order of the app's windows, the palette it has in front gets the drag, whichever had the
+/// focus last. A window it does not tell of keeps the place the app knows, and still only one gets the drag.
+#[trial]
+fn of_two_overlapping_palettes_the_one_the_system_has_in_front_takes_the_drop() {
+    let told = Overlap { told: Some(&[1, 4, 3, 0]), ..Overlap::X11 };
+    let cases = [
+        (Overlap { os: Os::Mac, then: Then::Away, ..told }, 4),
+        (Overlap { os: Os::Windows, ..told }, 4),
+        (Overlap { os: Os::Windows, told: Some(&[1, 4, 0]), ..told }, 3),
+    ];
+    let wrong: Vec<String> = cases.into_iter().flat_map(|(overlap, front)| overlap.wrong(front)).collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

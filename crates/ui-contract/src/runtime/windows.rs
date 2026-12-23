@@ -36,6 +36,7 @@ mod native;
 mod placement;
 mod shell;
 mod spec;
+mod stacking;
 mod viewport;
 
 pub use band::{OnMoveBand, band_keeps_arrow, band_stands, follow_band};
@@ -187,8 +188,17 @@ pub(crate) struct Shared {
     lifts: lift::Lifts,
     /// The window that shows the drop mark above the palettes on Windows and X11 ([`mark_window::settle`]).
     mark_window: mark_window::MarkWindow,
-    /// The app's shown windows from the one that opened or had the focus longest ago to the last one: the stacking order
-    /// of overlapping windows at one level.
+    /// The app's open windows, the hidden ones included, from the one at the back to the one in front, as the desktop shows
+    /// those at one level: the root's and those the mounts keep open, without the windows that only show a layer of
+    /// another. Each has one place, so of two windows one stands above the other ([`stacking::stands_above`]).
+    ///
+    /// The app follows what brings a window in front ([`stacking::follow`]): it opened, was shown again, took a level, got
+    /// the focus or was raised ([`WindowAction::Raise`]). When several come at once, one that got the focus is in front of
+    /// the others, which keep their order. On Windows an owner and the windows kept above it come together.
+    ///
+    /// While a drag can cross windows, the window system corrects this where it tells its own order
+    /// ([`stacking::read_system`]): the windows it tells of take that order in the places they hold together, and a window
+    /// it does not tell of keeps its place, except that on Windows it stays above its owner.
     stacking: Vec<ViewportId>,
     /// The windows that receive a press, with its button, root frame and root pass, in this root frame and the last.
     presses: Vec<(ViewportId, egui::PointerButton, (u64, u64))>,
@@ -254,6 +264,8 @@ pub(crate) struct Record {
     /// The root frame in which the window last came in front of the other windows at its level: it appeared or took the
     /// level. `None` while the window is hidden.
     in_front_since: Option<u64>,
+    /// The root frame in which the window got the focus it has, as [`stacking::follow`] saw it; `None` without the focus.
+    focused_since: Option<u64>,
     /// The root frame in which a palette without an opener became shown by the app's state.
     palette_shown_since: Option<u64>,
     /// The root frame since which only a popup of the root window over the window hides it: it shows again once the
@@ -288,6 +300,9 @@ pub(crate) struct Record {
     passes_pointer: bool,
     #[cfg(feature = "testing")]
     first_route_while_hidden: Option<bool>,
+    /// The OS window a test gives the window ([`set_native`]).
+    #[cfg(feature = "testing")]
+    stand_in: Option<NativeWindow>,
     /// The root frame in which the dialog started waiting for the palettes to lower.
     awaits_palettes_since: Option<u64>,
     /// The last OS move or resize the window was handed.
@@ -408,6 +423,13 @@ impl Record {
     }
 }
 
+impl Shared {
+    /// The place of `window` in the stacking order, a higher one in front of a lower one.
+    fn place_of(&self, window: ViewportId) -> Option<usize> {
+        self.stacking.iter().position(|stacked| *stacked == window)
+    }
+}
+
 fn shared<R>(ctx: &Context, f: impl FnOnce(&mut Shared) -> R) -> R {
     pass_state::with::<Shared, _>(ctx, f)
 }
@@ -417,6 +439,12 @@ fn shared<R>(ctx: &Context, f: impl FnOnce(&mut Shared) -> R) -> R {
 #[cfg(feature = "testing")]
 pub(crate) fn take_sent(ctx: &Context) -> Vec<(ViewportId, WindowAction)> {
     shared(ctx, |shared| std::mem::take(&mut shared.sent))
+}
+
+/// Gives `viewport`'s window an OS window for the window order, or none.
+#[cfg(feature = "testing")]
+pub(crate) fn set_native(ctx: &Context, viewport: ViewportId, native: Option<NativeWindow>) {
+    PerViewport::<Record>::with(ctx, viewport, |record| record.stand_in = native);
 }
 
 /// Whether the first hit-test routing attempt preceded the viewport's first reveal.
@@ -570,6 +598,7 @@ pub(crate) fn set_input(ctx: &Context) {
         shared.system_active = active;
         shared.input_zoom = Some(zoom);
     });
+    stacking::read_system(ctx);
     if discard && let Some(system) = &system {
         system.discard_marked_text();
     }
@@ -1666,13 +1695,9 @@ fn follow_activity(ctx: &Context) -> bool {
     if poll {
         repaint::request_after(ctx, ViewportId::ROOT, ACTIVE_POLL_SECONDS);
     }
+    stacking::follow(ctx, &windows, &reported);
     let frame = pass::root_frame_nr(ctx);
     let (repaint, raise) = shared(ctx, |shared| {
-        shared.stacking.retain(|viewport| windows.contains(viewport) && !focused.contains(viewport));
-        // A window opens above the others at its level.
-        let opened: Vec<ViewportId> =
-            windows.iter().copied().filter(|viewport| !focused.contains(viewport) && !shared.stacking.contains(viewport)).collect();
-        shared.stacking.extend(opened.iter().chain(&focused));
         let app = AppState { away, modal, minimized };
         let lowered = std::mem::take(&mut shared.lowered);
         let anew = std::mem::take(&mut shared.lowered_anew) || lowered.iter().any(|viewport| !shared.stood_lowered.contains(viewport));

@@ -721,6 +721,12 @@ pub(crate) fn running(ctx: &Context) -> bool {
     board(ctx, |board| board.session.is_some())
 }
 
+/// Whether a session runs whose drop goes to the window of the app that the desktop shows in front at the pointer. The OS
+/// itself places the files it drags ([`foreign_point`]).
+pub(crate) fn crosses_windows(ctx: &Context) -> bool {
+    board(ctx, |board| board.session.as_ref().is_some_and(|session| !session.os))
+}
+
 /// Whether the running session's release has been seen and its drop only waits to be delivered: the drag is over for
 /// the user, so an Escape no longer cancels it and its ghost and mark no longer paint.
 pub(crate) fn delivering(ctx: &Context) -> bool {

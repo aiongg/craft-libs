@@ -1,6 +1,6 @@
 //! The Win32 side of [`crate::native`]: a window procedure that answers `WM_NCHITTEST` from the app's frame parts and
 //! reports the maximize button's pointer events, finding an app window among the thread's windows, layered-window
-//! opacity, the borderless guard of an undecorated window, and the window of [`RectsWindow`].
+//! opacity, the borderless guard of an undecorated window, the Z order of the app's windows, and the window of [`RectsWindow`].
 //!
 //! No `unsafe` here: craft-win32 holds the subclassing and handle calls, and winsafe wraps the rest.
 
@@ -82,6 +82,25 @@ pub(crate) fn find(title: &str, client_origin: Option<[i32; 2]>) -> Option<Hwnd>
         [only] => Some(*only),
         _ => None,
     }
+}
+
+/// The most windows [`met_from_the_top`] walks past. The Z order can change under the walk, which may then never end.
+const WALKED_MOST: usize = 10_000;
+
+/// Those of `windows` that are open, as the Z order has them from the top. A window met twice, since the order changed
+/// under the walk, counts where it was met first.
+pub(crate) fn met_from_the_top(windows: &[Hwnd]) -> Vec<Hwnd> {
+    let mut met = Vec::with_capacity(windows.len());
+    let mut next = w::HWND::NULL.GetTopWindow().ok().flatten();
+    for _ in 0..WALKED_MOST {
+        let Some(window) = next.filter(|_| met.len() < windows.len()) else { break };
+        let here = Hwnd::of(&window);
+        if windows.contains(&here) && !met.contains(&here) {
+            met.push(here);
+        }
+        next = window.GetWindow(co::GW::HWNDNEXT).ok();
+    }
+    met
 }
 
 /// The windows whose layered style this module added, so that making one opaque again removes only that.

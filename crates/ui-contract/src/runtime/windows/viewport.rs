@@ -5,6 +5,7 @@ use super::native::{WindowAction, act, keep_borderless, native_of, route_hit_tes
 use super::placement::{content_room, record_placement, saved_placement};
 use super::shell::{app_id, base_shell, os_of, refresh, shell_of, window_icon, window_info};
 use super::spec::{WindowLevel, WindowSpec, frame_of_spec, owned_by_opener};
+use super::stacking::{kept_above, stands_above};
 use super::{Record, in_family, modal_family, refuse_close_under_modal, shared};
 use crate::runtime::egui::viewports;
 use crate::runtime::frame::PerViewport;
@@ -437,49 +438,6 @@ pub(crate) fn covered_at(ctx: &Context, viewport: ViewportId, spot: Spot, moved:
             && PerViewport::<Record>::with_existing(ctx, window, |record| record.opener.is_none()).unwrap_or(false)
             && host.holds(window, place, true)
     })
-}
-
-/// Whether the desktop shows `window` above `other` where both lie: by their level first ([`at_top_level`]), then by which
-/// came forward last ([`super::Shared::stacking`]). Of two windows with a place in that order one stands above the other,
-/// so of all of them at a spot one is covered by none, and a drag's mark and its drop go to the same window. A window
-/// without a place, as one an app opens through egui itself, is below only its own palettes and those at a higher level.
-///
-/// An owner and the windows kept above it ([`kept_above`]) come forward together, so its place is that of the last of
-/// them. Two windows therefore compare by their outermost owners first, and a window stands above its owners.
-fn stands_above(ctx: &Context, window: ViewportId, other: ViewportId) -> bool {
-    let (top, other_top) = (at_top_level(ctx, window), at_top_level(ctx, other));
-    if top != other_top {
-        return top;
-    }
-    let stacking = shared(ctx, |shared| shared.stacking.clone());
-    let places = |window: ViewportId| -> Option<Vec<usize>> {
-        let owners = kept_above(ctx, window);
-        let place = |window: ViewportId| stacking.iter().rposition(|stacked| *stacked == window || kept_above(ctx, *stacked).contains(&window));
-        owners.into_iter().rev().chain([window]).map(place).collect()
-    };
-    match (places(window), places(other)) {
-        (Some(places), Some(others)) => places > others,
-        _ => kept_above(ctx, window).contains(&other),
-    }
-}
-
-/// The OS owners the window system keeps `window` above, at whatever level it stands, and hides it with when they are
-/// minimized: Windows does so.
-fn kept_above(ctx: &Context, window: ViewportId) -> Vec<ViewportId> {
-    if os_of(ctx) == Os::Windows { os_owners(ctx, window) } else { Vec::new() }
-}
-
-/// Whether `window` is shown above every ordinary window, whatever [`WindowLevel`] put it there: by the level it was
-/// last built at, or the one last sent to a window the app does not build (the root), or because it is kept above an
-/// owner that is ([`kept_above`]).
-fn at_top_level(ctx: &Context, window: ViewportId) -> bool {
-    let at_top = |window| {
-        PerViewport::<Record>::with_existing(ctx, window, |record| {
-            !record.is_hidden() && record.stood_at.or(record.told_level) == Some(egui::WindowLevel::AlwaysOnTop)
-        })
-        .unwrap_or(false)
-    };
-    at_top(window) || kept_above(ctx, window).into_iter().any(at_top)
 }
 
 /// Whether `window`, one of the windows `reported` that the root's input lists, shows on the desktop and takes the

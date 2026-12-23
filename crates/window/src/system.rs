@@ -2,6 +2,7 @@
 //! state, monitors). egui-free. `SystemWindows` is the running platform's, `ListingWindows` the running platform's
 //! with the monitors from a listing the app supplies, `FakeSystem` the scripted implementation for tests.
 
+use crate::native::{NativeWindow, front_to_back};
 use craft_behavior::Monitor;
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,6 +127,17 @@ pub trait WindowSystem: Send + Sync {
         None
     }
 
+    /// The order the desktop shows `windows` in: their places in `windows`, that of the window in front first. A window the
+    /// platform cannot place is left out, so the result may hold fewer than were given, or none. `None` where the
+    /// platform tells no order (X11, Wayland, the web). Read while a drag can cross from one window of the app to another.
+    ///
+    /// Windows places every window that is still open. AppKit tells its shown windows apart by their titles alone, so on
+    /// macOS a window that is hidden, or whose title another shown or given window has too, is left out.
+    fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
+        let _ = windows;
+        None
+    }
+
     /// The connected monitors.
     fn monitors(&self) -> Vec<Monitor>;
 
@@ -183,8 +195,8 @@ impl WindowSystem for NoWindows {
 }
 
 /// The running platform's services. AppKit tells the pointer, the primary button, Cmd and whether the app is active on
-/// macOS, and Core Graphics the state of a key (with the `appkit` feature); Windows tells the pointer, the mouse buttons and Ctrl; elsewhere
-/// none is told. It lists no monitors.
+/// macOS, and Core Graphics the state of a key (with the `appkit` feature); Windows tells the pointer, the mouse buttons and Ctrl; both tell
+/// the order of the app's windows; elsewhere none is told. It lists no monitors.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemWindows;
 
@@ -306,6 +318,23 @@ impl WindowSystem for SystemWindows {
         }
         #[cfg(not(all(feature = "appkit", target_os = "macos")))]
         {
+            None
+        }
+    }
+
+    /// Windows walks its Z order from the top; AppKit's `NSApplication.orderedWindows` is read on the main thread.
+    fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
+        #[cfg(all(feature = "appkit", target_os = "macos"))]
+        {
+            Some(front_to_back(&NativeWindow::shown_front_to_back()?, windows))
+        }
+        #[cfg(windows)]
+        {
+            Some(front_to_back(&NativeWindow::met_from_the_top(windows), windows))
+        }
+        #[cfg(not(any(all(feature = "appkit", target_os = "macos"), windows)))]
+        {
+            let _ = windows;
             None
         }
     }
@@ -523,6 +552,10 @@ impl WindowSystem for ListingWindows {
 
     fn app_active(&self) -> Option<bool> {
         SystemWindows.app_active()
+    }
+
+    fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
+        SystemWindows.window_order(windows)
     }
 
     /// The monitors of the last listing that succeeded, listed again once [`RELIST_AFTER`] has passed since the last
@@ -762,8 +795,8 @@ fn from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Option<([i32; 2],
     Some(([left, top], [width, height]))
 }
 
-/// A scripted system: the pointer, the button, modifier and key state, whether the app is active and the monitors are
-/// set by the test, which also reads what the open [`RectsWindow`] shows.
+/// A scripted system: the pointer, the button, modifier and key state, whether the app is active, the order of its windows
+/// and the monitors are set by the test, which also reads what the open [`RectsWindow`] shows.
 #[derive(Debug, Default)]
 pub struct FakeSystem {
     state: Mutex<FakeState>,
@@ -779,6 +812,8 @@ struct FakeState {
     keys: Option<Vec<String>>,
     /// Whether the app is active; `None` where the platform does not tell.
     active: Option<bool>,
+    /// The windows from front to back; `None` where the platform does not tell.
+    order: Option<Vec<NativeWindow>>,
     monitors: Vec<Monitor>,
     rects: Arc<Mutex<FakeRectsState>>,
 }
@@ -881,6 +916,12 @@ impl FakeSystem {
         self.with(|state| state.active = active);
     }
 
+    /// Sets the order the test system tells of the app's windows ([`NativeWindow::stand_in`]), the one in front first;
+    /// `None` where the platform does not tell. It leaves out the windows missing here.
+    pub fn set_window_order(&self, order: Option<Vec<NativeWindow>>) {
+        self.with(|state| state.order = order);
+    }
+
     /// Sets the monitors.
     pub fn set_monitors(&self, monitors: Vec<Monitor>) {
         self.with(|state| state.monitors = monitors);
@@ -938,6 +979,10 @@ impl WindowSystem for FakeSystem {
 
     fn app_active(&self) -> Option<bool> {
         self.with(|state| state.active)
+    }
+
+    fn window_order(&self, windows: &[NativeWindow]) -> Option<Vec<usize>> {
+        self.with(|state| state.order.as_ref().map(|order| front_to_back(order, windows)))
     }
 
     fn monitors(&self) -> Vec<Monitor> {
