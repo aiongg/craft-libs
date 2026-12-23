@@ -184,8 +184,8 @@ pub(crate) struct Shared {
     lifts: lift::Lifts,
     /// The window that shows the drop mark above the palettes on Windows and X11 ([`mark_window::settle`]).
     mark_window: mark_window::MarkWindow,
-    /// The app's windows from the one focused longest ago to the one focused last: the stacking order of
-    /// overlapping windows.
+    /// The app's shown windows from the one that opened or had the focus longest ago to the last one: the stacking order
+    /// of overlapping windows at one level.
     stacking: Vec<ViewportId>,
     /// The windows that receive a press, with its button, root frame and root pass, in this root frame and the last.
     presses: Vec<(ViewportId, egui::PointerButton, (u64, u64))>,
@@ -1664,7 +1664,10 @@ fn follow_activity(ctx: &Context) -> bool {
     let frame = pass::root_frame_nr(ctx);
     let (repaint, raise) = shared(ctx, |shared| {
         shared.stacking.retain(|viewport| windows.contains(viewport) && !focused.contains(viewport));
-        shared.stacking.extend(&focused);
+        // A window opens above the others at its level.
+        let opened: Vec<ViewportId> =
+            windows.iter().copied().filter(|viewport| !focused.contains(viewport) && !shared.stacking.contains(viewport)).collect();
+        shared.stacking.extend(opened.iter().chain(&focused));
         let app = AppState { away, modal, minimized };
         let lowered = std::mem::take(&mut shared.lowered);
         let anew = std::mem::take(&mut shared.lowered_anew) || lowered.iter().any(|viewport| !shared.stood_lowered.contains(viewport));

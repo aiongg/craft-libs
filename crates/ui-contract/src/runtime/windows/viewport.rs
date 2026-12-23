@@ -439,11 +439,28 @@ pub(crate) fn covered_at(ctx: &Context, viewport: ViewportId, spot: Spot, moved:
     })
 }
 
-/// Whether the desktop keeps `window` above `other` whichever was raised last: `other` is one of its owners that the
-/// window system keeps it above ([`kept_above`]), or it is at the top level ([`at_top_level`]) and `other` is not. Two
-/// windows at the same level, neither of which owns the other, have no order the app knows.
+/// Whether the desktop shows `window` above `other` where both lie: by their level first ([`at_top_level`]), then by which
+/// came forward last ([`super::Shared::stacking`]). Of two windows with a place in that order one stands above the other,
+/// so of all of them at a spot one is covered by none, and a drag's mark and its drop go to the same window. A window
+/// without a place, as one an app opens through egui itself, is below only its own palettes and those at a higher level.
+///
+/// An owner and the windows kept above it ([`kept_above`]) come forward together, so its place is that of the last of
+/// them. Two windows therefore compare by their outermost owners first, and a window stands above its owners.
 fn stands_above(ctx: &Context, window: ViewportId, other: ViewportId) -> bool {
-    kept_above(ctx, window).contains(&other) || (at_top_level(ctx, window) && !at_top_level(ctx, other))
+    let (top, other_top) = (at_top_level(ctx, window), at_top_level(ctx, other));
+    if top != other_top {
+        return top;
+    }
+    let stacking = shared(ctx, |shared| shared.stacking.clone());
+    let places = |window: ViewportId| -> Option<Vec<usize>> {
+        let owners = kept_above(ctx, window);
+        let place = |window: ViewportId| stacking.iter().rposition(|stacked| *stacked == window || kept_above(ctx, *stacked).contains(&window));
+        owners.into_iter().rev().chain([window]).map(place).collect()
+    };
+    match (places(window), places(other)) {
+        (Some(places), Some(others)) => places > others,
+        _ => kept_above(ctx, window).contains(&other),
+    }
 }
 
 /// The OS owners the window system keeps `window` above, at whatever level it stands, and hides it with when they are
